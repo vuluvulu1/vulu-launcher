@@ -1232,6 +1232,21 @@
             </DataTemplate>
 
             <!-- ── Kütüphane: grup adı ─────────────────────────────────── -->
+            <DataTemplate DataType="vm:DmImageModal">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Classes="modal-foot">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="{Binding Caption}" Classes="dim" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <Button Grid.Column="1" Content="Kaydet" Command="{Binding SaveCommand}" ToolTip.Tip="Resimler\vulu Launcher klasörüne kaydeder" />
+                        </Grid>
+                    </Border>
+                    <Grid Background="#000000" Height="600">
+                        <v:Spinner Width="24" Height="24" IsVisible="{Binding Image, Converter={x:Static ObjectConverters.IsNull}}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Image Source="{Binding Image}" Stretch="Uniform" />
+                    </Grid>
+                </DockPanel>
+            </DataTemplate>
+
             <DataTemplate DataType="vm:GroupNameModal">
                 <StackPanel>
                     <TextBlock Classes="modal-title" Text="{Binding Title}" Margin="22,18,22,12" />

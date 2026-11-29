@@ -120,8 +120,9 @@ namespace VuluLauncher
             _bridge.On("dm.viewing", args => { _dmViewing = NullIfEmptyName(args.Str("user")); return Task.FromResult<object?>(null); });
             // Resim gönder: dosya seçilir, rastgele anahtarla şifrelenip yüklenir, anahtar mesajın şifreli içeriğinde gider
             _bridge.On("dm.sendImage", async args => await DmSendImageAsync(args.Str("user"), args.Str("text")));
-            // Mesajdaki resim: indirilir, çözülür, önbelleğe yazılır; dosya yolu döner
+            // Mesajdaki resim: indirilir, çözülür; diske yazılmaz, baytlar döner (yalnızca bellekte kısa süreli tutulur)
             _bridge.On("dm.media", async args => await DmMediaAsync(args.Str("id"), args.Str("key"), args.Str("nonce"), args.Str("mime")));
+            _ = Task.Run(RemoveOldDmMediaCache);
             _bridge.On("dm.verify", args => Task.FromResult<object?>(DmVerify(args.Str("user"))));
         }
 
@@ -329,26 +330,66 @@ namespace VuluLauncher
             using (var aes = new System.Security.Cryptography.AesGcm(key, 16)) aes.Encrypt(nonce, plainBytes, cipher, tag);
             var uploaded = await _api.PostBytesAsync<JsonElement>($"/messages/media?to={Uri.EscapeDataString(user)}", [.. cipher, .. tag]);
             string id = uploaded.GetProperty("id").GetString() ?? throw new InvalidOperationException("Resim yüklenemedi.");
-            // Gönderenin kendi önbelleğine de yazılır (kendi resmini yeniden indirmesin)
-            try { File.WriteAllBytes(DmMediaPath(id, mime), plainBytes); } catch { }
+            // Gönderenin bellekteki önbelleğine konur (kendi resmini hemen yeniden indirmesin); diske yazılmaz
+            RememberMedia(id, plainBytes);
             var media = new DmMedia(id, Convert.ToBase64String(key), Convert.ToBase64String(nonce), mime, plainBytes.Length, w, h);
             return await DmSendAsync(user, text ?? "", null, media);
         }
 
-        private static string DmMediaPath(string id, string mime)
+        // Sohbet resimleri diske yazılmaz (her gelen resim bilgisayarda birikmesin, çözülmüş hâli dosyada kalmasın).
+        // Sohbetler arasında gidip gelirken yeniden indirilmesin diye son resimler yalnızca bellekte, en çok 64 MB tutulur;
+        // launcher kapanınca gider.
+        private const long DmMemoryCacheBytes = 64L * 1024 * 1024;
+        private readonly LinkedList<(string Id, byte[] Data)> _dmMediaCache = new();
+        private long _dmMediaCacheSize;
+
+        private void RememberMedia(string id, byte[] data)
         {
-            string dir = Path.Combine(AppPaths.AppData, "cache", "dm-media");
-            Directory.CreateDirectory(dir);
-            return Path.Combine(dir, id + (mime switch { "image/png" => ".png", "image/webp" => ".webp", "image/gif" => ".gif", _ => ".jpg" }));
+            lock (_dmMediaCache)
+            {
+                if (_dmMediaCache.Any(x => x.Id == id)) return;
+                _dmMediaCache.AddFirst((id, data));
+                _dmMediaCacheSize += data.Length;
+                while (_dmMediaCacheSize > DmMemoryCacheBytes && _dmMediaCache.Count > 1)
+                {
+                    _dmMediaCacheSize -= _dmMediaCache.Last!.Value.Data.Length;
+                    _dmMediaCache.RemoveLast();
+                }
+            }
         }
 
-        /// <summary>Mesajdaki resmi indirir ve çözer (önbellekte varsa oradan); yerel dosya yolu döner.</summary>
+        private byte[]? CachedMedia(string id)
+        {
+            lock (_dmMediaCache)
+            {
+                for (var node = _dmMediaCache.First; node != null; node = node.Next)
+                {
+                    if (node.Value.Id != id) continue;
+                    _dmMediaCache.Remove(node);
+                    _dmMediaCache.AddFirst(node);
+                    return node.Value.Data;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>Eski sürümlerin diske yazdığı çözülmüş sohbet resimleri silinir.</summary>
+        private static void RemoveOldDmMediaCache()
+        {
+            try
+            {
+                string dir = Path.Combine(AppPaths.AppData, "cache", "dm-media");
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+            catch { /* açık dosya varsa bir sonraki açılışta */ }
+        }
+
+        /// <summary>Mesajdaki resmi indirir ve çözer (bellekte varsa oradan); baytları base64 olarak döner.</summary>
         private async Task<object?> DmMediaAsync(string id, string key, string nonce, string mime)
         {
             RequireLogin();
             var media = CleanMedia(new DmMedia(id, key, nonce, mime, 0)) ?? throw new InvalidOperationException("Resim geçersiz.");
-            string path = DmMediaPath(media.Id, media.Mime);
-            if (File.Exists(path)) return new { path };
+            if (CachedMedia(media.Id) is { } cached) return new { data = Convert.ToBase64String(cached) };
             byte[] data = await _api.GetBytesAsync($"/messages/media/{media.Id}") ?? throw new InvalidOperationException("Resim artık yok (silinmiş olabilir).");
             if (data.Length < 17) throw new InvalidOperationException("Resim bozuk.");
             byte[] plain = new byte[data.Length - 16];
@@ -358,8 +399,8 @@ namespace VuluLauncher
                 aes.Decrypt(Convert.FromBase64String(media.Nonce), data.AsSpan(0, data.Length - 16), data.AsSpan(data.Length - 16), plain);
             }
             catch (System.Security.Cryptography.CryptographicException) { throw new InvalidOperationException("Resim çözülemedi (bozulmuş ya da değiştirilmiş olabilir)."); }
-            await File.WriteAllBytesAsync(path, plain);
-            return new { path };
+            RememberMedia(media.Id, plain);
+            return new { data = Convert.ToBase64String(plain) };
         }
 
         /// <summary>PNG/JPEG/GIF/WEBP başlığından boyut (balonu yüklenmeden doğru oranda ayırmak için); okunamazsa 0.</summary>

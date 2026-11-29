@@ -189,7 +189,8 @@ namespace VuluLauncher.ViewModels
 
         // ── Resim ──
         private readonly JsonElement? _media;
-        private string? _imagePath;
+        /// <summary>Çözülmüş resim baytları: yalnızca bellekte (konuşma kapanınca gider), diske yazılmaz.</summary>
+        private byte[]? _imageBytes;
         public bool HasImage => _media != null;
         public double ImageWidth { get; }
         public double ImageHeight { get; }
@@ -202,26 +203,24 @@ namespace VuluLauncher.ViewModels
             try
             {
                 var r = await CoreClient.Instance.Call("dm.media", new { id = m.Text("id"), key = m.Text("key"), nonce = m.Text("nonce"), mime = m.Text("mime") });
-                _imagePath = r.Text("path");
-                if (_imagePath == null) return;
-                string path = _imagePath;
-                var bitmap = await Task.Run(() =>
+                if (r.Text("data") is not { } data) return;
+                var (bytes, bitmap) = await Task.Run(() =>
                 {
-                    using var stream = File.OpenRead(path);
-                    return Avalonia.Media.Imaging.Bitmap.DecodeToWidth(stream, 640);
+                    byte[] b = Convert.FromBase64String(data);
+                    using var stream = new MemoryStream(b);
+                    return (b, Avalonia.Media.Imaging.Bitmap.DecodeToWidth(stream, 640));
                 });
+                _imageBytes = bytes;
                 Image = bitmap;
             }
             catch (Exception ex) { ImageError = ex.Message; }
         }
 
-        /// <summary>Resme tıklayınca Windows'un resim görüntüleyicisinde açılır.</summary>
+        /// <summary>Resme tıklayınca launcher'ın içinde büyük hâli açılır (harici resim uygulaması açılmaz).</summary>
         [RelayCommand]
-        private void OpenImage()
-        {
-            if (_imagePath == null || !File.Exists(_imagePath)) return;
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_imagePath) { UseShellExecute = true }); } catch { }
-        }
+        private Task OpenImage() => _imageBytes is { } bytes
+            ? _owner.Main.ShowAsync(new DmImageModal(_owner.Main, bytes, _media?.Text("mime"), _owner.Active ?? "", CreatedAt))
+            : Task.CompletedTask;
 
         public string Id { get; }
         public bool Mine { get; }

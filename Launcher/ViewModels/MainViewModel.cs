@@ -263,6 +263,12 @@ namespace VuluLauncher.ViewModels
                             return;
                         }
                         if (open == "palette") { _ = OpenPaletteCommand.ExecuteAsync(null); return; }
+                        // dmimage: sohbet resminin büyük hâli, örnek resimle
+                        if (open == "dmimage")
+                        {
+                            _ = ShowAsync(new DmImageModal(this, File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "assets", "launchervanillabg.jpg")), "image/jpeg", "ali", DateTime.Now));
+                            return;
+                        }
                         // worlds / shots / manage: ilk kişisel paketin Dünyalar, Ekran görüntüleri, İçerik pencereleri
                         if (open is "worlds" or "shots" or "manage")
                         {
