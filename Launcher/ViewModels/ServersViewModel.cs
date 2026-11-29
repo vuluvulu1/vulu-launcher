@@ -374,7 +374,8 @@ namespace VuluLauncher.ViewModels
                 return;
             }
             var members = await _main.MembersAsync();
-            var others = _presence.Items().Where(p => p.Text("username") != _main.Username)
+            // Yalnızca arkadaşlar (panelin adı "Arkadaşlar"; önceden çevrimiçi olan herkes çıkıyordu)
+            var others = _presence.Items().Where(p => p.Text("username") is { } u && u != _main.Username && IsFriend(u))
                 .OrderBy(p => p.Text("state") == "playing" ? 0 : 1).ThenBy(p => p.Text("username"), StringComparer.Create(new System.Globalization.CultureInfo("tr-TR"), true)).ToList();
             Online.Clear();
             foreach (var p in others)
@@ -406,11 +407,14 @@ namespace VuluLauncher.ViewModels
             return (game, string.Join(" · ", new[] { where, played }.Where(x => x.Length > 0)));
         }
 
+        private bool IsFriend(string username) => _main.Social.FriendState(username) == "friend";
+
         private void MarkFriendsHere()
         {
             foreach (var card in Servers)
             {
-                var here = _presence.Items().Where(p => p.Text("state") == "playing" && p.Text("server") == card.Address).Select(p => p.Text("username")).ToList();
+                var here = _presence.Items().Where(p => p.Text("state") == "playing" && p.Text("server") == card.Address && p.Text("username") is { } u && IsFriend(u))
+                    .Select(p => p.Text("username")).ToList();
                 card.FriendsHere = here.Count > 0 ? L.F("{0} arkadaş burada", here.Count) : null;
             }
         }

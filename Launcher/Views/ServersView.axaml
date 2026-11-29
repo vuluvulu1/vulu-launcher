@@ -165,7 +165,7 @@
                     <TextBlock Text="Arkadaşlar" FontSize="16" FontWeight="Bold" />
                     <TextBlock Grid.Column="1" Text="{Binding OnlineCount}" Classes="dim" FontSize="12" VerticalAlignment="Center" />
                 </Grid>
-                <TextBlock DockPanel.Dock="Top" Text="Şu an çevrimiçi kimse yok." IsVisible="{Binding NobodyOnline}" Classes="dim" FontSize="12.5" />
+                <TextBlock DockPanel.Dock="Top" Text="Şu an çevrimiçi arkadaşın yok." IsVisible="{Binding NobodyOnline}" Classes="dim" FontSize="12.5" />
                 <ScrollViewer>
                     <ItemsControl ItemsSource="{Binding Online}">
                         <ItemsControl.ItemTemplate>
