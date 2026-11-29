@@ -124,7 +124,9 @@ namespace VuluLauncher
                 hasCustomBackground = background != null,
                 customIcon = icon,
                 backgroundAsIcon = m.BackgroundAsIcon != false,
-                thumbnail = icon ?? (m.BackgroundAsIcon != false ? background : null),
+                // Simge sırası: kendi simgesi, "arka planı simge yap" açıkça seçildiyse arka plan, modpack'in kendi simgesi
+                // (CurseForge/Modrinth), en son arka plan. Önceden arka plan modpack simgesinin önüne geçiyordu.
+                thumbnail = icon ?? (m.BackgroundAsIcon == true ? background : null) ?? m.IconUrl ?? (m.BackgroundAsIcon != false ? background : null),
                 iconUrl = m.IconUrl,
                 playSeconds = played.GetValueOrDefault(InstancePrefix + m.Folder)?.Seconds ?? 0,
                 lastPlayed = played.GetValueOrDefault(InstancePrefix + m.Folder)?.LastPlayed?.ToString("o"),

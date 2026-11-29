@@ -78,7 +78,13 @@ namespace VuluLauncher.ViewModels
             CustomIconUrl = e.Text("customIcon"),
             HasCustomLogo = e.Bool("hasCustomLogo"),
             HasCustomBackground = e.Bool("hasCustomBackground"),
-            BackgroundAsIcon = e.Get("backgroundAsIcon").ValueKind != JsonValueKind.False,
+            // Seçim yapılmamışsa modpack simgesi olan pakette simge kullanılır (Core thumbnail sırasıyla aynı)
+            BackgroundAsIcon = e.Get("backgroundAsIcon").ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => e.Text("iconUrl") == null,
+            },
             SharedPackId = e.Text("sharedPackId"),
             PackId = e.Text("packId"),
             IsModpack = e.Bool("isModpack"),

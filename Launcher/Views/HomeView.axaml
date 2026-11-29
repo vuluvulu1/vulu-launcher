@@ -513,7 +513,7 @@
             <!-- ── Sağ panel: dünyalar, ekran görüntüleri, içerik, konsol ── -->
             <!-- Sağ sütun: kenarsız, gölgeli kart; en fazla 560 yüksekliğinde, alta yaslı (mesale.css #console) -->
             <Border x:Name="InfoPanel" Grid.Column="2" Margin="0,8,18,16" Classes="mcard console" Classes.open="{Binding DetailsOpen}" VerticalAlignment="Stretch">
-                <Grid RowDefinitions="40,*">
+                <Grid RowDefinitions="40,*,Auto">
                     <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="6,0">
                         <Grid ColumnDefinitions="*,Auto">
                             <StackPanel Orientation="Horizontal">
@@ -528,10 +528,14 @@
                                 </Button>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <Button Classes="info-tab" Content="Temizle" IsVisible="{Binding IsLog}" Command="{Binding ClearConsoleCommand}" />
                                 <Button x:Name="DetailsClose" Classes="info-tab" Content="×" FontSize="16" Command="{Binding ToggleDetailsCommand}" ToolTip.Tip="Kapat" />
                             </StackPanel>
                         </Grid>
+                    </Border>
+
+                    <!-- Temizle başlıkta Konsol sekmesinin üstüne biniyordu (dar panel, büyük yazı); konsolun altında kendi şeridinde -->
+                    <Border Grid.Row="2" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="6,0" Height="34" IsVisible="{Binding IsLog}">
+                        <Button Classes="info-tab" Content="Temizle" HorizontalAlignment="Right" Command="{Binding ClearConsoleCommand}" />
                     </Border>
 
                     <!-- Konsol -->
