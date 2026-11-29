@@ -415,6 +415,11 @@ namespace VuluLauncher.ViewModels
             foreach (var (key, label) in new[] { ("", "Otomatik"), ("relevance", "İlgi düzeyi"), ("downloads", "İndirme sayısı"), ("follows", "Takipçi sayısı"), ("newest", "En yeni"), ("updated", "Son güncellenen") })
                 Sorts.Add(new Option(key, label));
             _sort = Sorts[0];
+            // Süzgeç listesi gelene kadar (ya da hiç gelmezse) kutular boş görünmesin
+            Versions.Add(new Option("", "Tüm sürümler"));
+            _version = Versions[0];
+            LoaderOptions.Add(new Option("", "Tümü"));
+            _loader = LoaderOptions[0];
         }
 
         public ObservableCollection<Choice> Types { get; } = new();

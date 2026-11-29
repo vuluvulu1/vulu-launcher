@@ -367,7 +367,12 @@ namespace VuluLauncher.ViewModels
         private async Task RefreshPresenceAsync()
         {
             try { _presence = await _core.Call("community.presence"); }
-            catch { return; /* sunucuya ulaşılamazsa eski liste kalır */ }
+            catch
+            {
+                // Sunucuya ulaşılamazsa eski liste kalır; hiç liste yoksa panel boş kalmasın
+                if (Online.Count == 0) NobodyOnline = true;
+                return;
+            }
             var members = await _main.MembersAsync();
             var others = _presence.Items().Where(p => p.Text("username") != _main.Username)
                 .OrderBy(p => p.Text("state") == "playing" ? 0 : 1).ThenBy(p => p.Text("username"), StringComparer.Create(new System.Globalization.CultureInfo("tr-TR"), true)).ToList();

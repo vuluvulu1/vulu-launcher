@@ -263,6 +263,13 @@ namespace VuluLauncher.ViewModels
                             return;
                         }
                         if (open == "palette") { _ = OpenPaletteCommand.ExecuteAsync(null); return; }
+                        // worlds / shots / manage: ilk kişisel paketin Dünyalar, Ekran görüntüleri, İçerik pencereleri
+                        if (open is "worlds" or "shots" or "manage")
+                        {
+                            if (Home.Instances.FirstOrDefault(i => i.IsCustom) is { } inst)
+                                _ = ShowAsync(open switch { "worlds" => new WorldsModal(this, inst), "shots" => new ScreenshotsModal(this, inst), _ => (ModalViewModel)new ContentModal(this, inst) });
+                            return;
+                        }
                         // gamesettings: paketin oyun ayarları penceresi örnek verilerle
                         if (open == "gamesettings")
                         {

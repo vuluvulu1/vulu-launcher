@@ -251,7 +251,6 @@
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" Margin="0,0,8,0">
                                 <Button Classes="sm" Content="{Binding Card.FeedbackText}" IsVisible="{Binding Card.FeedbackEnabled}" Command="{Binding FeedbackCommand}" />
                                 <Button Classes="sm" Content="Arkadaşına gönder" Command="{Binding SendCommand}" />
-                                <Button Classes="sm" Content="Kapat" Command="{Binding DismissCommand}" />
                             </StackPanel>
                             <Button Grid.Column="3" Classes="sm" Classes.primary="{Binding Card.ActionIsPrimary}"
                                     Content="{Binding Card.ActionText}" Command="{Binding ActCommand}" />
@@ -349,7 +348,6 @@
                 <StackPanel>
                     <Grid ColumnDefinitions="*,Auto" Margin="22,18,22,10">
                         <TextBlock Classes="modal-title" Text="{Binding Title}" />
-                        <Button Grid.Column="1" Classes="link" Content="Kapat" Command="{Binding DismissCommand}" VerticalAlignment="Top" />
                     </Grid>
                     <TextBlock Text="{Binding Message}" IsVisible="{Binding Message, Converter={x:Static ObjectConverters.IsNotNull}}"
                                Classes="muted" Classes.error="{Binding IsError}" Margin="22,0,22,18" TextWrapping="Wrap" />
@@ -671,7 +669,6 @@
                 <StackPanel>
                     <Grid ColumnDefinitions="*,Auto" Margin="22,18,22,10">
                         <TextBlock Classes="modal-title" Text="{Binding Title}" />
-                        <Button Grid.Column="1" Classes="link" Content="Kapat" Command="{Binding DismissCommand}" />
                     </Grid>
                     <Grid ColumnDefinitions="*,Auto" Margin="22,0,22,10">
                         <TextBlock Text="{Binding Summary}" Classes="dim" FontSize="12.5" VerticalAlignment="Center" />
@@ -795,7 +792,6 @@
                         </ItemsControl>
                     </ScrollViewer>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="22,4,22,18">
-                        <Button Classes="sm" Content="Kapat" Command="{Binding DismissCommand}" />
                         <Button Classes="sm primary" Content="Güncelle" Command="{Binding UpdateCommand}" />
                     </StackPanel>
                 </StackPanel>
@@ -806,7 +802,6 @@
                 <StackPanel>
                     <Grid ColumnDefinitions="*,Auto" Margin="22,18,22,10">
                         <TextBlock Classes="modal-title" Text="{Binding Title}" />
-                        <Button Grid.Column="1" Classes="link" Content="Kapat" Command="{Binding DismissCommand}" />
                     </Grid>
                     <Grid ColumnDefinitions="*,Auto" Margin="22,0,22,10">
                         <TextBlock Text="{Binding Summary}" Classes="dim" FontSize="12.5" VerticalAlignment="Center" />
@@ -858,7 +853,6 @@
                 <StackPanel>
                     <Grid ColumnDefinitions="*,Auto" Margin="22,18,22,6">
                         <TextBlock Classes="modal-title" Text="{Binding Title}" />
-                        <Button Grid.Column="1" Classes="link" Content="Kapat" Command="{Binding DismissCommand}" />
                     </Grid>
                     <TextBlock Text="{Binding Summary}" Classes="dim" FontSize="12.5" Margin="22,0,22,10" />
                     <TextBlock Text="Henüz ekran görüntüsü yok. Oyunda F2 tuşuna basınca burada görünür." IsVisible="{Binding IsEmpty}" Classes="muted" Margin="22,0,22,18" />
@@ -1003,7 +997,6 @@
                         <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
                             <Button Content="Çökme raporunu aç" IsVisible="{Binding HasReport}" Command="{Binding OpenReportCommand}" Margin="0,0,8,0" />
                             <Button Grid.Column="1" Content="Klasörü aç" Command="{Binding OpenFolderCommand}" />
-                            <Button Grid.Column="3" Content="Kapat" Command="{Binding DismissCommand}" Margin="0,0,8,0" />
                             <Button Grid.Column="4" Classes="primary" Content="Tekrar oyna" IsVisible="{Binding Changed}" Command="{Binding ReplayCommand}" />
                         </Grid>
                     </Border>
@@ -1058,7 +1051,6 @@
                                 <ContentControl Content="{Binding Shot.Author}" ContentTemplate="{StaticResource Avatar}" />
                                 <Button Grid.Column="1" Classes="link" Content="{Binding Shot.Author.Username}" Command="{Binding OpenAuthorCommand}"
                                         Margin="8,0" FontWeight="Bold" ToolTip.Tip="Mesaj yaz" />
-                                <Button Grid.Column="2" Classes="link" Content="Kapat" Command="{Binding DismissCommand}" />
                             </Grid>
                             <TextBlock Text="{Binding Shot.Meta}" Classes="dim" FontSize="12" />
                             <TextBlock Text="{Binding Shot.Caption}" IsVisible="{Binding Shot.HasCaption}" TextWrapping="Wrap" />
@@ -1185,10 +1177,9 @@
                         </Border>
                         <TextBlock Text="✓ Bu kişiyi daha önce doğruladın." IsVisible="{Binding Verified}" Foreground="{StaticResource Ok}" />
                     </StackPanel>
-                    <Border Classes="modal-foot">
+                    <Border Classes="modal-foot" IsVisible="{Binding !Verified}">
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-                            <Button Content="Kapat" Command="{Binding DismissCommand}" />
-                            <Button Classes="primary" Content="Kodlar aynı, doğrula" IsVisible="{Binding !Verified}" Command="{Binding VerifyCommand}" />
+                            <Button Classes="primary" Content="Kodlar aynı, doğrula" Command="{Binding VerifyCommand}" />
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -1302,7 +1293,6 @@
                             <TextBlock Classes="modal-title" Text="{Binding Title}" />
                             <TextBlock Text="{Binding Subtitle}" Classes="dim" FontSize="12.5" />
                         </StackPanel>
-                        <Button Grid.Column="1" Classes="link" Content="Kapat" Command="{Binding DismissCommand}" VerticalAlignment="Top" />
                     </Grid>
                     <!-- Yazma alanı -->
                     <Border DockPanel.Dock="Top" Margin="22,0,22,12" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12">
