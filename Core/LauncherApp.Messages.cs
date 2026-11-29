@@ -107,7 +107,13 @@ namespace VuluLauncher
             _bridge.On("dm.history", async args => await DmHistoryAsync(args.Str("user"), args.Str("before")));
             _bridge.On("dm.send", async args => await DmSendAsync(args.Str("user"), args.Str("text"),
                 args.ValueKind == JsonValueKind.Object && args.TryGetProperty("card", out var c) && c.ValueKind == JsonValueKind.Object ? c.Deserialize<DmCard>(DmJson) : null));
-            _bridge.On("dm.read", async args => { RequireDm(args.Str("user")); return await _api.PostAsync<JsonElement>($"/messages/with/{args.Str("user")}/read", new { }); });
+            _bridge.On("dm.read", async args =>
+            {
+                RequireDm(args.Str("user"));
+                var result = await _api.PostAsync<JsonElement>($"/messages/with/{args.Str("user")}/read", new { });
+                DismissMessageNotifications(args.Str("user"));
+                return result;
+            });
             _bridge.On("dm.delete", async args => { RequireLogin(); return await _api.DeleteAsync<JsonElement>($"/messages/{Uri.EscapeDataString(args.Str("id"))}"); });
             _bridge.On("dm.safety", async args => await DmSafetyAsync(args.Str("user")));
             // Arayüz açık konuşmayı bildirir: o kişiden gelen mesaj, pencere öndeyken bildirim olmaz

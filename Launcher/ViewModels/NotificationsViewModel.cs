@@ -91,6 +91,14 @@ namespace VuluLauncher.ViewModels
             Update();
         }
 
+        /// <summary>Görülen mesajların bildirimleri (sohbet okundu) listeden kalkar.</summary>
+        public void OnRemoved(JsonElement data)
+        {
+            var ids = data.Items("ids").Select(i => i.ToString()).ToHashSet();
+            foreach (var item in Items.Where(i => ids.Contains(i.Id)).ToList()) Items.Remove(item);
+            Update();
+        }
+
         private void Update()
         {
             Unread = Items.Count(i => i.IsNew);

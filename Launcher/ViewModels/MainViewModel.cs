@@ -839,6 +839,9 @@ namespace VuluLauncher.ViewModels
                 case "notification":
                     Notifications.OnNotification(data);
                     break;
+                case "notificationsRemoved":
+                    Notifications.OnRemoved(data);
+                    break;
                 case "notificationClicked":
                     _ = TakeNotificationAsync();
                     break;

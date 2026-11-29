@@ -215,6 +215,22 @@ namespace VuluLauncher
             });
         }
 
+        /// <summary>
+        /// Sohbet okununca o kişinin mesaj ve davet bildirimleri bildirim merkezinden kalkar (görülmüş mesaj zilde
+        /// kalmasın); arayüz "notificationsRemoved" ile kaldırır.
+        /// </summary>
+        private void DismissMessageNotifications(string user)
+        {
+            List<long> removed;
+            lock (_notifications)
+            {
+                removed = _notifications.Where(n => n.Tag == "dm:" + user || n.Tag.StartsWith("invite:" + user + ":", StringComparison.Ordinal)).Select(n => n.Id).ToList();
+                if (removed.Count == 0) return;
+                _notifications.RemoveAll(n => removed.Contains(n.Id));
+            }
+            try { _bridge.Emit("notificationsRemoved", new { ids = removed }); } catch { /* arayüz kapalıysa listede zaten yok */ }
+        }
+
         /// <summary>Etiketten kişi: "dm:ali", "friend:ali", "profile:ali", "invite:ali:sunucu".</summary>
         private static string? PersonOfTag(string tag)
         {
