@@ -144,7 +144,7 @@
         <Style Selector="Border.stat2">
             <Setter Property="Background" Value="{StaticResource Surface}" />
             <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Padding" Value="9,7" />
+            <Setter Property="Padding" Value="8,7" />
         </Style>
         <Style Selector="Button.dtab.big"><Setter Property="FontSize" Value="14.5" /><Setter Property="Padding" Value="2,8" /><Setter Property="Margin" Value="0,0,20,0" /></Style>
         <Style Selector="Button.dtab">
@@ -418,8 +418,9 @@
 
         <!-- ── Instance sayfası (sol): sekmeler ve içerikleri ── -->
         <DockPanel Grid.Row="1" Grid.Column="0" IsVisible="{Binding PageOpen}" Margin="0,0,18,0">
+            <!-- Sekmeler tek başına bir satırda (sağdaki düğmeler sekmelerle çakışıyor, sekme değişince çubuk kayıyordu);
+                 sekmenin işlemleri altında ayrı bir satırda -->
             <Border DockPanel.Dock="Top" BorderBrush="{StaticResource CardLine}" BorderThickness="0,0,0,1" Margin="0,0,0,12">
-                <Grid ColumnDefinitions="*,Auto">
                     <StackPanel Orientation="Horizontal">
                         <Button Classes="dtab big" Classes.active="{Binding IsPageContent}" Content="İçerik" IsVisible="{Binding SelectedIsCustom}" Command="{Binding SelectPageTabCommand}" CommandParameter="content" />
                         <Button Classes="dtab big" Classes.active="{Binding IsPageWorlds}" Content="Dünyalar" Command="{Binding SelectPageTabCommand}" CommandParameter="worlds" />
@@ -432,25 +433,34 @@
                         </Button>
                         <Button Classes="dtab big" Classes.active="{Binding IsPageSettings}" Content="Ayarlar" Command="{Binding SelectPageTabCommand}" CommandParameter="settings" />
                     </StackPanel>
-                    <!-- Sekmeye göre işlemler -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,0,6">
+            </Border>
+            <!-- Sekmeye göre işlemler -->
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,12" IsVisible="{Binding !IsPageSettings}">
+                    <TextBox Width="220" Height="34" Watermark="Konsolda ara" Text="{Binding ConsoleQuery}" IsVisible="{Binding IsPageLog}" HorizontalAlignment="Left"
+                             VerticalContentAlignment="Center" CornerRadius="17" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsPageContent}">
                             <Button Classes="dbtn" Padding="12,0" Content="{Binding PageContent.CheckText}" IsEnabled="{Binding PageContent.CanCheck}" Command="{Binding PageContent.CheckUpdatesCommand}" />
                             <Button Classes="dbtn" Padding="12,0" Content="{Binding PageContent.UpdateAllText}" IsVisible="{Binding PageContent.HasStableUpdates}" Command="{Binding PageContent.UpdateAllCommand}" />
                             <Button Classes="primary" Height="36" Padding="14,0" CornerRadius="10" VerticalContentAlignment="Center" Content="+ İçerik ekle" Command="{Binding PageAddContentCommand}" />
                         </StackPanel>
                         <Button Classes="dbtn" Padding="12,0" Content="Yedekler ve geri yükleme" IsVisible="{Binding IsPageWorlds}" Command="{Binding OpenWorldsCommand}" />
-                        <Button Classes="dbtn" Padding="12,0" Content="{Binding ShotsMore}" IsVisible="{Binding IsPageShots}" Command="{Binding OpenShotsCommand}" />
+                        <Button Classes="dbtn" Padding="12,0" Content="{Binding ShotsMore}" Command="{Binding OpenShotsCommand}">
+                            <Button.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                    <Binding Path="IsPageShots" />
+                                    <Binding Path="ShotsMore" Converter="{x:Static StringConverters.IsNotNullOrEmpty}" />
+                                </MultiBinding>
+                            </Button.IsVisible>
+                        </Button>
                         <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsPageLog}">
-                            <TextBox Width="130" Height="34" Watermark="Ara" Text="{Binding ConsoleQuery}" ToolTip.Tip="Konsolda ara" VerticalContentAlignment="Center" CornerRadius="17" />
                             <Button Classes="dbtn" Padding="12,0" Content="Paylaş" Command="{Binding ShareLogCommand}" ToolTip.Tip="Oyunun günlüğünü mclo.gs'ye yükler, bağlantıyı panoya kopyalar (yardım isterken at)" />
                             <Button Classes="dbtn" Padding="12,0" Content="Kopyala" Click="OnCopyLog" ToolTip.Tip="Konsoldaki bütün satırları panoya kopyalar (hata bildirirken yapıştırılabilir)" />
                             <Button Classes="dbtn" Padding="12,0" Content="Klasör" Command="{Binding OpenLogsCommand}" ToolTip.Tip="Oyunun günlük dosyaları (latest.log)" />
                             <Button Classes="dbtn" Padding="12,0" Content="Temizle" Command="{Binding ClearConsoleCommand}" />
                         </StackPanel>
                     </StackPanel>
-                </Grid>
-            </Border>
+            </Grid>
             <Panel>
                         <ItemsControl x:Name="LogList" IsVisible="{Binding IsPageLog}" ItemsSource="{Binding ConsoleView}">
                             <ItemsControl.Template>
@@ -593,7 +603,7 @@
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                                 <StackPanel Spacing="2" VerticalAlignment="Center">
                                     <TextBlock Text="Ad, sürüm ve yükleyici" FontSize="14" FontWeight="SemiBold" />
-                                    <TextBlock Classes="dim" FontSize="12.5"><Run Text="{Binding Selected.Name}" /><Run Text=" · Minecraft " /><Run Text="{Binding Selected.McVersion}" /><Run Text=" · " /><Run Text="{Binding Selected.LoaderLabel}" /></TextBlock>
+                                    <TextBlock Classes="dim" FontSize="12.5" TextWrapping="Wrap"><Run Text="{Binding Selected.Name}" /><Run Text=" · Minecraft " /><Run Text="{Binding Selected.McVersion}" /><Run Text=" · " /><Run Text="{Binding Selected.LoaderLabel}" /></TextBlock>
                                 </StackPanel>
                                 <Button Grid.Column="1" Classes="dbtn" Padding="14,0" Content="Değiştir" Command="{Binding EditInstanceCommand}" VerticalAlignment="Center" />
                             </Grid>
@@ -631,7 +641,7 @@
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                                 <StackPanel Spacing="2" VerticalAlignment="Center">
                                     <TextBlock Text="Görünüm" FontSize="14" FontWeight="SemiBold" />
-                                    <TextBlock Text="Kütüphanedeki simge, logo ve arka plan resmi." Classes="dim" FontSize="12.5" />
+                                    <TextBlock Text="Kütüphanedeki simge, logo ve arka plan resmi." Classes="dim" FontSize="12.5" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <Button Grid.Column="1" Classes="dbtn" Padding="14,0" Content="Düzenle" Command="{Binding AppearanceCommand}" VerticalAlignment="Center" />
                             </Grid>
@@ -640,7 +650,7 @@
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                                 <StackPanel Spacing="2" VerticalAlignment="Center">
                                     <TextBlock Text="Dosyalar" FontSize="14" FontWeight="SemiBold" />
-                                    <TextBlock Text="Paketin klasörü; eksik ya da bozuk oyun dosyalarını denetle." Classes="dim" FontSize="12.5" />
+                                    <TextBlock Text="Paketin klasörü; eksik ya da bozuk oyun dosyalarını denetle." Classes="dim" FontSize="12.5" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <Button Classes="dbtn" Padding="14,0" Content="Klasörü aç" Command="{Binding OpenFolderCommand}" />
@@ -665,7 +675,7 @@
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                                 <StackPanel Spacing="2" VerticalAlignment="Center">
                                     <TextBlock Text="Kopya ve dışa aktarma" FontSize="14" FontWeight="SemiBold" />
-                                    <TextBlock Text="Paketin bir kopyasını oluştur ya da .mrpack dosyası olarak kaydet." Classes="dim" FontSize="12.5" />
+                                    <TextBlock Text="Paketin bir kopyasını oluştur ya da .mrpack dosyası olarak kaydet." Classes="dim" FontSize="12.5" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <Button Classes="dbtn" Padding="14,0" Content="Çoğalt" Command="{Binding DuplicateCommand}" />
@@ -677,7 +687,7 @@
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                                 <StackPanel Spacing="2" VerticalAlignment="Center">
                                     <TextBlock Text="Paketi sil" FontSize="14" FontWeight="SemiBold" />
-                                    <TextBlock Text="Modları, ayarları ve dünyalarıyla birlikte bu bilgisayardan silinir." Classes="dim" FontSize="12.5" />
+                                    <TextBlock Text="Modları, ayarları ve dünyalarıyla birlikte bu bilgisayardan silinir." Classes="dim" FontSize="12.5" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <Button Grid.Column="1" Classes="dbtn" Padding="14,0" Content="Sil" Foreground="{StaticResource Error}" Command="{Binding DeleteInstanceCommand}" VerticalAlignment="Center" />
                             </Grid>
@@ -796,11 +806,11 @@
                                        LetterSpacing="-0.5" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{Binding Selected.Description}" FontSize="13.5" Classes="muted" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
-                        <Grid ColumnDefinitions="0.8*,*,1.35*,0.9*" ColumnSpacing="6">
-                            <Border Classes="stat2"><StackPanel><TextBlock Text="Mod" Classes="dim" FontSize="11.5" /><TextBlock Text="{Binding ModCount}" FontWeight="SemiBold" /></StackPanel></Border>
-                            <Border Grid.Column="1" Classes="stat2"><StackPanel><TextBlock Text="Boyut" Classes="dim" FontSize="11.5" /><TextBlock Text="{Binding Size}" FontWeight="SemiBold" /></StackPanel></Border>
-                            <Border Grid.Column="2" Classes="stat2"><StackPanel><TextBlock Text="Güncel" Classes="dim" FontSize="11.5" /><TextBlock Text="{Binding Updated}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" /></StackPanel></Border>
-                            <Border Grid.Column="3" Classes="stat2"><StackPanel><TextBlock Text="Oynama" Classes="dim" FontSize="11.5" /><TextBlock Text="{Binding PlayTime}" FontWeight="SemiBold" /></StackPanel></Border>
+                        <Grid ColumnDefinitions="0.7*,0.95*,1.25*,1.2*" ColumnSpacing="6">
+                            <Border Classes="stat2"><StackPanel><TextBlock Text="Mod" Classes="dim" FontSize="11.5" /><TextBlock Text="{Binding ModCount}" FontWeight="SemiBold" FontSize="13.5" /></StackPanel></Border>
+                            <Border Grid.Column="1" Classes="stat2"><StackPanel><TextBlock Text="Boyut" Classes="dim" FontSize="11.5" /><TextBlock Text="{Binding Size}" FontWeight="SemiBold" FontSize="13.5" /></StackPanel></Border>
+                            <Border Grid.Column="2" Classes="stat2"><StackPanel><TextBlock Text="Güncel" Classes="dim" FontSize="11.5" /><TextBlock Text="{Binding Updated}" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis" /></StackPanel></Border>
+                            <Border Grid.Column="3" Classes="stat2"><StackPanel><TextBlock Text="Oynama" Classes="dim" FontSize="11.5" /><TextBlock Text="{Binding PlayTime}" FontWeight="SemiBold" FontSize="13.5" /></StackPanel></Border>
                         </Grid>
                         <!-- Paketin sunucusu -->
                         <Border IsVisible="{Binding HasPackServer}" Background="{StaticResource Surface}" CornerRadius="12" Padding="10">
@@ -826,13 +836,13 @@
                         <!-- Kısayollar: sık kullanılanlar tek tıkta -->
                         <StackPanel Spacing="6" Margin="0,4,0,0">
                             <TextBlock Text="KISAYOLLAR" Classes="dim" FontSize="11.5" FontWeight="SemiBold" LetterSpacing="0.6" />
-                            <UniformGrid Columns="2">
-                                <Button Classes="dbtn" Margin="0,0,6,6" HorizontalAlignment="Stretch" Content="Klasörü aç" Command="{Binding OpenFolderCommand}" />
-                                <Button Classes="dbtn" Margin="0,0,0,6" HorizontalAlignment="Stretch" Content="Mod ekle" IsVisible="{Binding SelectedIsCustom}" Command="{Binding PageAddContentCommand}" />
-                                <Button Classes="dbtn" Margin="0,0,6,6" HorizontalAlignment="Stretch" Content="Dünyalar ve yedekler" Command="{Binding OpenWorldsCommand}" />
-                                <Button Classes="dbtn" Margin="0,0,0,6" HorizontalAlignment="Stretch" Content="Görünüm" IsVisible="{Binding SelectedCanEditLook}" Command="{Binding AppearanceCommand}" />
-                                <Button Classes="dbtn" Margin="0,0,6,6" HorizontalAlignment="Stretch" Content="Masaüstüne kısayol" Command="{Binding CreateShortcutCommand}" />
-                                <Button Classes="dbtn" Margin="0,0,0,6" HorizontalAlignment="Stretch" Content="Dosyaları doğrula" Command="{Binding VerifyCommand}" />
+                            <UniformGrid Columns="2" Margin="-3,-3,-3,0">
+                                <Button Classes="dbtn" Margin="3" HorizontalAlignment="Stretch" Content="Klasörü aç" Command="{Binding OpenFolderCommand}" />
+                                <Button Classes="dbtn" Margin="3" HorizontalAlignment="Stretch" Content="Mod ekle" IsVisible="{Binding SelectedIsCustom}" Command="{Binding PageAddContentCommand}" />
+                                <Button Classes="dbtn" Margin="3" HorizontalAlignment="Stretch" Content="Dünyalar ve yedekler" Command="{Binding OpenWorldsCommand}" />
+                                <Button Classes="dbtn" Margin="3" HorizontalAlignment="Stretch" Content="Görünüm" IsVisible="{Binding SelectedCanEditLook}" Command="{Binding AppearanceCommand}" />
+                                <Button Classes="dbtn" Margin="3" HorizontalAlignment="Stretch" Content="Masaüstüne kısayol" Command="{Binding CreateShortcutCommand}" />
+                                <Button Classes="dbtn" Margin="3" HorizontalAlignment="Stretch" Content="Dosyaları doğrula" Command="{Binding VerifyCommand}" />
                             </UniformGrid>
                         </StackPanel>
                         <!-- Burada oynayanlar -->

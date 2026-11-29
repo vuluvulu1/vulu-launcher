@@ -552,7 +552,36 @@ namespace VuluLauncher.ViewModels
             }
             AppendLog("Launcher güncel.");
             AppendLog("Önizleme modu: sunucuya bağlanılmadı.", "warn");
+            // VULU_UI_RICH=1: gerçeğe yakın dolu veriler (uzun adlar, logolu vulu paketi, sunucu kartı, uzun bellek uyarısı)
+            // ki taşma ve üst üste binme hataları önizlemede de görünsün
+            if (Environment.GetEnvironmentVariable("VULU_UI_RICH") == "1") LoadRichPreview();
             Refresh();
+        }
+
+        private void LoadRichPreview()
+        {
+            var resmi = new InstanceItem
+            {
+                Id = "p:resmi", Kind = "custom", Name = "vulu resmi", SharedPackId = "vp:resmi",
+                Description = "Resmi vulu sunucusuna girmek için ihtiyacın olan paket. Sınıflar, büyüler, yeni biyomlar ve teknoloji modlarıyla uzun soluklu bir hayatta kalma.",
+                McVersion = "26.3", Loader = "fabric", RecommendedRamGb = 8, LogoUrl = "assets/minecraftlogo.png", BackgroundUrl = "assets/launchervanillabg.jpg",
+            };
+            Instances.Insert(0, resmi);
+            Instances.Add(new InstanceItem { Id = "p:atm", Kind = "custom", Name = "All The Mods 10 - To The Sky (Uzun Adlı Modpack)", Description = "CurseForge modpack'i", McVersion = "1.21.1", Loader = "neoforge", RecommendedRamGb = 10 });
+            Instances.Add(new InstanceItem { Id = "p:create", Kind = "custom", Name = "Create: Above and Beyond", Description = "Modrinth modpack'i", McVersion = "1.20.1", Loader = "forge", RecommendedRamGb = 6 });
+            Instances.Add(new InstanceItem { Id = "p:quilt", Kind = "custom", Name = "Deneme", Description = "", McVersion = "1.21.4", Loader = "quilt", RecommendedRamGb = 4 });
+            foreach (var item in Instances.Skip(2)) _ = LoadThumbnailAsync(item);
+            _ = LoadThumbnailAsync(resmi);
+            _totalRamGb = 16;
+            Selected = resmi;
+            RamGb = 4;
+            ModCount = "111"; Size = "617 MB"; Updated = "11 gün önce"; PlayTime = "6 sa 42 dk";
+            if (Main?.Servers is { } servers)
+            {
+                var card = servers.AddPreviewServer("vulu resmi", "vuluvulu.com.tr", "p:resmi", "0/69");
+                servers.AddPreviewServer("Yaratıcı Dünya (çok uzun sunucu adı deneme)", "yaratici.vuluvulu.com.tr:25566", null, "3/20");
+                PackServer = card;
+            }
         }
 #endif
 

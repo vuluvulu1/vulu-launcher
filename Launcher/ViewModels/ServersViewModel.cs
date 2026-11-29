@@ -294,6 +294,7 @@ namespace VuluLauncher.ViewModels
         public ServersViewModel(MainViewModel main)
         {
             _main = main;
+            Servers.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowLoadError));
             _timer = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background, async (_, _) =>
             {
                 if (_main.SelectedTab?.Page != this) { _timer!.Stop(); return; }
@@ -303,9 +304,23 @@ namespace VuluLauncher.ViewModels
         }
 
         public ObservableCollection<ServerCard> Servers { get; } = new();
+
+#if DEBUG
+        /// <summary>Yalnızca önizlemede (VULU_UI_RICH): oturum yokken sunucu kartı görünümü için örnek sunucu.</summary>
+        public ServerCard AddPreviewServer(string name, string address, string? instanceId, string players)
+        {
+            var json = System.Text.Json.JsonSerializer.SerializeToElement(new { id = "srv:" + name, name, address, instanceId, mcVersion = "26.3", description = "vulu'nun hayatta kalma sunucusu", chat = true });
+            var card = new ServerCard(this, json, instanceId != null ? "vulu resmi" : "Vanilla 26.3") { State = "online", Players = players, Fill = 0.1 };
+            Servers.Add(card);
+            IsEmpty = false;
+            return card;
+        }
+#endif
         public ObservableCollection<PersonItem> Online { get; } = new();
-        [ObservableProperty] private string _status = "";
-        [ObservableProperty] private bool _isEmpty;
+        [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowLoadError))] private string _status = "";
+        [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowLoadError))] private bool _isEmpty;
+        /// <summary>Yükleme hatası kutusu yalnızca gösterilecek sunucu yokken (yenileme başarısız olunca eski kartların üstüne biniyordu).</summary>
+        public bool ShowLoadError => Status.Length > 0 && Servers.Count == 0;
         /// <summary>İlk yükleme sürüyor: kartların yerinde parlayan kutular durur.</summary>
         [ObservableProperty] private bool _firstLoad;
         [ObservableProperty] private string _onlineCount = "";

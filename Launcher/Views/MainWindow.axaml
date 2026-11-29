@@ -87,8 +87,8 @@
                             VerticalAlignment="Center" AutomationProperties.Name="Hızlı arama">
                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                             <Path Classes="icon" Data="M11 4.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13zM16 16l4.5 4.5" Width="15" Height="15" />
-                            <TextBlock Grid.Column="1" Text="Paket, sayfa ya da kişi ara" Classes="dim" FontSize="13" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="2" Text="Ctrl+K" FontFamily="{StaticResource Mono}" Classes="dim" FontSize="11" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="Paket, sayfa ya da kişi ara" Classes="dim" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="SearchHint" Grid.Column="2" Text="Ctrl+K" FontFamily="{StaticResource Mono}" Classes="dim" FontSize="11" VerticalAlignment="Center" />
                         </Grid>
                     </Button>
                     </Border>
@@ -608,9 +608,14 @@
                             <!-- Kutu başlık çubuğunun altında kalır (üstte pay) ve kenarlara yapışmaz; büyük kutular bu alana sığacak
                                  kadar kısalır, köşedeki × de bu payın içinde durur (başlık çubuğuyla ve pencere düğmeleriyle çakışmaz) -->
                             <Grid HorizontalAlignment="Center" VerticalAlignment="Center" Margin="32,76,32,28">
-                                <Border Classes="modal-box" Width="{Binding Width}" MaxHeight="760" Background="{StaticResource Panel}" BorderThickness="1">
+                                <!-- Büyük yazı boyutunda ya da küçük pencerede kutu alana sığar (önceden kenarlardan kesiliyordu): genişlik katmana
+                                     göre sınırlı (içerik yeniden dizilir); yükseklik yine de sığmazsa kutu içeriğiyle orantılı küçülür (sığıyorsa olduğu gibi) -->
+                                <Viewbox StretchDirection="DownOnly" Stretch="Uniform">
+                                <Border Classes="modal-box" Width="{Binding Width}" MaxHeight="760" Background="{StaticResource Panel}" BorderThickness="1"
+                                        MaxWidth="{Binding $parent[ItemsControl].Bounds.Width, Converter={x:Static v:KutBrushes.ModalMaxWidth}}">
                                     <v:ModalHost />
                                 </Border>
+                                </Viewbox>
                                 <!-- Her kutuda sağ üst köşede büyük, yuvarlak kapat düğmesi: köşeden yarı dışarıda (kutu kırpılsa da kesilmez, içerikle çakışmaz) -->
                                 <Button Classes="modal-close" IsVisible="{Binding ShowCloseButton}" Command="{Binding DismissCommand}" ToolTip.Tip="Kapat (Esc)" AutomationProperties.Name="Kapat">
                                     <StackPanel Orientation="Horizontal" Spacing="8">

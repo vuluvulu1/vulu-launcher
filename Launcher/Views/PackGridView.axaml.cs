@@ -1,4 +1,4 @@
-using Avalonia.Controls;
+﻿using Avalonia.Controls;
 using Avalonia.Data.Converters;
 using Avalonia.Media;
 using Avalonia.Input;
@@ -35,6 +35,8 @@ namespace VuluLauncher.Views
 
         /// <summary>true → 1, false → 0 (ör. Kütüphane rayı giriş ekranında görünmesin).</summary>
         public static readonly IValueConverter OneIfTrue = new FuncValueConverter<bool, double>(b => b ? 1 : 0);
+        /// <summary>Kutunun sığabileceği en büyük genişlik: kutu katmanının genişliği eksi iki yandaki pay (32 + 32).</summary>
+        public static readonly IValueConverter ModalMaxWidth = new FuncValueConverter<double, double>(w => w > 0 ? Math.Max(320, w - 64) : double.PositiveInfinity);
 
         /// <summary>false ise 2 sütun kaplar (ör. sürüm seçicisi yokken bellek seçicisi yanındaki boş yeri de alır).</summary>
         public static readonly IValueConverter SpanUnless = new FuncValueConverter<bool, int>(b => b ? 1 : 2);

@@ -67,7 +67,7 @@
         <!-- ── Kartlar ── -->
         <Grid Grid.Row="1" RowDefinitions="Auto,*">
             <StackPanel Spacing="10" Margin="0,0,16,0">
-                <v:EmptyState IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Margin="0,30,0,0" Icon="!" Title="Sunucular yüklenemedi"
+                <v:EmptyState IsVisible="{Binding ShowLoadError}" Margin="0,30,0,0" Icon="!" Title="Sunucular yüklenemedi"
                               Text="{Binding Status}" ActionText="Tekrar dene" Command="{Binding LoadCommand}" />
                 <v:EmptyState IsVisible="{Binding IsEmpty}" Margin="0,30,0,0" Icon="🗄" Title="Henüz sunucu yok" Text="Admin bir sunucu eklediğinde burada görünecek." />
                 <UniformGrid Columns="2" IsVisible="{Binding FirstLoad}">

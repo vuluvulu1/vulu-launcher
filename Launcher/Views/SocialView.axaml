@@ -170,10 +170,11 @@
         <!-- ── Akış ───────────────────────────────────────────────────── -->
         <ScrollViewer x:Name="FeedPane" Grid.Column="1" Grid.RowSpan="2" IsVisible="{Binding IsFeed}">
             <StackPanel Margin="26,22,26,28" Spacing="14">
-                <Grid ColumnDefinitions="*,Auto">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                     <StackPanel Spacing="4" VerticalAlignment="Center">
                         <TextBlock x:Name="FeedTitle" Text="Akış" Classes="page-title" />
-                        <TextBlock Text="Oyuncuların paylaştığı ekran görüntüleri. Yalnızca vulu üyeleri görebilir." Classes="muted" />
+                        <!-- Dar alanda (büyük yazı boyutu) sağdaki düğmelerin altına girmesin -->
+                        <TextBlock Text="Oyuncuların paylaştığı ekran görüntüleri. Yalnızca vulu üyeleri görebilir." Classes="muted" TextWrapping="Wrap" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Bottom">
                         <Border Classes="segmented">

@@ -114,6 +114,12 @@ namespace VuluLauncher.Views
             }, Avalonia.Threading.DispatcherPriority.Loaded);
             Opened += (_, _) => Remeasure();
             Themes.Changed += Remeasure;
+            // Meşale: arama kutusu ortada; sekmelerle sağdaki düğmeler arasındaki boşluk daralınca (büyük yazı boyutu, dar
+            // pencere) kutu da daralır, sekmelerin ve zilin üstüne binmez
+            TitleGrid.SizeChanged += (_, _) => FitSearchPill();
+            NavTabs.LayoutUpdated += (_, _) => FitSearchPill();   // sekmeler sonradan yerleşir; genişlik yalnızca değişince yazılır
+            TitleButtons.SizeChanged += (_, _) => FitSearchPill();
+            Themes.Changed += () => Avalonia.Threading.Dispatcher.UIThread.Post(FitSearchPill, Avalonia.Threading.DispatcherPriority.Loaded);
             // Kütüphane rayı: seçili sekmenin işareti
             void QueueRailMark() => Avalonia.Threading.Dispatcher.UIThread.Post(PlaceRailMark, Avalonia.Threading.DispatcherPriority.Loaded);
             Opened += (_, _) => QueueRailMark();
@@ -202,6 +208,26 @@ namespace VuluLauncher.Views
                     e.Handled = true;
                 }
             };
+        }
+
+        private void FitSearchPill()
+        {
+            if (Themes.IsKutuphane || !NavTabs.IsEffectivelyVisible)
+            {
+                SearchPill.ClearValue(WidthProperty);
+                SearchHint.IsVisible = true;
+                return;
+            }
+            // Sekme listesi orta sütunu boydan boya kaplar; sekmelerin bittiği yer son görünen sekmenin sağ kenarı
+            double tabsEnd = 0;
+            foreach (var tab in NavTabs.GetVisualDescendants().OfType<Button>())
+                if (tab.IsEffectivelyVisible && tab.TranslatePoint(new Point(tab.Bounds.Width, 0), TitleGrid) is { } end) tabsEnd = Math.Max(tabsEnd, end.X);
+            if (tabsEnd <= 0 || TitleButtons.TranslatePoint(new Point(0, 0), TitleGrid) is not { } buttonsStart) return;
+            double center = TitleGrid.Bounds.Width / 2;
+            double room = 2 * Math.Min(center - tabsEnd, buttonsStart.X - center) - 24;
+            double width = Math.Clamp(room, 150, 300);
+            if (Math.Abs(SearchPill.Width - width) > 0.5 || double.IsNaN(SearchPill.Width)) SearchPill.Width = width;
+            SearchHint.IsVisible = width >= 240;
         }
 
         /// <summary>Kutunun dışına (karartmaya) tıklandı: kutu kapanır. Kutunun içine tıklamak kapatmaz.</summary>
