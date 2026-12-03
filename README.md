@@ -12,17 +12,19 @@ Minecraft'ı kurmayı, modlamayı ve oynamayı tek bir uygulamada toplayan bir l
 <img src="https://img.shields.io/badge/.NET-10-c9a992?logo=dotnet&logoColor=white&labelColor=1a1410" alt=".NET 10">
 <img src="https://img.shields.io/badge/aray%C3%BCz-Avalonia-654127?labelColor=1a1410" alt="Arayüz: Avalonia">
 
-**[İndir (vulu-launcher-setup.exe)](https://vuluvulu.com.tr/api/download/windows)** · [vuluvulu.com.tr](https://vuluvulu.com.tr/launcher)
+**[Windows için indir](https://vuluvulu.com.tr/api/download/windows)** · **[Linux için indir](https://vuluvulu.com.tr/api/download/linux)** · [vuluvulu.com.tr](https://vuluvulu.com.tr/launcher)
 
 <br>
 
-<img src="docs/screenshots/home.png" alt="Oyna sayfası" width="860" />
+<img src="docs/screenshots/library.png" alt="Kütüphane teması: paket sayfası" width="49%" /> <img src="docs/screenshots/home.png" alt="Meşale teması: Oyna sayfası" width="49%" />
 
 </div>
 
 ## Kurulum
 
 `vulu-launcher-setup.exe` dosyasını indirip çalıştır. Launcher her açılışta kendini günceller; güncellemeler imzalıdır, imzası tutmayan sürüm kurulmaz. Kaldırmak için Windows'un "Uygulamalar" listesini kullanabilirsin.
+
+Linux'ta `vulu-launcher-setup-x86_64.AppImage` dosyasını indirip çalıştır (açılmazsa: `chmod +x vulu-launcher-setup-x86_64.AppImage`). Launcher kendi klasörüne (`~/.local/share/vuluLauncher`) kurulur ve uygulama menüsüne eklenir; yönetici izni gerekmez. Kaldırmak için menüdeki kayda sağ tıklayıp "Kaldır"ı seç.
 
 Hesaplar şimdilik admin onayıyla açılıyor: giriş ekranından ya da [siteden](https://vuluvulu.com.tr/kayit) kayıt ol, e-postana gelen bağlantıyı aç; bir admin onaylayınca hesabın açılır.
 
