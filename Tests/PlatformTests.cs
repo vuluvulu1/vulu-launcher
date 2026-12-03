@@ -38,7 +38,7 @@ namespace VuluLauncher.Tests
         [Fact]
         public void HostWithoutWindowDropsUiMessagesWithoutThrowing()
         {
-            using var host = new WindowsHost(new Avalonia.Controls.ApplicationLifetimes.ClassicDesktopStyleApplicationLifetime());
+            using var host = new DesktopHost(new Avalonia.Controls.ApplicationLifetimes.ClassicDesktopStyleApplicationLifetime());
             host.SendToUi("{\"id\":\"1\",\"ok\":true}");
             host.SendToUi("bozuk json");
             Assert.True(host.CanHideToTray);

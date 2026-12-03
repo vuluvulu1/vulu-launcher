@@ -19,6 +19,9 @@ namespace VuluLauncher
             var action = StartupAction.Parse(args);
             // Bilgisayar açılışı (başlangıç kaydı): pencere açılmadan bildirim alanında başlar
             bool startInTray = args.Contains("--tray");
+            // Linux'ta program klasörü (ör. derleme çıktısı ya da /opt) oyun dosyaları için uygun değil:
+            // her şey kullanıcının veri klasöründe durur (~/.local/share/vuluLauncher)
+            if (!OperatingSystem.IsWindows()) AppPaths.Initialize(AppPaths.AppData, AppPaths.AppData);
 #if DEBUG
             // Yalnızca geliştirme derlemesinde: testler gerçek kullanıcı verisine (kayıtlı şifre, ayarlar) dokunmasın
             if (Environment.GetEnvironmentVariable("VULU_APP_DATA") is { Length: > 0 } testData)
@@ -68,7 +71,7 @@ namespace VuluLauncher
             PerfProbe.Mark("avalonia hazır");
 #endif
 
-            using var host = new WindowsHost(lifetime);
+            using var host = new DesktopHost(lifetime);
             var bridge = new Bridge(host.SendToUi);
             CoreClient.Instance.Attach(bridge);
             var app = new LauncherApp(bridge, host);
@@ -78,6 +81,8 @@ namespace VuluLauncher
             app.SetStartupAction(action);
             single.Listen(app.OnRemoteCommand);
             app.ApplyStartWithSystem();
+            // Linux: uygulama menüsünde görünsün (başlat menüsü kısayolunun karşılığı; kurucu yok)
+            if (!OperatingSystem.IsWindows() && Environment.ProcessPath is { } exePath) LinuxDesktop.RegisterApplication(exePath);
             if (startInTray) app.StartInBackground();
 
             host.Start(startInTray);
@@ -93,7 +98,7 @@ namespace VuluLauncher
         internal static (double Width, double Height, double Scale) WindowLayoutDip(string setting)
         {
             var (width, height, zoom) = WindowLayout(setting);
-            double dpi = Math.Max(1, GetDpiForSystem() / 96.0);
+            double dpi = SystemScale();
             return (width / dpi, height / dpi, zoom / 100.0);
         }
 
@@ -112,7 +117,7 @@ namespace VuluLauncher
 
         private static (int Width, int Height, int Zoom) BaseLayout(string setting)
         {
-            double dpi = Math.Max(1, GetDpiForSystem() / 96.0);
+            double dpi = SystemScale();
             if (AppSettings.ParseWindowSize(setting) is { } size)
             {
                 var (w, h) = FitToWorkArea(size.Width, size.Height);
@@ -142,6 +147,16 @@ namespace VuluLauncher
         /// <summary>Masaüstünün görev çubuğu dışındaki alanı (piksel).</summary>
         internal static (int Width, int Height)? WorkArea()
         {
+            if (!OperatingSystem.IsWindows())
+            {
+                // Linux: ekran bilgisi Avalonia'dan (pencere kurulduktan sonra); piksel cinsinden
+                try
+                {
+                    if (ScreenSource?.Screens.Primary is { } screen) return (screen.WorkingArea.Width, screen.WorkingArea.Height);
+                }
+                catch { }
+                return null;
+            }
             var area = new RECT();
             return SystemParametersInfo(0x0030 /* SPI_GETWORKAREA */, 0, ref area, 0)
                 ? (area.Right - area.Left, area.Bottom - area.Top) : null;
@@ -170,6 +185,17 @@ namespace VuluLauncher
             {
                 return false;
             }
+        }
+
+        /// <summary>Linux'ta ekran bilgisinin okunacağı pencere (DesktopHost kurar).</summary>
+        internal static TopLevel? ScreenSource { get; set; }
+
+        /// <summary>Sistem ölçeği (1 = %100). Windows'ta sistem DPI'ı; Linux'ta birincil ekranın ölçeği.</summary>
+        private static double SystemScale()
+        {
+            if (OperatingSystem.IsWindows()) return Math.Max(1, GetDpiForSystem() / 96.0);
+            try { if (ScreenSource?.Screens.Primary is { } screen) return Math.Max(1, screen.Scaling); } catch { }
+            return 1;
         }
 
         [DllImport("user32.dll")] private static extern uint GetDpiForSystem();

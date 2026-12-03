@@ -1,3 +1,4 @@
+using System.Formats.Tar;
 using System.IO.Compression;
 
 namespace VuluLauncher
@@ -17,6 +18,9 @@ namespace VuluLauncher
         }
 
         public static string JavaRoot => Path.Combine(AppPaths.Base, "java");
+
+        /// <summary>Java'nın çalıştırılabilir dosyasının adı: Windows'ta java.exe, Linux'ta java.</summary>
+        internal static string JavaExeName => OperatingSystem.IsWindows() ? "java.exe" : "java";
 
         /// <summary>
         /// Minecraft'ın istediği sürümü, Adoptium'da bulunan en yakın uzun destekli sürüme eşler.
@@ -86,7 +90,7 @@ namespace VuluLauncher
                 own?.Complete($"Java {major} kuruldu");
 
                 return FindJavaExe(installDir)
-                    ?? throw new FileNotFoundException(L.F("Java {0} kuruldu ama java.exe bulunamadı: {1}", major, installDir));
+                    ?? throw new FileNotFoundException(L.F("Java {0} kuruldu ama {1} bulunamadı: {2}", major, JavaExeName, installDir));
             }
             finally
             {
@@ -107,6 +111,7 @@ namespace VuluLauncher
         {
             if (_detected != null && DateTime.UtcNow - _detectedAt < TimeSpan.FromMinutes(1)) return _detected;
             var found = new List<DetectedJava>();
+            if (OperatingSystem.IsLinux()) return _detected = DetectLinux();
             if (!OperatingSystem.IsWindows()) return _detected = found;
 
             var homes = new List<(string Home, string Source)>();
@@ -141,6 +146,56 @@ namespace VuluLauncher
             }
             _detectedAt = DateTime.UtcNow;
             return _detected = found.OrderByDescending(f => f.Major).ToList();
+        }
+
+        /// <summary>
+        /// Linux'ta kurulu Java'lar: JAVA_HOME, dağıtımın paketleri (/usr/lib/jvm, ör. Fedora'da java-21-openjdk),
+        /// SDKMAN ve resmi Minecraft launcher'ının ~/.minecraft/runtime klasörü.
+        /// </summary>
+        private static List<DetectedJava> DetectLinux()
+        {
+            var homes = new List<(string Home, string Source)>();
+            if (Environment.GetEnvironmentVariable("JAVA_HOME") is { Length: > 0 } javaHome) homes.Add((javaHome, "JAVA_HOME"));
+            string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            foreach (var (root, source) in new[] { ("/usr/lib/jvm", "sistem"), ("/usr/lib64/jvm", "sistem"), ("/opt/java", "sistem"),
+                         (Path.Combine(user, ".sdkman", "candidates", "java"), "SDKMAN") })
+            {
+                if (!Directory.Exists(root)) continue;
+                try { foreach (var home in Directory.GetDirectories(root)) homes.Add((home, source)); } catch { }
+            }
+            string mojang = Path.Combine(user, ".minecraft", "runtime");
+            if (Directory.Exists(mojang))
+                try
+                {
+                    foreach (var runtime in Directory.GetDirectories(mojang))
+                        foreach (var platform in Directory.GetDirectories(runtime))
+                            foreach (var home in Directory.GetDirectories(platform)) homes.Add((home, "Minecraft Launcher"));
+                }
+                catch { }
+
+            var found = new List<DetectedJava>();
+            var seen = new HashSet<string>();
+            foreach (var (home, source) in homes)
+            {
+                string exe = Path.Combine(home, "bin", "java");
+                if (!File.Exists(exe) || ReadVersion(home) is not { } version) continue;
+                // /usr/lib/jvm'de aynı Java'yı gösteren birçok bağlantı olur (jre-21, java-21-openjdk...): bir kez sayılır
+                int major = ParseMajor(version);
+                if (major > 0 && seen.Add(ResolveHome(home))) found.Add(new DetectedJava(major, version, exe, source));
+            }
+            _detectedAt = DateTime.UtcNow;
+            return found.OrderByDescending(f => f.Major).ToList();
+        }
+
+        /// <summary>Bağlantılar çözülmüş Java klasörü (aynı kurulumun iki adı tek sayılsın).</summary>
+        private static string ResolveHome(string home)
+        {
+            try
+            {
+                var info = new DirectoryInfo(home);
+                return (info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? info.FullName).TrimEnd('/');
+            }
+            catch { return home; }
         }
 
         /// <summary>Java klasöründeki "release" dosyasından JAVA_VERSION (ör. "21.0.4" ya da eski "1.8.0_402").</summary>
@@ -178,7 +233,7 @@ namespace VuluLauncher
 
         private async Task InstallAsync(int major, string installDir, DownloadItem item, CancellationToken cancellation)
         {
-            string zipPath = Path.Combine(Path.GetTempPath(), $"vulu-temurin-{major}.zip");
+            string zipPath = Path.Combine(Path.GetTempPath(), $"vulu-temurin-{major}" + (OperatingSystem.IsWindows() ? ".zip" : ".tar.gz"));
             string stagingDir = installDir + ".tmp";
 
             try
@@ -206,7 +261,16 @@ namespace VuluLauncher
                 await Task.Run(() =>
                 {
                     if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, recursive: true);
-                    ZipFile.ExtractToDirectory(zipPath, stagingDir);
+                    if (OperatingSystem.IsWindows())
+                        ZipFile.ExtractToDirectory(zipPath, stagingDir);
+                    else
+                    {
+                        // Linux paketi tar.gz; çalıştırma izinleri tar'ın içinde saklanır, açarken korunur
+                        Directory.CreateDirectory(stagingDir);
+                        using var file = File.OpenRead(zipPath);
+                        using var gzip = new GZipStream(file, CompressionMode.Decompress);
+                        TarFile.ExtractToDirectory(gzip, stagingDir, overwriteFiles: true);
+                    }
 
                     if (Directory.Exists(installDir)) Directory.Delete(installDir, recursive: true);
                     Directory.CreateDirectory(Path.GetDirectoryName(installDir)!);
@@ -223,19 +287,27 @@ namespace VuluLauncher
         }
 
         private static string BinaryUrl(int major, string imageType) =>
-            $"https://api.adoptium.net/v3/binary/latest/{major}/ga/windows/x64/{imageType}/hotspot/normal/eclipse";
+            $"https://api.adoptium.net/v3/binary/latest/{major}/ga/{AdoptiumOs}/{AdoptiumArch}/{imageType}/hotspot/normal/eclipse";
+
+        private static string AdoptiumOs => OperatingSystem.IsWindows() ? "windows" : "linux";
+
+        private static string AdoptiumArch => System.Runtime.InteropServices.RuntimeInformation.OSArchitecture switch
+        {
+            System.Runtime.InteropServices.Architecture.Arm64 => "aarch64",
+            _ => "x64",
+        };
 
         /// <summary>Zip içinde "jdk-17.0.x+y-jre/bin/java.exe" gibi tek bir üst klasör bulunur.</summary>
         private static string? FindJavaExe(string installDir)
         {
             if (!Directory.Exists(installDir)) return null;
 
-            string direct = Path.Combine(installDir, "bin", "java.exe");
+            string direct = Path.Combine(installDir, "bin", JavaExeName);
             if (File.Exists(direct)) return direct;
 
             foreach (var sub in Directory.GetDirectories(installDir))
             {
-                string candidate = Path.Combine(sub, "bin", "java.exe");
+                string candidate = Path.Combine(sub, "bin", JavaExeName);
                 if (File.Exists(candidate)) return candidate;
             }
             return null;

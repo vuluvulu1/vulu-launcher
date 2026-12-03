@@ -12,11 +12,16 @@ using VuluLauncher.Views;
 
 namespace VuluLauncher
 {
-    /// <summary>Windows: Avalonia penceresi, bildirim alanı simgesi, DPAPI ve Gezgin.</summary>
-    internal sealed class WindowsHost : IPlatformHost, IDisposable
+    /// <summary>
+    /// Masaüstü (Windows ve Linux): Avalonia penceresi, bildirim alanı simgesi, şifreli saklama ve dosya yöneticisi.
+    /// Windows'ta Win32/DPAPI/Gezgin; Linux'ta freedesktop karşılıkları (Services/LinuxDesktop, Services/LinuxTray).
+    /// </summary>
+    internal sealed class DesktopHost : IPlatformHost, IDisposable
     {
+        private static readonly bool IsWindows = OperatingSystem.IsWindows();
         private readonly ClassicDesktopStyleApplicationLifetime _lifetime;
         private readonly TrayNotifier _tray = new(Path.Combine(AppContext.BaseDirectory, "logo.ico"));
+        private readonly LinuxTray? _linuxTray = OperatingSystem.IsWindows() ? null : new LinuxTray();
         private Views.DesktopToastWindow? _toasts;
         private event Action<string?>? ToastClicked;
 
@@ -29,11 +34,22 @@ namespace VuluLauncher
         // Bildirim alanındayken beş dakikada bir bellek boşaltılır
         private DispatcherTimer? _trimTimer;
 
-        public WindowsHost(ClassicDesktopStyleApplicationLifetime lifetime)
+        public DesktopHost(ClassicDesktopStyleApplicationLifetime lifetime)
         {
             _lifetime = lifetime;
             _tray.IconClicked += BringToFront;
             _tray.ExitRequested += Exit;
+            if (_linuxTray != null)
+            {
+                _linuxTray.IconClicked += BringToFront;
+                _linuxTray.ExitRequested += Exit;
+            }
+        }
+
+        private void ShowTrayIcon()
+        {
+            if (_linuxTray != null) _linuxTray.ShowIcon();
+            else _tray.ShowIcon();
         }
 
         /// <summary>
@@ -45,8 +61,8 @@ namespace VuluLauncher
         /// <summary>Bildirime (Windows bildirimi ya da sağ alttaki kart) tıklanınca; LauncherApp oluşturulunca bağlanır.</summary>
         public event Action<string?>? NotificationClicked
         {
-            add { _tray.Clicked += value; ToastClicked += value; }
-            remove { _tray.Clicked -= value; ToastClicked -= value; }
+            add { _tray.Clicked += value; ToastClicked += value; if (_linuxTray != null) _linuxTray.Clicked += value; }
+            remove { _tray.Clicked -= value; ToastClicked -= value; if (_linuxTray != null) _linuxTray.Clicked -= value; }
         }
 
         /// <summary>
@@ -63,10 +79,11 @@ namespace VuluLauncher
 #if DEBUG
             PerfProbe.Mark("pencere nesnesi");
 #endif
+            Program.ScreenSource = _window;
             ApplyLayout(AppSettings.Current.WindowSize);
             _window.Opened += (_, _) =>
             {
-                _hwnd = _window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+                _hwnd = IsWindows ? _window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero : IntPtr.Zero;
                 RoundCorners(_hwnd);
                 UpdateTaskbarProgress();
             };
@@ -114,7 +131,7 @@ namespace VuluLauncher
 
             if (startInTray)
             {
-                _tray.ShowIcon();
+                ShowTrayIcon();
                 // Sağ altta kısa bir kart: launcher'ın arka planda çalıştığı belli olsun; tıklanınca pencere açılır
                 Notify("vulu Launcher çalışıyor", "Simge durumunda başladı; mesajlar ve bildirimler gelecek. Açmak için tıkla.", null);
                 EnterTray();
@@ -162,9 +179,10 @@ namespace VuluLauncher
             Efficiency.Leave();
         }
 
-        public string Platform => "windows";
+        public string Platform => IsWindows ? "windows" : "linux";
         public bool CanLaunchGame => true;
-        public bool CanSelfUpdate => true;
+        // Linux'ta henüz güncelleme akışı yok (yayın akışında Linux paketi yok); git pull + derleme ile güncellenir
+        public bool CanSelfUpdate => IsWindows;
         public bool IsDesktop => true;
 
         public void SendToUi(string json) => CoreClient.Instance.Receive(json);
@@ -178,7 +196,7 @@ namespace VuluLauncher
             if (!_visible) { LeaveTray(); _window.Show(); _visible = true; }
             if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
             _window.Activate();
-            if (_hwnd != IntPtr.Zero) TrayNotifier.BringToFront(_hwnd);
+            if (IsWindows && _hwnd != IntPtr.Zero) TrayNotifier.BringToFront(_hwnd);
         });
 
         public void Minimize() => Dispatcher.UIThread.Post(() => { if (_window != null) _window.WindowState = WindowState.Minimized; });
@@ -191,7 +209,7 @@ namespace VuluLauncher
         public void HideToTray() => Dispatcher.UIThread.Post(() =>
         {
             if (_window == null || !_visible) return;
-            _tray.ShowIcon();
+            ShowTrayIcon();
             _window.Hide();
             _visible = false;
             _active = false;
@@ -232,6 +250,11 @@ namespace VuluLauncher
         {
             // Geliştirme derlemesi başlangıç kaydını değiştirmez (kayıt dağıtılan launcher'ı göstermeli)
 #if !DEBUG
+            if (!IsWindows)
+            {
+                if (Environment.ProcessPath is { } path) LinuxDesktop.SetStartWithSystem(enabled, path);
+                return;
+            }
             try
             {
                 using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey, writable: true);
@@ -272,7 +295,13 @@ namespace VuluLauncher
         /// </summary>
         public void Notify(string title, string body, string? tag) => Notify(title, body, tag, null);
 
-        public void Notify(string title, string body, string? tag, string? imagePath) => Dispatcher.UIThread.Post(() =>
+        public void Notify(string title, string body, string? tag, string? imagePath)
+        {
+            if (_linuxTray != null) { _linuxTray.Notify(title, body, tag, imagePath); return; }
+            NotifyWindows(title, body, tag, imagePath);
+        }
+
+        private void NotifyWindows(string title, string body, string? tag, string? imagePath) => Dispatcher.UIThread.Post(() =>
         {
             try
             {
@@ -295,33 +324,45 @@ namespace VuluLauncher
                 {
                     Title = title,
                     AllowMultiple = false,
-                    FileTypeFilter = new[] { new FilePickerFileType(filterName) { Patterns = extensions.Select(e => "*." + e.TrimStart('.', '*')).ToArray() } },
+                    // Süzgeç yoksa (Linux'ta bin/java gibi uzantısız dosya) her dosya gösterilir
+                    FileTypeFilter = extensions.Length == 0 ? null
+                        : new[] { new FilePickerFileType(filterName) { Patterns = extensions.Select(e => "*." + e.TrimStart('.', '*')).ToArray() } },
                 });
                 return files.Count > 0 ? files[0].TryGetLocalPath() : null;
             });
         }
 
-        public void OpenUrl(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        public void OpenUrl(string url)
+        {
+            if (!IsWindows) { LinuxDesktop.Open(url); return; }
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
         public string FileUrl(string path) => new Uri(path).AbsoluteUri;
-        public void OpenFile(string path) => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        public void OpenFile(string path)
+        {
+            if (!IsWindows) { LinuxDesktop.Open(path); return; }
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
 
         public void ShowInFolder(string path, bool selectFile)
         {
+            if (!IsWindows) { LinuxDesktop.ShowInFolder(path, selectFile); return; }
             var start = new ProcessStartInfo("explorer.exe");
             if (selectFile) start.ArgumentList.Add("/select,");
             start.ArgumentList.Add(path);
             Process.Start(start);
         }
 
-        public bool CopyFileToClipboard(string path) => FileClipboard.SetFiles(new[] { path });
-        public bool MoveToTrash(string path) => FileClipboard.Recycle(path);
+        public bool CopyFileToClipboard(string path) => IsWindows ? FileClipboard.SetFiles(new[] { path }) : LinuxDesktop.CopyFileToClipboard(path);
+        public bool MoveToTrash(string path) => IsWindows ? FileClipboard.Recycle(path) : LinuxDesktop.MoveToTrash(path);
 
-        public string PicturesDirectory => Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        public string PicturesDirectory => IsWindows ? Environment.GetFolderPath(Environment.SpecialFolder.MyPictures) : LinuxDesktop.UserDir("PICTURES", "Pictures");
         /// <summary>Kullanıcının İndirilenler klasörü; başka bir yere taşınmışsa da doğru yeri verir.</summary>
         public string DownloadsDirectory
         {
             get
             {
+                if (!IsWindows) return LinuxDesktop.UserDir("DOWNLOAD", "Downloads");
                 try
                 {
                     if (SHGetKnownFolderPath(FolderDownloads, 0, IntPtr.Zero, out var pointer) == 0)
@@ -340,12 +381,13 @@ namespace VuluLauncher
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
 
-        public byte[] Protect(byte[] data) => ProtectedData.Protect(data, null, DataProtectionScope.CurrentUser);
-        public byte[] Unprotect(byte[] data) => ProtectedData.Unprotect(data, null, DataProtectionScope.CurrentUser);
+        public byte[] Protect(byte[] data) => IsWindows ? ProtectedData.Protect(data, null, DataProtectionScope.CurrentUser) : LinuxDesktop.Protect(data);
+        public byte[] Unprotect(byte[] data) => IsWindows ? ProtectedData.Unprotect(data, null, DataProtectionScope.CurrentUser) : LinuxDesktop.Unprotect(data);
 
         public string CreateShortcut(string name, string arguments, string description, string? iconPath)
         {
             string target = Environment.ProcessPath ?? Path.Combine(AppPaths.Base, VuluShared.Releases.LauncherExeName);
+            if (!IsWindows) return LinuxDesktop.CreateShortcut(name, target, arguments, description, iconPath);
             string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), name + ".lnk");
             VuluShared.InstallInfo.CreateShortcut(path, target, description, arguments, iconPath);
             return path;
@@ -354,6 +396,7 @@ namespace VuluLauncher
         /// <summary>Updater'ı açar ve launcher'ı kapatır; Updater kapanmayı bekleyip kurar ve launcher'ı yeniden açar.</summary>
         public void StartLauncherUpdate()
         {
+            if (!IsWindows) throw new NotSupportedException("Linux'ta launcher kendini güncellemiyor.");
             string updaterPath = Path.Combine(AppPaths.Base, VuluShared.Releases.UpdaterExeName);
             if (!File.Exists(updaterPath))
                 throw new FileNotFoundException("Updater.exe bulunamadı.");
@@ -375,12 +418,13 @@ namespace VuluLauncher
         public void Dispose()
         {
             _tray.Dispose();
+            _linuxTray?.Dispose();
         }
 
         /// <summary>Windows 11'de çerçevesiz pencerenin köşelerini yuvarlatır; eski sürümlerde etkisizdir.</summary>
         private static void RoundCorners(IntPtr hwnd)
         {
-            if (hwnd == IntPtr.Zero) return;
+            if (hwnd == IntPtr.Zero || !OperatingSystem.IsWindows()) return;
             try
             {
                 int preference = 2; // DWMWCP_ROUND

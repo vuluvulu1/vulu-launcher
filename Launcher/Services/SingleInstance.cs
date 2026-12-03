@@ -47,7 +47,7 @@ namespace VuluLauncher
         {
             try
             {
-                AllowSetForegroundWindow(-1);   // açık kopya penceresini öne getirebilsin
+                if (OperatingSystem.IsWindows()) AllowSetForegroundWindow(-1);   // açık kopya penceresini öne getirebilsin
                 using var pipe = new NamedPipeClientStream(".", Key, PipeDirection.Out, PipeOptions.CurrentUserOnly);
                 pipe.Connect(3000);
                 byte[] data = Encoding.UTF8.GetBytes((action?.ToMessage() ?? "show") + "\n");

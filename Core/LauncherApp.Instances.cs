@@ -691,7 +691,10 @@ namespace VuluLauncher
 
         private async Task<object?> PickJavaAsync()
         {
-            return new { path = await _host.PickFileAsync("java.exe seçin", "Java", new[] { "exe" }) };
+            // Linux'ta Java'nın uzantısı yok (bin/java): süzgeç konmaz
+            return OperatingSystem.IsWindows()
+                ? new { path = await _host.PickFileAsync("java.exe seçin", "Java", new[] { "exe" }) }
+                : new { path = await _host.PickFileAsync("Java seçin (…/bin/java)", "Java", Array.Empty<string>()) };
         }
 
         private object RemoveDownloadedJava()

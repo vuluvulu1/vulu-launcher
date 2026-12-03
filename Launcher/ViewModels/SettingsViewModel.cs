@@ -112,7 +112,7 @@ namespace VuluLauncher.ViewModels
             var ram = new List<(string, string)> { ("0", totalRam > 0 ? L.F("Önerilen (bilgisayarda {0:0} GB)", Math.Round(totalRam)) : "Önerilen") };
             ram.AddRange(info.Items("ramOptionsGb").Select(gb => (gb.GetInt32().ToString(CultureInfo.InvariantCulture), gb.GetInt32() + " GB")));
 
-            var javaPath = new TextRow("Java dosyası", "Elle seçilen java.exe.", S("customJavaPath"), @"C:\...\bin\java.exe",
+            var javaPath = new TextRow("Java dosyası", "Elle seçilen java.exe.", S("customJavaPath"), OperatingSystem.IsWindows() ? @"C:\...\bin\java.exe" : "/usr/lib/jvm/.../bin/java",
                 value => Change(("javaMode", "custom"), ("customJavaPath", value)))
             {
                 IsAvailable = S("javaMode") == "custom",
@@ -395,7 +395,11 @@ namespace VuluLauncher.ViewModels
                 .Add(new ActionRow("Açık kaynak lisansları", "Kullanılan bileşenler ve lisans metinleri.")
                     .With(new RowAction("Göster", () =>
                     {
-                        if (Directory.Exists(licenses)) Process.Start(new ProcessStartInfo("explorer.exe", $"\"{licenses}\""));
+                        if (Directory.Exists(licenses))
+                        {
+                            if (OperatingSystem.IsWindows()) Process.Start(new ProcessStartInfo("explorer.exe", $"\"{licenses}\""));
+                            else LinuxDesktop.Open(licenses);
+                        }
                         return Task.CompletedTask;
                     })));
         }

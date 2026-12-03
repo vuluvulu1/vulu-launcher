@@ -206,7 +206,7 @@ namespace VuluLauncher.ViewModels
                     {
                         Notifications.Unread++;
                         ShowToast("Kopyalandı", "Sunucu adresi panoya kopyalandı.");
-                        // Masaüstü bildirimleri (gerçek bildirim yolu: Core → WindowsHost.Notify)
+                        // Masaüstü bildirimleri (gerçek bildirim yolu: Core → DesktopHost.Notify)
                         _ = _core.Call("debug.notify", new { title = "Yeni mesaj", body = "Akşam sunucuya girecek misin? Yeni haritayı denemek istiyorum.", tag = "dm:deneme" });
                         _ = _core.Call("debug.notify", new { title = "Sunucu daveti", body = "deneme seni vulu Resmi'ye çağırıyor.", tag = "invite:deneme:vulu Resmi" });
                         _ = _core.Call("debug.notify", new { title = "Paket güncellendi", body = "vulu Resmi için yeni sürüm hazır.", tag = "pack:vulu-resmi" });

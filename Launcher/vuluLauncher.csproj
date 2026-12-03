@@ -4,8 +4,12 @@
     <!-- Yayın sürümü önceden derlenir: ilk açılışta ve ana ekran kurulurken JIT beklemesi olmaz (paket ~19 MB büyür) -->
     <PublishReadyToRun>true</PublishReadyToRun>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
-    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <!-- Windows'ta Windows hedefi; Linux'ta düz net10.0 (VuluLinux=true ile Windows'tan da zorlanabilir) -->
+    <VuluLinux Condition="'$(VuluLinux)' == '' and !$([MSBuild]::IsOSPlatform('Windows'))">true</VuluLinux>
+    <TargetFramework Condition="'$(VuluLinux)' != 'true'">net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion Condition="'$(VuluLinux)' != 'true'">10.0.17763.0</SupportedOSPlatformVersion>
+    <TargetFramework Condition="'$(VuluLinux)' == 'true'">net10.0</TargetFramework>
+    <DefineConstants Condition="'$(VuluLinux)' == 'true'">$(DefineConstants);VULU_LINUX</DefineConstants>
     <AssemblyName>vulu Launcher</AssemblyName>
     <RootNamespace>VuluLauncher</RootNamespace>
     <Nullable>enable</Nullable>
@@ -57,13 +61,13 @@
     <ProjectReference Include="..\Core\Vulu.Core.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(VuluLinux)' != 'true'">
     <!-- Updater ayrı bir exe; önce o derlenir, çıktısı aşağıdaki hedefle launcher'ın yanına konur. -->
     <ProjectReference Include="..\Updater\Updater.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <!-- Yayında (win-x64) Updater ayrıca aynı klasöre yayınlanır; bu kopya yalnızca geliştirme derlemesi içindir -->
-  <Target Name="CopyUpdater" AfterTargets="Build" Condition="'$(RuntimeIdentifier)' == ''">
+  <Target Name="CopyUpdater" AfterTargets="Build" Condition="'$(RuntimeIdentifier)' == '' and '$(VuluLinux)' != 'true'">
     <ItemGroup>
       <UpdaterFiles Include="..\Updater\bin\$(Configuration)\net10.0-windows10.0.19041.0\Updater.*;..\Updater\bin\$(Configuration)\net10.0-windows10.0.19041.0\vuluLauncher-logo-prototip.ico" />
     </ItemGroup>

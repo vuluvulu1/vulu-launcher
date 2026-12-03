@@ -30,7 +30,7 @@ namespace VuluLauncher
 
         public static Result Fit(int requestedGb, bool modded, int modCount = 0)
         {
-            if (!OperatingSystem.IsWindows() || Read() is not { } status) return new(requestedGb, null);
+            if (!(OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) || Read() is not { } status) return new(requestedGb, null);
             return Fit(requestedGb, modded, status, SystemDriveFreeGb(), modCount);
         }
 
@@ -74,6 +74,8 @@ namespace VuluLauncher
 
         public static Status? Read()
         {
+            if (OperatingSystem.IsLinux()) return ReadLinux();
+            if (!OperatingSystem.IsWindows()) return null;
             var info = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
             if (!GlobalMemoryStatusEx(ref info)) return null;
             const double Gb = 1024d * 1024 * 1024;
@@ -116,8 +118,36 @@ namespace VuluLauncher
             return Math.Max(0, Math.Min(maxTotal - pagefileNowGb, diskRoom));
         }
 
+        /// <summary>
+        /// Linux: /proc/meminfo. Çekirdek belleği gerektikçe verir (overcommit); oyunun gerçekten kullanabileceği,
+        /// kullanılabilir RAM (önbellekler boşaltılabilir sayılır) ile boş takas alanıdır. Takas büyümez.
+        /// </summary>
+        internal static Status? ReadLinux(string path = "/proc/meminfo")
+        {
+            try
+            {
+                double total = 0, available = -1, swapFree = 0;
+                foreach (var line in File.ReadLines(path))
+                {
+                    var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length < 2 || !double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double kb)) continue;
+                    switch (parts[0])
+                    {
+                        case "MemTotal:": total = kb; break;
+                        case "MemAvailable:": available = kb; break;
+                        case "SwapFree:": swapFree = kb; break;
+                    }
+                }
+                if (total <= 0 || available < 0) return null;
+                const double KbPerGb = 1024d * 1024;
+                return new(total / KbPerGb, (available + swapFree) / KbPerGb);
+            }
+            catch { return null; }
+        }
+
         private static double? SystemDriveFreeGb()
         {
+            if (!OperatingSystem.IsWindows()) return null;
             try
             {
                 string root = Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";

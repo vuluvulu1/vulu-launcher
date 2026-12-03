@@ -1,3 +1,4 @@
+#if !VULU_LINUX
 using Avalonia.Threading;
 using Windows.Media.Core;
 using Windows.Media.Playback;
@@ -67,3 +68,4 @@ namespace VuluLauncher.Native
         }
     }
 }
+#endif

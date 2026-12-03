@@ -34,6 +34,12 @@ namespace VuluLauncher
 
         private static void Apply(bool eco, bool onlyTrim = false)
         {
+            // Linux: önceliği düşürmek kolay ama geri yükseltmek yetki ister (nice); yalnızca .NET belleği toplanır
+            if (!OperatingSystem.IsWindows())
+            {
+                if (eco && !onlyTrim) { try { GC.Collect(); GC.WaitForPendingFinalizers(); } catch { } }
+                return;
+            }
             try
             {
                 using var process = Process.GetCurrentProcess();
