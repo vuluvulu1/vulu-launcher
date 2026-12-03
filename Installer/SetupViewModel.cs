@@ -22,7 +22,12 @@ namespace Installer
     /// </summary>
     internal sealed partial class SetupViewModel : ObservableObject
     {
-        private const string DirHintText = "Oyun dosyaları ve dünyalar da bu klasörde durur.";
+        private static readonly string DirHintText = OperatingSystem.IsWindows()
+            ? "Oyun dosyaları ve dünyalar da bu klasörde durur."
+            : "Yalnızca program dosyaları; oyun dosyaları ve dünyalar ~/.local/share/vuluLauncher klasöründe durur.";
+
+        /// <summary>Linux'ta Başlat menüsünün karşılığı uygulama menüsüdür.</summary>
+        public string StartMenuLabel { get; } = OperatingSystem.IsWindows() ? "Başlat menüsü kısayolu" : "Uygulama menüsüne ekle";
         private LatestRelease? _latest;
         private string _installedTo = "";
 
@@ -104,7 +109,7 @@ namespace Installer
         {
             if (PickFolder == null || await PickFolder() is not { Length: > 0 } picked) return;
             // Seçilen klasörün içine "vuluLauncher" alt klasörü açılır (oyun dosyaları da burada durur)
-            string last = Path.GetFileName(picked.TrimEnd('\\'));
+            string last = Path.GetFileName(picked.TrimEnd('\\', '/'));
             if (!last.Equals(InstallInfo.FolderName, StringComparison.OrdinalIgnoreCase) && !last.Equals(InstallInfo.AppName, StringComparison.OrdinalIgnoreCase))
                 picked = Path.Combine(picked, InstallInfo.FolderName);
             ShowDirectory(picked, InstallEngine.FreeSpaceMb(picked), null, InstallEngine.PathWarning(picked));

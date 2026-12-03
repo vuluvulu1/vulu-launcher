@@ -18,12 +18,18 @@ namespace VuluShared
     /// </summary>
     public static class Releases
     {
-        /// <summary>En son sürümün release.json'u; imza (.sig) ve zip aynı klasördedir.</summary>
-        public const string FeedUrl = "https://vuluvulu.com.tr/releases/release.json";
+        /// <summary>
+        /// Sürüm bilgisinin dosya adı. Windows ve Linux paketleri ayrıdır (farklı dosyalar), ikisi de aynı anahtarla
+        /// imzalanır ve aynı sürüm numarasıyla birlikte yayınlanır. Eski Windows launcher'ları yalnızca release.json'a bakar.
+        /// </summary>
+        public static string FeedFileName => OperatingSystem.IsLinux() ? "release-linux.json" : "release.json";
+
+        /// <summary>En son sürümün sürüm bilgisi; imza (.sig) ve zip aynı klasördedir.</summary>
+        public static string FeedUrl => "https://vuluvulu.com.tr/releases/" + FeedFileName;
 
         /// <summary>Yedek: GitHub'daki en son sürüm (publish-release.ps1 -AlsoGitHub ile her sürüm oraya da yüklenir).</summary>
         public const string GitHubRepo = "vuluvulu1/vulu-launcher";
-        public const string GitHubFeedUrl = "https://github.com/" + GitHubRepo + "/releases/latest/download/release.json";
+        public static string GitHubFeedUrl => "https://github.com/" + GitHubRepo + "/releases/latest/download/" + FeedFileName;
 
         /// <summary>Belirli bir sürümün GitHub'daki dosyası (sunucudan alınan manifest'in zip'i için yedek adres).</summary>
         public static string GitHubAssetUrl(string version, string asset) =>
@@ -40,8 +46,11 @@ namespace VuluShared
         /// <summary>Kurulu sürümün dosya listesi; exe'nin yanında durur.</summary>
         public const string InstallFileName = "install.json";
 
-        public const string LauncherExeName = "vulu Launcher.exe";
-        public const string UpdaterExeName = "Updater.exe";
+        public static string LauncherExeName => OperatingSystem.IsLinux() ? "vulu Launcher" : "vulu Launcher.exe";
+        public static string UpdaterExeName => OperatingSystem.IsLinux() ? "Updater" : "Updater.exe";
+
+        /// <summary>Paketteki çalıştırılabilir dosyalar (Linux'ta zip'ten açılınca çalıştırma izni yeniden verilir).</summary>
+        public static IEnumerable<string> Executables => new[] { LauncherExeName, UpdaterExeName };
 
         public static readonly JsonSerializerOptions Json = new()
         {

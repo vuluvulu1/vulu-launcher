@@ -2,7 +2,9 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <VuluLinux Condition="'$(VuluLinux)' == '' and !$([MSBuild]::IsOSPlatform('Windows'))">true</VuluLinux>
+    <TargetFramework Condition="'$(VuluLinux)' != 'true'">net10.0-windows</TargetFramework>
+    <TargetFramework Condition="'$(VuluLinux)' == 'true'">net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>vulu-launcher-setup</AssemblyName>
@@ -18,7 +20,8 @@
 
     <!-- Tek dosya olarak dağıtılır ve .NET kurulu olmayan bilgisayarda da çalışır.
          Arayüzün yerel kütüphaneleri (Skia) de içine gömülür, çalışırken geçici klasöre açılır. -->
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(VuluLinux)' != 'true'">win-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(VuluLinux)' == 'true'">linux-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
@@ -39,6 +42,7 @@
     <Compile Include="..\Shared\Releases.cs" Link="Shared\Releases.cs" />
     <Compile Include="..\Shared\ServerConnection.cs" Link="Shared\ServerConnection.cs" />
     <Compile Include="..\Shared\InstallInfo.cs" Link="Shared\InstallInfo.cs" />
+    <Compile Include="..\Shared\LinuxShell.cs" Link="Shared\LinuxShell.cs" />
     <Compile Include="..\Shared\Lang.cs" Link="Shared\Lang.cs" />
     <Compile Include="..\Shared\UiTranslator.cs" Link="Shared\UiTranslator.cs" />
     <EmbeddedResource Include="..\Shared\i18n\en.json" LogicalName="i18n.en.json" Link="Shared\i18n\en.json" />

@@ -29,6 +29,7 @@
   <ItemGroup>
     <!-- Updater ile ortak: pencere simgesi ve kurulum kaydı (Releases.cs Vulu.Core'da) -->
     <Compile Include="..\Shared\InstallInfo.cs" Link="Shared\InstallInfo.cs" />
+    <Compile Include="..\Shared\LinuxShell.cs" Link="Shared\LinuxShell.cs" />
     <Compile Include="..\Shared\UiTranslator.cs" Link="Shared\UiTranslator.cs" />
     <Compile Include="..\Shared\ScriptTitle*.cs" Link="Shared\%(Filename)%(Extension)" />
   </ItemGroup>
@@ -61,15 +62,15 @@
     <ProjectReference Include="..\Core\Vulu.Core.csproj" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(VuluLinux)' != 'true'">
+  <ItemGroup>
     <!-- Updater ayrı bir exe; önce o derlenir, çıktısı aşağıdaki hedefle launcher'ın yanına konur. -->
     <ProjectReference Include="..\Updater\Updater.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <!-- Yayında (win-x64) Updater ayrıca aynı klasöre yayınlanır; bu kopya yalnızca geliştirme derlemesi içindir -->
-  <Target Name="CopyUpdater" AfterTargets="Build" Condition="'$(RuntimeIdentifier)' == '' and '$(VuluLinux)' != 'true'">
+  <Target Name="CopyUpdater" AfterTargets="Build" Condition="'$(RuntimeIdentifier)' == ''">
     <ItemGroup>
-      <UpdaterFiles Include="..\Updater\bin\$(Configuration)\net10.0-windows10.0.19041.0\Updater.*;..\Updater\bin\$(Configuration)\net10.0-windows10.0.19041.0\vuluLauncher-logo-prototip.ico" />
+      <UpdaterFiles Include="..\Updater\bin\$(Configuration)\$(TargetFramework)\Updater*;..\Updater\bin\$(Configuration)\$(TargetFramework)\vuluLauncher-logo-prototip.ico" />
     </ItemGroup>
     <Copy SourceFiles="@(UpdaterFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using VuluShared;
 
 namespace VuluLauncher
 {
@@ -12,11 +13,7 @@ namespace VuluLauncher
     /// </summary>
     internal static class LinuxDesktop
     {
-        private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        private static string ConfigHome => Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } c ? c : Path.Combine(Home, ".config");
-        private static string DataHome => Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } d ? d : Path.Combine(Home, ".local", "share");
-
-        public const string DesktopId = "vulu-launcher";
+        public const string DesktopId = LinuxShell.DesktopId;
 
         // ---- Süreç yardımcıları ----
 
@@ -83,39 +80,17 @@ namespace VuluLauncher
 
         // ---- Kullanıcı klasörleri ----
 
-        /// <summary>user-dirs.dirs'teki klasör (ör. DOWNLOAD → ~/İndirilenler); yoksa ~/fallback.</summary>
-        public static string UserDir(string key, string fallback)
-        {
-            try
-            {
-                string file = Path.Combine(ConfigHome, "user-dirs.dirs");
-                if (File.Exists(file))
-                    foreach (var raw in File.ReadLines(file))
-                    {
-                        string line = raw.Trim();
-                        string prefix = $"XDG_{key}_DIR=";
-                        if (!line.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                        string value = line[prefix.Length..].Trim('"').Replace("$HOME", Home);
-                        if (value.Length > 0 && value != Home) return value;
-                    }
-            }
-            catch { }
-            return Path.Combine(Home, fallback);
-        }
+        public static string UserDir(string key, string fallback) => LinuxShell.UserDir(key, fallback);
 
         // ---- Başlangıçta açılma ----
 
-        private static string AutostartFile => Path.Combine(ConfigHome, "autostart", DesktopId + ".desktop");
+        private static string AutostartFile => Path.Combine(LinuxShell.ConfigHome, "autostart", DesktopId + ".desktop");
 
         public static void SetStartWithSystem(bool enabled, string exe)
         {
             try
             {
-                if (enabled)
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(AutostartFile)!);
-                    File.WriteAllText(AutostartFile, DesktopEntry("vulu Launcher", "Minecraft launcher", exe, "--tray", IconPath(), autostart: true));
-                }
+                if (enabled) LinuxShell.WriteDesktopEntry(AutostartFile, "vulu Launcher", "Minecraft launcher", exe, "--tray", IconPath(), autostart: true);
                 else if (File.Exists(AutostartFile)) File.Delete(AutostartFile);
             }
             catch { /* yazılamazsa launcher yine çalışır */ }
@@ -123,94 +98,39 @@ namespace VuluLauncher
 
         // ---- Kısayollar ----
 
-        /// <summary>Masaüstüne .desktop kısayolu koyar (çalıştırılabilir ve güvenilir işaretli).</summary>
+        /// <summary>Masaüstüne paket/sunucu kısayolu (.desktop) koyar.</summary>
         public static string CreateShortcut(string name, string exe, string? arguments, string description, string? iconPath)
         {
             string safe = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '-' : c));
-            string desktopDir = UserDir("DESKTOP", "Desktop");
-            Directory.CreateDirectory(desktopDir);
-            string path = Path.Combine(desktopDir, safe + ".desktop");
-            File.WriteAllText(path, DesktopEntry(name, description, exe, arguments, PngIcon(iconPath) ?? IconPath(), autostart: false));
-            try { File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute); } catch { }
-            // GNOME masaüstü uzantıları "güvenilir" işareti ister; KDE çalıştırılabilir olmasına bakar
-            Run("gio", new[] { "set", path, "metadata::trusted", "true" });
+            string path = Path.Combine(UserDir("DESKTOP", "Desktop"), safe + ".desktop");
+            string? icon = iconPath != null && File.Exists(iconPath) && !iconPath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) ? iconPath : IconPath();
+            LinuxShell.WriteDesktopEntry(path, name, description, exe, arguments, icon);
             return path;
         }
 
-        /// <summary>Uygulama menüsüne (başlat menüsü karşılığı) launcher'ı ekler; simge de oraya kopyalanır.</summary>
+        /// <summary>
+        /// Uygulama menüsündeki kayıt bu launcher'ı göstersin. Kurulum programı yazar; elle derlenip açılan kopyada
+        /// (geliştirme) kayıt yoksa yazılır, varsa kurulu kopyanınkine dokunulmaz.
+        /// </summary>
         public static void RegisterApplication(string exe)
         {
             try
             {
-                string dir = Path.Combine(DataHome, "applications");
-                Directory.CreateDirectory(dir);
-                string file = Path.Combine(dir, DesktopId + ".desktop");
-                string entry = DesktopEntry("vulu Launcher", "Minecraft launcher", exe, null, IconPath(), autostart: false);
-                if (!File.Exists(file) || File.ReadAllText(file) != entry) File.WriteAllText(file, entry);
+                string file = LinuxShell.MenuEntryPath;
+                if (File.Exists(file) && VuluShared.InstallInfo.InstalledDirectory() is { } installed
+                    && !exe.StartsWith(installed, StringComparison.Ordinal)) return;
+                string entry = LinuxShell.DesktopEntry("vulu Launcher", "Minecraft launcher", exe, null, IconPath(), autostart: false);
+                if (!File.Exists(file) || File.ReadAllText(file) != entry)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                    File.WriteAllText(file, entry);
+                }
             }
             catch { }
         }
 
         /// <summary>Launcher simgesi (PNG); .desktop dosyaları .ico göstermez.</summary>
-        private static string IconPath()
-        {
-            string png = Path.Combine(AppContext.BaseDirectory, "assets", "logo.png");
-            return File.Exists(png) ? png : Path.Combine(AppContext.BaseDirectory, "logo.ico");
-        }
-
-        private static string? PngIcon(string? icon) =>
-            icon != null && File.Exists(icon) && !icon.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) ? icon : null;
-
-        private static string DesktopEntry(string name, string comment, string exe, string? arguments, string icon, bool autostart)
-        {
-            var sb = new StringBuilder();
-            sb.Append("[Desktop Entry]\nType=Application\n");
-            sb.Append("Name=").Append(Escape(name)).Append('\n');
-            sb.Append("Comment=").Append(Escape(comment)).Append('\n');
-            sb.Append("Exec=").Append(ExecQuote(exe));
-            if (!string.IsNullOrWhiteSpace(arguments))
-                foreach (var arg in SplitArgs(arguments)) sb.Append(' ').Append(ExecQuote(arg));
-            sb.Append('\n');
-            sb.Append("Icon=").Append(icon).Append('\n');
-            sb.Append("Terminal=false\nCategories=Game;\nStartupWMClass=vulu Launcher\n");
-            if (autostart) sb.Append("X-GNOME-Autostart-enabled=true\nX-KDE-autostart-after=panel\n");
-            return sb.ToString();
-        }
-
-        private static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\n", " ");
-
-        /// <summary>Desktop Entry şartnamesine göre Exec alanı tırnaklama.</summary>
-        private static string ExecQuote(string arg)
-        {
-            if (arg.Length > 0 && arg.All(c => char.IsLetterOrDigit(c) || "-_./:=+,@".Contains(c))) return arg;
-            var sb = new StringBuilder("\"");
-            foreach (char c in arg)
-            {
-                if (c is '"' or '`' or '$' or '\\') sb.Append('\\');
-                sb.Append(c == '%' ? "%%" : c.ToString());
-            }
-            return sb.Append('"').ToString();
-        }
-
-        /// <summary>"--play \"Paket adı\"" gibi tek satırı argümanlara böler (tırnaklar korunur).</summary>
-        internal static List<string> SplitArgs(string line)
-        {
-            var list = new List<string>();
-            var cur = new StringBuilder();
-            bool quoted = false, any = false;
-            foreach (char c in line)
-            {
-                if (c == '"') { quoted = !quoted; any = true; continue; }
-                if (char.IsWhiteSpace(c) && !quoted)
-                {
-                    if (any) { list.Add(cur.ToString()); cur.Clear(); any = false; }
-                    continue;
-                }
-                cur.Append(c); any = true;
-            }
-            if (any) list.Add(cur.ToString());
-            return list;
-        }
+        private static string IconPath() => LinuxShell.IconIn(AppContext.BaseDirectory) ?? Path.Combine(AppContext.BaseDirectory, "logo.ico");
 
         // ---- Pano ve çöp kutusu ----
 

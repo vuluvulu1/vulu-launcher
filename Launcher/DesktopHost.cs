@@ -181,8 +181,9 @@ namespace VuluLauncher
 
         public string Platform => IsWindows ? "windows" : "linux";
         public bool CanLaunchGame => true;
-        // Linux'ta henüz güncelleme akışı yok (yayın akışında Linux paketi yok); git pull + derleme ile güncellenir
-        public bool CanSelfUpdate => IsWindows;
+        // Linux'ta yalnızca kurulum programıyla kurulmuş kopya (yanında install.json) güncellenir; elle derlenip açılan
+        // geliştirme kopyası git pull + derleme ile güncellenir
+        public bool CanSelfUpdate => IsWindows || File.Exists(Path.Combine(AppContext.BaseDirectory, VuluShared.Releases.InstallFileName));
         public bool IsDesktop => true;
 
         public void SendToUi(string json) => CoreClient.Instance.Receive(json);
@@ -396,12 +397,13 @@ namespace VuluLauncher
         /// <summary>Updater'ı açar ve launcher'ı kapatır; Updater kapanmayı bekleyip kurar ve launcher'ı yeniden açar.</summary>
         public void StartLauncherUpdate()
         {
-            if (!IsWindows) throw new NotSupportedException("Linux'ta launcher kendini güncellemiyor.");
-            string updaterPath = Path.Combine(AppPaths.Base, VuluShared.Releases.UpdaterExeName);
+            // Linux'ta oyun dosyaları (AppPaths.Base) program klasöründe değil: Updater launcher'ın yanındadır
+            string programDir = IsWindows ? AppPaths.Base : AppContext.BaseDirectory;
+            string updaterPath = Path.Combine(programDir, VuluShared.Releases.UpdaterExeName);
             if (!File.Exists(updaterPath))
-                throw new FileNotFoundException("Updater.exe bulunamadı.");
+                throw new FileNotFoundException(VuluShared.Releases.UpdaterExeName + " bulunamadı.");
 
-            var startInfo = new ProcessStartInfo(updaterPath) { UseShellExecute = false, WorkingDirectory = AppPaths.Base };
+            var startInfo = new ProcessStartInfo(updaterPath) { UseShellExecute = false, WorkingDirectory = programDir };
             startInfo.ArgumentList.Add("--wait-pid");
             startInfo.ArgumentList.Add(Environment.ProcessId.ToString());
 

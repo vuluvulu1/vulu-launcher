@@ -80,6 +80,7 @@ namespace Installer
         /// <summary>Windows 11'de çerçevesiz pencerenin köşelerini yuvarlatır; eski sürümlerde etkisizdir.</summary>
         private static void RoundCorners(IntPtr hwnd)
         {
+            if (!OperatingSystem.IsWindows()) return;
             try
             {
                 int preference = 2; // DWMWCP_ROUND

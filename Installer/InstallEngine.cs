@@ -55,7 +55,12 @@ namespace Installer
 
                 _report(new InstallStatus("shortcuts", "Kısayollar oluşturuluyor…", "", null, version));
                 string launcher = Path.Combine(dir, Releases.LauncherExeName);
-                if (options.StartMenuShortcut) InstallInfo.CreateShortcut(InstallInfo.StartMenuShortcut, launcher, InstallInfo.AppName);
+                if (OperatingSystem.IsLinux())
+                {
+                    // Uygulama menüsü kaydı her zaman yazılır: launcher ve "Kaldır" eylemi oradan bulunur
+                    if (options.StartMenuShortcut || !File.Exists(InstallInfo.StartMenuShortcut)) WriteLinuxMenuEntry(dir);
+                }
+                else if (options.StartMenuShortcut) InstallInfo.CreateShortcut(InstallInfo.StartMenuShortcut, launcher, InstallInfo.AppName);
                 if (options.DesktopShortcut) InstallInfo.CreateShortcut(InstallInfo.DesktopShortcut, launcher, InstallInfo.AppName);
                 InstallInfo.WriteUninstallEntry(dir, version);
 
@@ -73,6 +78,13 @@ namespace Installer
         {
             if (string.IsNullOrWhiteSpace(dir)) throw new InvalidOperationException("Kurulum klasörü seçilmedi.");
             string full = Path.GetFullPath(dir.Trim().Trim('"'));
+            if (!OperatingSystem.IsWindows())
+            {
+                if (full.TrimEnd('/').Length == 0) throw new InvalidOperationException("Kök klasöre kurulamaz; bir klasör seç.");
+                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('/');
+                if (full.TrimEnd('/') == home) throw new InvalidOperationException("Ev klasörünün kendisine kurulamaz; içinde bir klasör seç.");
+                return full;
+            }
             if (string.Equals(full.TrimEnd('\\'), Path.GetPathRoot(full)?.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Diskin köküne kurulamaz; bir klasör seç (ör. D:\\Oyunlar\\vuluLauncher).");
 
@@ -176,6 +188,23 @@ namespace Installer
                 if (!File.Exists(path) || !string.Equals(Releases.Sha256Of(path), file.Sha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException(L.F("Dosya doğrulanamadı: {0}", file.Path));
             }
+            // Zip çalıştırma izinlerini taşımaz (Linux)
+            foreach (string exe in Releases.Executables) LinuxShell.MakeExecutable(Path.Combine(staging, exe));
+        }
+
+        /// <summary>
+        /// Linux uygulama menüsü kaydı: launcher'ı açar; sağ tık menüsünde "Kaldır" eylemi Updater'ı kaldırma
+        /// modunda açar (Windows'taki "Program ekle/kaldır" karşılığı).
+        /// </summary>
+        private static void WriteLinuxMenuEntry(string dir)
+        {
+            string launcher = Path.Combine(dir, Releases.LauncherExeName);
+            string updater = Path.Combine(dir, Releases.UpdaterExeName);
+            string entry = LinuxShell.DesktopEntry(InstallInfo.AppName, "Minecraft launcher", launcher, null, LinuxShell.IconIn(dir), autostart: false)
+                + "Actions=uninstall;\n\n[Desktop Action uninstall]\nName=vulu Launcher'ı kaldır\nExec="
+                + LinuxShell.ExecQuote(updater) + " " + InstallInfo.UninstallSwitch + "\n";
+            Directory.CreateDirectory(Path.GetDirectoryName(InstallInfo.StartMenuShortcut)!);
+            File.WriteAllText(InstallInfo.StartMenuShortcut, entry);
         }
 
         // ── Yerleştirme ───────────────────────────────────────────────────
@@ -230,7 +259,7 @@ namespace Installer
 
         public static bool LauncherRunningFrom(string dir)
         {
-            string root = Path.GetFullPath(dir).TrimEnd('\\') + "\\";
+            string root = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             foreach (string name in new[] { Path.GetFileNameWithoutExtension(Releases.LauncherExeName), Path.GetFileNameWithoutExtension(Releases.UpdaterExeName) })
             {
                 foreach (var process in Process.GetProcessesByName(name))

@@ -3,8 +3,10 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <!-- Launcher ile aynı hedef: aynı klasöre yayınlandıklarında ortak paketlerin (CommunityToolkit vb.) aynı dosyası seçilir -->
-    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
-    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <VuluLinux Condition="'$(VuluLinux)' == '' and !$([MSBuild]::IsOSPlatform('Windows'))">true</VuluLinux>
+    <TargetFramework Condition="'$(VuluLinux)' != 'true'">net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion Condition="'$(VuluLinux)' != 'true'">10.0.17763.0</SupportedOSPlatformVersion>
+    <TargetFramework Condition="'$(VuluLinux)' == 'true'">net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Updater</RootNamespace>
@@ -32,6 +34,7 @@
     <Compile Include="..\Shared\RangeZip.cs" Link="Shared\RangeZip.cs" />
     <Compile Include="..\Shared\ServerConnection.cs" Link="Shared\ServerConnection.cs" />
     <Compile Include="..\Shared\InstallInfo.cs" Link="Shared\InstallInfo.cs" />
+    <Compile Include="..\Shared\LinuxShell.cs" Link="Shared\LinuxShell.cs" />
     <Compile Include="..\Shared\Lang.cs" Link="Shared\Lang.cs" />
     <Compile Include="..\Shared\UiTranslator.cs" Link="Shared\UiTranslator.cs" />
     <EmbeddedResource Include="..\Shared\i18n\en.json" LogicalName="i18n.en.json" Link="Shared\i18n\en.json" />

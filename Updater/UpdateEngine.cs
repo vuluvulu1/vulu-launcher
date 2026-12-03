@@ -86,6 +86,9 @@ namespace Updater
                 await Task.Run(() => Extract(zipPath, staging, manifest), token);
             }
 
+            // Zip çalıştırma izinlerini taşımaz (Linux): launcher ve Updater yerine konmadan önce izin verilir
+            foreach (string exe in Releases.Executables) LinuxShell.MakeExecutable(Path.Combine(staging, exe));
+
             _report(new UpdateStatus("installing", "Launcher'ın kapanması bekleniyor…", "", null, version, notes));
             await WaitForLauncherExitAsync(token);
 

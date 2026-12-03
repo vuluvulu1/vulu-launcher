@@ -36,9 +36,9 @@ namespace VuluLauncher.Tests
         [Fact]
         public void SplitsShortcutArguments()
         {
-            Assert.Equal(new[] { "--play", "Benim Paketim" }, LinuxDesktop.SplitArgs("--play \"Benim Paketim\""));
-            Assert.Equal(new[] { "--join", "mc.ornek.com:25565" }, LinuxDesktop.SplitArgs("  --join   mc.ornek.com:25565 "));
-            Assert.Equal(new[] { "--play", "" }, LinuxDesktop.SplitArgs("--play \"\""));
+            Assert.Equal(new[] { "--play", "Benim Paketim" }, VuluShared.LinuxShell.SplitArgs("--play \"Benim Paketim\""));
+            Assert.Equal(new[] { "--join", "mc.ornek.com:25565" }, VuluShared.LinuxShell.SplitArgs("  --join   mc.ornek.com:25565 "));
+            Assert.Equal(new[] { "--play", "" }, VuluShared.LinuxShell.SplitArgs("--play \"\""));
         }
     }
 }

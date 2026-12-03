@@ -23,7 +23,7 @@ namespace Updater
 
         public static async Task RunAsync(string installDir, bool deleteData, Action<UpdateStatus> report)
         {
-            string dir = Path.GetFullPath(installDir).TrimEnd('\\');
+            string dir = Path.GetFullPath(installDir).TrimEnd(Path.DirectorySeparatorChar);
             string installFile = Path.Combine(dir, Releases.InstallFileName);
             if (!File.Exists(installFile))
                 throw new InvalidOperationException("Bu klasörde vulu Launcher kurulumu bulunamadı.");
@@ -66,11 +66,12 @@ namespace Updater
                     TryDeleteTree(UserDataFolder, pending);
                 }
 
-                ScheduleCleanup(pending, directories, dir, deleteData);
+                if (OperatingSystem.IsWindows()) ScheduleCleanup(pending, directories, dir, deleteData);
+                else CleanupNow(pending, directories, dir);
             });
 
             report(new UpdateStatus("uninstalled", "vulu Launcher kaldırıldı",
-                deleteData ? "Oyun dosyaları ve ayarlar da silindi." : "Dünyaların ve oyun dosyaların klasörde duruyor: " + dir));
+                deleteData ? "Oyun dosyaları ve ayarlar da silindi." : "Dünyaların ve oyun dosyaların klasörde duruyor: " + (OperatingSystem.IsWindows() ? dir : UserDataFolder)));
         }
 
         private static void TryDelete(string path, List<string> pending)
@@ -132,9 +133,24 @@ namespace Updater
             });
         }
 
+        /// <summary>
+        /// Linux çalışan programın dosyalarının silinmesine izin verir (süreç kapanınca yer boşalır): betik gerekmez,
+        /// dosyalar hemen silinir, boşalan klasörler kaldırılır.
+        /// </summary>
+        private static void CleanupNow(List<string> pending, HashSet<string> directories, string dir)
+        {
+            foreach (var file in pending) { try { if (File.Exists(file)) File.Delete(file); } catch { } }
+            foreach (var d in directories.Append(Path.Combine(dir, ".update")).OrderByDescending(d => d.Length))
+            {
+                try { if (Directory.Exists(d) && Path.GetFileName(d) == ".update") Directory.Delete(d, recursive: true); } catch { }
+                TryRemoveEmpty(d);
+            }
+            TryRemoveEmpty(dir);
+        }
+
         private static bool LauncherRunning(string dir)
         {
-            string root = dir + "\\";
+            string root = dir + Path.DirectorySeparatorChar;
             foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Releases.LauncherExeName)))
             {
                 try { if (process.MainModule?.FileName?.StartsWith(root, StringComparison.OrdinalIgnoreCase) == true) return true; }
