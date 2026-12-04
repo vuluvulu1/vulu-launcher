@@ -55,5 +55,21 @@ namespace VuluLauncher.Tests
             GameLauncher.ApplyLinuxGraphicsWorkarounds(own);
             Assert.Equal("1", own.Environment["__GL_THREADED_OPTIMIZATIONS"]);
         }
+
+        [Fact]
+        public void HeadlessJavaIsSkipped()
+        {
+            string home = Path.Combine(Path.GetTempPath(), "vulu-java-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(home, "lib"));
+                Assert.False(JavaManager.IsHeadless(home));                 // kitaplık bilgisi yok: dokunma
+                File.WriteAllText(Path.Combine(home, "lib", "libawt_headless.so"), "");
+                Assert.True(JavaManager.IsHeadless(home));                  // yalnızca ekransız
+                File.WriteAllText(Path.Combine(home, "lib", "libawt_xawt.so"), "");
+                Assert.False(JavaManager.IsHeadless(home));                 // tam Java
+            }
+            finally { Directory.Delete(home, true); }
+        }
     }
 }

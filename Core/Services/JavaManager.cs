@@ -179,12 +179,27 @@ namespace VuluLauncher
             {
                 string exe = Path.Combine(home, "bin", "java");
                 if (!File.Exists(exe) || ReadVersion(home) is not { } version) continue;
+                if (IsHeadless(home)) continue;
                 // /usr/lib/jvm'de aynı Java'yı gösteren birçok bağlantı olur (jre-21, java-21-openjdk...): bir kez sayılır
                 int major = ParseMajor(version);
                 if (major > 0 && seen.Add(ResolveHome(home))) found.Add(new DetectedJava(major, version, exe, source));
             }
             _detectedAt = DateTime.UtcNow;
             return found.OrderByDescending(f => f.Major).ToList();
+        }
+
+        /// <summary>
+        /// Ekransız (headless) Java mı: Fedora'nın java-XX-openjdk-headless paketi gibi, AWT'nin pencere kitaplığı
+        /// (libawt_xawt.so) olmadan gelir. Minecraft açılır ama AWT'ye dokunan modlar (FancyMenu yazı tipleri,
+        /// Folios görselleri, ImageIO) oyunu çökertir. Böyle bir Java kullanılmaz; launcher Temurin indirir.
+        /// Yalnızca ekransız kitaplık görünüp pencere kitaplığı yoksa ekransız sayılır.
+        /// </summary>
+        internal static bool IsHeadless(string home)
+        {
+            string[] libDirs = { Path.Combine(home, "lib"), Path.Combine(home, "lib", "amd64"), Path.Combine(home, "jre", "lib", "amd64") };
+            bool headlessLib = libDirs.Any(d => File.Exists(Path.Combine(d, "libawt_headless.so")));
+            bool windowLib = libDirs.Any(d => File.Exists(Path.Combine(d, "libawt_xawt.so")));
+            return headlessLib && !windowLib;
         }
 
         /// <summary>Bağlantılar çözülmüş Java klasörü (aynı kurulumun iki adı tek sayılsın).</summary>
