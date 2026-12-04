@@ -795,7 +795,7 @@ namespace VuluLauncher.ViewModels
                 var r = await _core.Call("instances.switchModpack", new { id = item.Id, versionId });
                 await ReloadInstancesAsync(item.Id);
                 Main.ShowToast("Sürüm değişti", L.F("{0} artık {1}.", item.Name, r.Text("version")));
-                if (r.Items("manual").Any()) await Main.ShowAsync(new ManualDownloadsModal(r.Get("manual"), item.Id));
+                await ManualFetch.RunAsync(Main, r.Get("manual"), item.Id);
             }
             catch (Exception ex) { await Main.AlertAsync("Sürüm değiştirilemedi", ex.Message); }
             finally { _switchingPack = false; }
@@ -895,7 +895,7 @@ namespace VuluLauncher.ViewModels
         private async Task OpenManual()
         {
             if (Selected is not { } item || _manual.ValueKind != JsonValueKind.Array) return;
-            await Main.ShowAsync(new ManualDownloadsModal(_manual, item.Id));
+            await ManualFetch.RunAsync(Main, _manual, item.Id);
             if (Selected == item) await LoadDetailsAsync(item);
         }
 

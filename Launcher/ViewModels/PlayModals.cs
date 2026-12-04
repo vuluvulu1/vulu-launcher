@@ -152,9 +152,7 @@ namespace VuluLauncher.ViewModels
         [RelayCommand]
         private async Task OpenManual()
         {
-            var modal = new ManualDownloadsModal(_manual, _instance.Kind == "custom" ? _instance.Id : null) { CloseWhenDone = true };
-            await _main.ShowAsync(modal);
-            if (!modal.AllPlaced) return;
+            if (!await ManualFetch.RunAsync(_main, _manual, _instance.Kind == "custom" ? _instance.Id : null, closeWhenDone: true)) return;
             ManualText = "✓ Hepsi yerinde";
             // Başka sorun kalmadıysa oyun kendiliğinden açılmaya devam eder (Prism gibi)
             if (Bad.Count == 0) Close("retry");

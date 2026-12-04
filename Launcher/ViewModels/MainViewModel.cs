@@ -685,15 +685,31 @@ namespace VuluLauncher.ViewModels
             foreach (var modal in Modals.OfType<NewPackModal>().ToList()) modal.Close();
             SelectedTab = Tabs[0];
             var pending = Home.BeginInstall(name, cover);
+            JsonElement result;
+            JsonElement? left = null;
             try
             {
-                var result = await install();
+                result = await install();
+                // Elle indirilecek CurseForge dosyaları kurulumun son adımı: küçük pencerede sırayla alınır, ilerleme halkada
+                if (result.Items("manual").Any() && result.Text("id") is { } id)
+                {
+                    pending.Indeterminate = false;
+                    pending.Progress = 0;
+                    pending.Phase = "CurseForge'dan alınıyor…";
+                    left = await ManualFetch.FetchAsync(this, result.Get("manual"), id, (i, n, _) =>
+                    {
+                        pending.Progress = (double)i / n;
+                        pending.Phase = L.F("CurseForge'dan alınıyor {0}/{1}", i + 1, n);
+                    }) ?? result.Get("manual").Clone();
+                }
                 pending.Indeterminate = false;
                 pending.Progress = 1;
                 await Home.ReloadInstancesAsync(result.Text("id"));   // gerçek kapak gelince bekleyen kalkar (boşluk olmaz)
-                return result;
             }
             finally { Home.EndInstall(pending); }
+            // Alınamayanlar (pencere kapatıldı, tarayıcı yok) için her zamanki liste
+            if (left is { } rest && rest.Items().Any()) await ShowAsync(new ManualDownloadsModal(rest, result.Text("id")));
+            return result;
         }
 
         public Task AlertAsync(string title, string message) => ConfirmAsync(title, message, "Tamam", null);
@@ -720,7 +736,6 @@ namespace VuluLauncher.ViewModels
             {
                 string file = path;
                 var result = await InstallInLibraryAsync(name, null, () => _core.Call("instances.import", new { path = file }));
-                if (result.Items("manual").Any()) await ShowAsync(new ManualDownloadsModal(result.Get("manual"), result.Text("id")));
                 ShowToast("İçe aktarıldı", L.F("{0} kütüphanene eklendi.", result.Text("name") ?? name));
             }
             catch (Exception ex) { await AlertAsync("İçe aktarılamadı", ex.Message); }
@@ -766,8 +781,9 @@ namespace VuluLauncher.ViewModels
                 string id = r.Text("id") ?? "";
                 await Home.ReloadInstancesAsync(id);
                 SelectedTab = Tabs[0];
+                bool allPlaced = await ManualFetch.RunAsync(this, r.Get("manual"), id);
                 ShowToast("Paket kuruldu", L.F("{0} Kütüphane'de.", name));
-                return r.Int("manual") > 0 ? "Kuruldu; birkaç dosyanın elle indirilmesi gerekiyor (paketin sayfasında)." : "Kuruldu ✓";
+                return allPlaced ? "Kuruldu ✓" : "Kuruldu; birkaç dosyanın elle indirilmesi gerekiyor (paketin sayfasında).";
             }
             catch (Exception ex) { return ex.Message; }
         }

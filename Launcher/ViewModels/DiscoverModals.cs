@@ -222,11 +222,20 @@ namespace VuluLauncher.ViewModels
 
         [RelayCommand] private Task Check() => CheckCore(quiet: false);
 
-        /// <summary>Bütün sayfaları tarayıcıda açar; her biri dosyayı kendiliğinden indirmeye başlar.</summary>
+        /// <summary>
+        /// Bütün sayfaları açar: gömülü tarayıcıda sırayla tek pencerede, yoksa dış tarayıcıda her biri ayrı (her sayfa
+        /// dosyayı kendiliğinden indirmeye başlar, İndirilenler izlemesi yerine koyar).
+        /// </summary>
         [RelayCommand]
         private async Task OpenAll()
         {
-            foreach (var row in Rows.Where(r => !r.Placed)) await row.OpenCommand.ExecuteAsync(null);
+            var open = Rows.Where(r => !r.Placed).ToList();
+            if (_instanceId != null && await Views.ManualBrowserWindow.RunAsync(open.Select(r => new Views.ManualItem(r.FileId, r.Title, r.Url)).ToList(), _instanceId))
+            {
+                await CheckCore(quiet: true);
+                return;
+            }
+            foreach (var row in open) await row.OpenExternalAsync();
         }
 
         /// <summary>Bir tarama sürüyor: zamanlayıcı yenisini başlatmaz (sessiz taramalarda Checking açılmaz).</summary>
@@ -272,22 +281,14 @@ namespace VuluLauncher.ViewModels
         }
 
         /// <summary>
-        /// Sayfayı launcher'ın tarayıcısında açar; indirme başlayınca dosyayı launcher indirip yerine koyar.
+        /// Sayfayı launcher'ın küçük tarayıcı penceresinde açar; dosya inince doğrulanıp yerine konur, pencere kapanır.
         /// Gömülü tarayıcı bu bilgisayarda çalışmıyorsa sayfa dış tarayıcıda açılır ve İndirilenler izlenir.
         /// </summary>
         private async Task OpenInAppAsync(ManualRow row)
         {
-            bool opened = await Views.ManualBrowserWindow.TryOpenAsync(row.Title, row.Url, async fileUrl =>
-            {
-                try
-                {
-                    var r = await CoreClient.Instance.Call("cf.manualFetch", new { instanceId = _instanceId, url = fileUrl });
-                    Apply(r);
-                    return true; // indirildi; doğrulama sonucu satırda görünür
-                }
-                catch { return false; }
-            });
-            if (!opened) await row.OpenExternalAsync();
+            bool opened = await Views.ManualBrowserWindow.RunAsync(new[] { new Views.ManualItem(row.FileId, row.Title, row.Url) }, _instanceId!);
+            if (!opened) { await row.OpenExternalAsync(); return; }
+            await CheckCore(quiet: true);
         }
 
         [ObservableProperty] private string? _done;

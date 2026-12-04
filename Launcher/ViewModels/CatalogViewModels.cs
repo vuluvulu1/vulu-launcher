@@ -262,6 +262,7 @@ namespace VuluLauncher.ViewModels
                 {
                     var result = await _core.Call("packs.update", new { id = card.Id });
                     await main.ShowHomeAsync(result.Text("id"));
+                    await ManualFetch.RunAsync(main, result.Get("manual"), result.Text("id"));
                 }
                 else await main.InstallInLibraryAsync(card.Name, card.Cover, () => _core.Call("packs.install", new { id = card.Id }));
             }
@@ -794,8 +795,7 @@ namespace VuluLauncher.ViewModels
                         if (!r.Bool("success")) throw new InvalidOperationException(r.Text("error") ?? "Kurulamadı.");
                         return r;
                     });
-                    hit.ButtonText = original;
-                    if (pack.Items("manual").Any()) await ShowManualAsync(pack.Get("manual"), pack.Text("id"));
+                    hit.ButtonText = original;   // elle indirilecekler kurulumun içinde alındı
                     return;
                 }
 
@@ -859,7 +859,6 @@ namespace VuluLauncher.ViewModels
             catch { /* tarayıcı açılamadıysa yapacak bir şey yok */ }
         }
 
-        private Task ShowManualAsync(JsonElement manual, string? instanceId) =>
-            _main.ShowAsync(new ManualDownloadsModal(manual, instanceId));
+        private Task ShowManualAsync(JsonElement manual, string? instanceId) => ManualFetch.RunAsync(_main, manual, instanceId);
     }
 }

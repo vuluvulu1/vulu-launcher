@@ -314,7 +314,7 @@ namespace VuluLauncher
 
                 Log($"{pack.Name} kuruldu.", "ok");
                 job.Complete($"{pack.Name} kuruldu");
-                return new { id = InstancePrefix + meta.Folder };
+                return new { id = InstancePrefix + meta.Folder, manual = ManualList(meta.PendingManual) };
             }
             catch (Exception ex)
             {
@@ -351,7 +351,7 @@ namespace VuluLauncher
             }
             Log(L.F("{0} güncellendi.", pack.Name), "ok");
             job.Complete(L.F("{0} güncellendi · rev {1}", pack.Name, pack.Revision));
-            return new { id = InstancePrefix + meta.Folder };
+            return new { id = InstancePrefix + meta.Folder, manual = ManualList(meta.PendingManual) };
         }
 
         /// <summary>
@@ -786,7 +786,7 @@ namespace VuluLauncher
                 InstanceStore.Save(meta);
                 Log($"{pack.Name} kuruldu.", "ok");
                 job.Complete($"{pack.Name} kuruldu");
-                return new { id = InstancePrefix + meta.Folder, manual = meta.PendingManual.Count };
+                return new { id = InstancePrefix + meta.Folder, manual = ManualList(meta.PendingManual) };
             }
             catch (Exception ex)
             {

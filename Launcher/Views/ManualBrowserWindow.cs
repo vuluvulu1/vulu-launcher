@@ -1,79 +1,118 @@
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using Avalonia.Threading;
 using VuluLauncher.Native;
 
 namespace VuluLauncher.Views
 {
+    /// <summary>Elle indirilecek bir CurseForge dosyası: kimliği, adı ve indirme sayfası.</summary>
+    internal sealed record ManualItem(string FileId, string Title, string Url);
+
     /// <summary>
-    /// Elle indirilmesi gereken CurseForge dosyaları için launcher'ın içindeki tarayıcı. Kullanıcı sayfayı kendisi açar
-    /// ve indirmeyi başlatır (CurseForge'un kuralı); tarayıcı dosya adresine gittiği anda launcher gezinmeyi durdurur,
-    /// dosyayı indirir, doğrular ve yerine koyar. Launcher indiremezse aynı adres tarayıcının kendi indirmesine
-    /// bırakılır; dosya İndirilenler'e düşer ve İndirilenler izlemesi onu bulur.
-    /// Linux'ta WebKitGTK (webkit2gtk-4.1), Windows'ta WebView2 gerekir; yoksa sayfa dış tarayıcıda açılır.
+    /// Elle indirilmesi gereken CurseForge dosyaları için launcher'ın küçük tarayıcı penceresi. Dosyalar sırayla tek
+    /// pencerede açılır: CurseForge'un indirme sayfası indirmeyi kendisi başlatır (CurseForge'un kuralı: dosya sitesinden
+    /// iner), tarayıcı dosya adresine gittiği anda launcher gezinmeyi durdurur, dosyayı indirir, SHA-1'ini doğrular ve
+    /// yerine koyar; sonra sıradaki sayfaya geçer, hepsi bitince pencere kendiliğinden kapanır. Pencere görünür kalır:
+    /// CurseForge insan doğrulaması isterse kullanıcı onu burada geçer.
+    /// Launcher bir dosyayı indiremezse aynı adres tarayıcının kendi indirmesine bırakılır; dosya İndirilenler'e düşer,
+    /// birkaç saniyede bir yapılan tarama onu bulur. Linux'ta WebKitGTK (webkit2gtk-4.1), Windows'ta WebView2 gerekir.
     /// </summary>
     internal sealed class ManualBrowserWindow : Window
     {
         private readonly NativeWebView _web;
-        private readonly Func<string, Task<bool>> _onDownload;
-        private readonly TextBlock _address = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Opacity = 0.75 };
-        private readonly TextBlock _status = new() { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.SemiBold };
-        private readonly Button _back = new() { Content = "‹ Geri", IsEnabled = false };
+        private readonly IReadOnlyList<ManualItem> _items;
+        private readonly string _instanceId;
+        private readonly Action<int, int, string>? _progress;
+        private readonly TextBlock _name = new() { FontWeight = FontWeight.SemiBold, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis };
+        private readonly TextBlock _count = new() { VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7 };
+        private readonly TextBlock _status = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
+        private readonly ProgressBar _bar = new() { Height = 3, MinHeight = 3, Minimum = 0, Maximum = 1, CornerRadius = new CornerRadius(0) };
+        private readonly DispatcherTimer _scan = new() { Interval = TimeSpan.FromSeconds(2) };
+        private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         /// <summary>Launcher'ın indiremediği, tarayıcının kendisine bırakılan adresler (bir kez geçer).</summary>
         private readonly HashSet<string> _passThrough = new();
+        /// <summary>Yerine konan (ya da kullanıcının atladığı) dosyalar.</summary>
+        private readonly HashSet<string> _done = new();
+        private int _index = -1;
+        private bool _busy, _advancing;
         private string _current;
 
-        private ManualBrowserWindow(string title, string url, Func<string, Task<bool>> onDownload)
+        private ManualBrowserWindow(IReadOnlyList<ManualItem> items, string instanceId, Action<int, int, string>? progress)
         {
-            _current = url;
-            _onDownload = onDownload;
-            Title = L.F("{0} · vulu", title);
-            Width = 1100;
-            Height = 760;
-            MinWidth = 640;
-            MinHeight = 480;
+            _items = items;
+            _instanceId = instanceId;
+            _progress = progress;
+            _current = items[0].Url;
+            Title = "CurseForge'dan alınıyor · vulu";
+            Width = 600;
+            Height = 500;
+            MinWidth = 420;
+            MinHeight = 360;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            this[!BackgroundProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Bg");
+            this[!BackgroundProperty] = new DynamicResourceExtension("Bg");
+            _bar[!ProgressBar.ForegroundProperty] = new DynamicResourceExtension("Accent");
+            _bar.Background = Brushes.Transparent;
 
-            _web = new NativeWebView { Source = new Uri(url) };
+            _web = new NativeWebView { Source = new Uri(_current) };
             _web.NavigationStarted += OnNavigationStarted;
-            _web.NavigationCompleted += (_, _) => { _back.IsEnabled = _web.CanGoBack; };
             // Yeni sekme açmak isteyen bağlantılar aynı pencerede açılır
             _web.NewWindowRequested += (_, e) => { e.Handled = true; if (e.Request != null) _web.Navigate(e.Request); };
 
-            _back.Click += (_, _) => _web.GoBack();
-            var external = new Button { Content = "Tarayıcıda aç" };
+            var skip = new Button { Content = "Atla", Padding = new Thickness(10, 3), FontSize = 12 };
+            skip.Click += (_, _) => { if (_index >= 0 && _index < _items.Count) { _done.Add(_items[_index].FileId); Next(); } };
+            var external = new Button { Content = "Tarayıcıda aç", Padding = new Thickness(10, 3), FontSize = 12 };
             external.Click += (_, _) => { try { CoreClient.Instance.Call("cf.openPage", new { url = _current }).ContinueWith(_ => { }); } catch { } };
 
-            var bar = new Grid
-            {
-                ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"),
-                ColumnSpacing = 12,
-                Margin = new Thickness(12, 8),
-            };
-            bar.Children.Add(_back);
-            Grid.SetColumn(_address, 1); bar.Children.Add(_address);
-            Grid.SetColumn(_status, 2); bar.Children.Add(_status);
-            Grid.SetColumn(external, 3); bar.Children.Add(external);
+            var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"), ColumnSpacing = 8 };
+            head.Children.Add(_name);
+            Grid.SetColumn(_count, 1); head.Children.Add(_count);
+            Grid.SetColumn(skip, 2); head.Children.Add(skip);
+            Grid.SetColumn(external, 3); head.Children.Add(external);
 
-            var hint = new TextBlock
-            {
-                Text = "Sayfadaki indirme kendiliğinden başlamazsa Download düğmesine bas. Dosya inince launcher onu doğrulayıp pakete koyar.",
-                Margin = new Thickness(12, 0, 12, 8),
-                Opacity = 0.75,
-                TextWrapping = TextWrapping.Wrap,
-            };
+            var top = new StackPanel { Spacing = 2, Margin = new Thickness(12, 8, 12, 8) };
+            top.Children.Add(head);
+            top.Children.Add(_status);
+
+            var header = new StackPanel();
+            header.Children.Add(top);
+            header.Children.Add(_bar);
 
             var root = new DockPanel();
-            var top = new StackPanel();
-            top.Children.Add(bar);
-            top.Children.Add(hint);
-            DockPanel.SetDock(top, Dock.Top);
-            root.Children.Add(top);
+            DockPanel.SetDock(header, Dock.Top);
+            root.Children.Add(header);
             root.Children.Add(_web);
             Content = root;
-            ShowAddress(url);
+
+            // İndirilenler'e düşen (ya da tarayıcının kendisine bırakılan) dosyalar da yerine konsun
+            _scan.Tick += async (_, _) => await ScanAsync();
+            Closed += (_, _) => { _scan.Stop(); _finished.TrySetResult(); };
+        }
+
+        /// <summary>Sıradaki (yerine konmamış) dosyanın sayfasına geçer; kalmadıysa pencere kapanır.</summary>
+        private void Next()
+        {
+            do _index++; while (_index < _items.Count && _done.Contains(_items[_index].FileId));
+            if (_index >= _items.Count)
+            {
+                _bar.Value = 1;
+                _status.Text = _items.Count == 1 ? "✓ Dosya yerine kondu." : "✓ Hepsi yerine kondu.";
+                DispatcherTimer.RunOnce(() => Close(), TimeSpan.FromMilliseconds(600));
+                return;
+            }
+            var item = _items[_index];
+            _name.Text = item.Title;
+            _count.Text = _items.Count > 1 ? L.F("{0}/{1}", _index + 1, _items.Count) : "";
+            _count.IsVisible = _items.Count > 1;
+            _status.Text = "İndirme birkaç saniye içinde kendiliğinden başlar. Doğrulama kutusu çıkarsa işaretle.";
+            _status.ClearValue(TextBlock.ForegroundProperty);
+            _bar.Value = (double)_index / _items.Count;
+            _progress?.Invoke(_index, _items.Count, item.Title);
+            _current = item.Url;
+            if (_index > 0 || _web.Source?.AbsoluteUri != item.Url) _web.Navigate(new Uri(item.Url));
         }
 
         /// <summary>Dosya adresine gidiliyorsa gezinmeyi durdurup launcher'a indirtir.</summary>
@@ -87,29 +126,57 @@ namespace VuluLauncher.Views
                 _ = DownloadAsync(url);
                 return;
             }
-            _current = url;
-            ShowAddress(url);
+            if (!IsFileDownload(url)) _current = url;
         }
 
         private async Task DownloadAsync(string url)
         {
-            _status.Text = "İndiriliyor…";
-            bool ok = false;
-            try { ok = await _onDownload(url); } catch { }
-            if (ok)
+            _status.Text = "İndiriliyor, doğrulanıyor…";
+            _busy = true;
+            try
             {
-                _status.Text = "✓ İndirildi, pakete kondu";
+                var r = await CoreClient.Instance.Call("cf.manualFetch", new { instanceId = _instanceId, url });
+                Apply(r);
                 return;
             }
-            // Launcher indiremedi: tarayıcının kendisi indirsin, dosya İndirilenler'e düşer
+            catch { /* launcher indiremedi: tarayıcıya bırakılır */ }
+            finally { _busy = false; }
             _status.Text = "Tarayıcı indiriyor…";
             _passThrough.Add(url);
             _web.Navigate(new Uri(url));
         }
 
-        private void ShowAddress(string url)
+        /// <summary>İndirilenler'i ve launcher'ın kendi klasörünü tarar (dosya oraya inmiş olabilir).</summary>
+        private async Task ScanAsync()
         {
-            _address.Text = Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Host + u.AbsolutePath : url;
+            if (_busy || _advancing || _index < 0 || _index >= _items.Count) return;
+            _busy = true;
+            try { Apply(await CoreClient.Instance.Call("cf.manualPlace", new { instanceId = _instanceId })); }
+            catch { /* bir sonraki turda */ }
+            finally { _busy = false; }
+        }
+
+        /// <summary>Core'un yerleştirme sonucu: bekleyen listede kalmayan dosyalar yerine konmuştur.</summary>
+        private void Apply(JsonElement r)
+        {
+            var pending = r.Items("pending").Select(p => p.Get("fileId").ToString()).ToHashSet();
+            foreach (var item in _items.Where(i => !pending.Contains(i.FileId))) _done.Add(item.FileId);
+            if (_index < 0 || _index >= _items.Count || _advancing) return;
+            var current = _items[_index];
+            if (_done.Contains(current.FileId))
+            {
+                _status.Text = "✓ İndirildi, doğrulandı ve pakete kondu.";
+                _bar.Value = (double)(_index + 1) / _items.Count;
+                _advancing = true;
+                DispatcherTimer.RunOnce(() => { _advancing = false; Next(); }, TimeSpan.FromMilliseconds(700));
+                return;
+            }
+            var mine = r.Items("results").FirstOrDefault(x => x.Get("fileId").ToString() == current.FileId);
+            if (mine.ValueKind == JsonValueKind.Object && mine.Text("status") == "problem")
+            {
+                _status.Text = mine.Text("problem") ?? "Dosya doğrulanamadı.";
+                _status[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("Error");
+            }
         }
 
         /// <summary>CurseForge'un dosya indirme adresleri (asıl denetim Core'da, bekleyen dosya listesine göre yapılır).</summary>
@@ -131,28 +198,37 @@ namespace VuluLauncher.Views
         }
 
         /// <summary>
-        /// Sayfayı launcher'ın tarayıcısında açar. Tarayıcı kurulamazsa (kitaplık yok, motor başlamadı) false döner;
-        /// çağıran sayfayı dış tarayıcıda açar.
+        /// Dosyaları sırayla launcher'ın tarayıcısında alır; pencere kapanınca (hepsi bitince kendiliğinden ya da kullanıcı
+        /// kapatınca) döner. Tarayıcı kurulamazsa (kitaplık yok, motor başlamadı) false döner; çağıran listeyi gösterir.
+        /// <paramref name="progress"/>: (sıra, toplam, dosya adı) — kurulum ekranındaki ilerleme için.
         /// </summary>
-        public static async Task<bool> TryOpenAsync(string title, string url, Func<string, Task<bool>> onDownload)
+        public static async Task<bool> RunAsync(IReadOnlyList<ManualItem> items, string instanceId, Action<int, int, string>? progress = null)
         {
+            if (items.Count == 0) return true;
             if (!IsAvailable()) return false;
+            ManualBrowserWindow window;
             try
             {
-                var window = new ManualBrowserWindow(title, url, onDownload);
+                window = new ManualBrowserWindow(items, instanceId, progress);
                 var ready = new TaskCompletionSource<bool>();
                 window._web.AdapterCreated += (_, _) => ready.TrySetResult(true);
                 window._web.ProcessTerminated += (_, _) => ready.TrySetResult(false);
                 if (MainWindow.Current is { } owner) window.Show(owner); else window.Show();
                 var first = await Task.WhenAny(ready.Task, Task.Delay(TimeSpan.FromSeconds(10)));
-                if (first == ready.Task && ready.Task.Result) return true;
-                window.Close();
-                return false;
+                if (first != ready.Task || !ready.Task.Result)
+                {
+                    window.Close();
+                    return false;
+                }
             }
             catch
             {
                 return false;
             }
+            window.Next();
+            window._scan.Start();
+            await window._finished.Task;
+            return true;
         }
     }
 }

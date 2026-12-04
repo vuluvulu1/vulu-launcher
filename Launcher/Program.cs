@@ -12,6 +12,9 @@ namespace VuluLauncher
         private const int BaseWidth = 1320;
         private const int BaseHeight = 820;
 
+        [System.Runtime.InteropServices.DllImport("libc", CharSet = System.Runtime.InteropServices.CharSet.Ansi)]
+        private static extern int setenv(string name, string value, int overwrite);
+
         [STAThread]
         private static void Main(string[] args)
         {
@@ -22,6 +25,13 @@ namespace VuluLauncher
             // Linux'ta program klasörü (ör. derleme çıktısı ya da /opt) oyun dosyaları için uygun değil:
             // her şey kullanıcının veri klasöründe durur (~/.local/share/vuluLauncher)
             if (!OperatingSystem.IsWindows()) AppPaths.Initialize(AppPaths.AppData, AppPaths.AppData);
+            // Gömülü tarayıcı (WebKitGTK, elle indirilecek CurseForge dosyaları): DMA-BUF çizimi NVIDIA + Wayland'de
+            // "Failed to create GBM buffer" verip sayfayı boş gösteriyor. Kullanıcı kendi değerini verdiyse dokunulmaz.
+            // .NET'in SetEnvironmentVariable'ı yerel ortamı değiştirmez; WebKit getenv ile okur, bu yüzden libc'nin setenv'i
+            if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("WEBKIT_DISABLE_DMABUF_RENDERER") == null)
+            {
+                try { setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0); } catch { /* libc yoksa tarayıcı yine açılır */ }
+            }
 #if DEBUG
             // Yalnızca geliştirme derlemesinde: testler gerçek kullanıcı verisine (kayıtlı şifre, ayarlar) dokunmasın
             if (Environment.GetEnvironmentVariable("VULU_APP_DATA") is { Length: > 0 } testData)

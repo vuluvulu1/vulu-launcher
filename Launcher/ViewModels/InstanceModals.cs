@@ -433,7 +433,7 @@ namespace VuluLauncher.ViewModels
                 try
                 {
                     var r = await _core.Call("mods.update", new { instanceId = _item.Id, projectId = u.Text("projectId"), versionId = u.Text("versionId"), source = u.Text("source") ?? "" });
-                    if (r.Items("manual").Any()) await _main.ShowAsync(new ManualDownloadsModal(r.Get("manual"), _item.Id));
+                    await ManualFetch.RunAsync(_main, r.Get("manual"), _item.Id);
                 }
                 catch (Exception ex) { _main.Home.AppendLog(ex.Message, "error"); }
             }
