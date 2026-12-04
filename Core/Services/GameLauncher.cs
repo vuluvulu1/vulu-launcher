@@ -305,6 +305,7 @@ namespace VuluLauncher
                 process.StartInfo.CreateNoWindow = true;
                 process.StartInfo.RedirectStandardOutput = !closeAfterStart;
                 process.StartInfo.RedirectStandardError = !closeAfterStart;
+                if (OperatingSystem.IsLinux()) ApplyLinuxGraphicsWorkarounds(process.StartInfo);
 
                 lock (_output) _output.Clear();
                 void Keep(string line)
@@ -445,6 +446,20 @@ namespace VuluLauncher
                 // Oyun ayrı süreçte; launcher yeniden "oynanabilir" duruma döner
                 Interlocked.Exchange(ref _running, 0);
             }
+        }
+
+        /// <summary>
+        /// NVIDIA'nın Linux sürücüsünde "threaded optimizations" açıkken Wayland'de ilk OpenGL bağlamından sonra
+        /// ikinci pencere açılamıyor (eglChooseConfig → EGL_BAD_DISPLAY). Minecraft 26.3 önce gizli bir test
+        /// penceresi, sonra asıl pencereyi açtığı için oyun açılırken çöküyordu. Sodium bunu oyun içinden kapatmaya
+        /// çalışıyor ama sürücü yüklendikten sonra geç kalıyor; değişken süreç başlamadan verilmeli. Diğer
+        /// sürücüler bu değişkeni yok sayar. Kullanıcı kendisi bir değer verdiyse dokunulmaz.
+        /// </summary>
+        internal static void ApplyLinuxGraphicsWorkarounds(ProcessStartInfo info)
+        {
+            if (Environment.GetEnvironmentVariable("__GL_THREADED_OPTIMIZATIONS") == null
+                && !info.Environment.ContainsKey("__GL_THREADED_OPTIMIZATIONS"))
+                info.Environment["__GL_THREADED_OPTIMIZATIONS"] = "0";
         }
 
         private static void AddSkinAgent(ProcessStartInfo info, SkinSession skins)

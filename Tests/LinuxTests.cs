@@ -40,5 +40,20 @@ namespace VuluLauncher.Tests
             Assert.Equal(new[] { "--join", "mc.ornek.com:25565" }, VuluShared.LinuxShell.SplitArgs("  --join   mc.ornek.com:25565 "));
             Assert.Equal(new[] { "--play", "" }, VuluShared.LinuxShell.SplitArgs("--play \"\""));
         }
+
+        [Fact]
+        public void GameGetsNvidiaThreadedOptimizationsOff()
+        {
+            var info = new System.Diagnostics.ProcessStartInfo("java");
+            info.Environment.Remove("__GL_THREADED_OPTIMIZATIONS");
+            if (System.Environment.GetEnvironmentVariable("__GL_THREADED_OPTIMIZATIONS") != null) return;
+            GameLauncher.ApplyLinuxGraphicsWorkarounds(info);
+            Assert.Equal("0", info.Environment["__GL_THREADED_OPTIMIZATIONS"]);
+
+            var own = new System.Diagnostics.ProcessStartInfo("java");
+            own.Environment["__GL_THREADED_OPTIMIZATIONS"] = "1";
+            GameLauncher.ApplyLinuxGraphicsWorkarounds(own);
+            Assert.Equal("1", own.Environment["__GL_THREADED_OPTIMIZATIONS"]);
+        }
     }
 }
