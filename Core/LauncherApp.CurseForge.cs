@@ -28,6 +28,7 @@ namespace VuluLauncher
                 return Task.FromResult<object?>(new { opened = true });
             });
             _bridge.On("cf.manualPlace", async args => await PlaceManualAsync(args.Str("instanceId")));
+            _bridge.On("cf.manualFetch", async args => await FetchManualAsync(args.Str("instanceId"), args.Str("url")));
             // Yapıştırılan proje bağlantısı: projeyi kısa adıyla bulur, arama sonucuyla aynı biçimde döner (bulunamazsa hit null)
             _bridge.On("content.bySlug", async args =>
             {
@@ -72,8 +73,10 @@ namespace VuluLauncher
         {
             var instance = RequireCustomInstance(instanceId);
             // Android'deki DownloadsDirectory uygulamanın kendi klasörü; orada kullanıcının indirdikleri yok
-            string? downloads = OperatingSystem.IsWindows() && Directory.Exists(_host.DownloadsDirectory) ? _host.DownloadsDirectory : null;
-            var results = await Task.Run(() => ManualFiles.Place(instance, downloads));
+            string? downloads = !OperatingSystem.IsAndroid() && Directory.Exists(_host.DownloadsDirectory) ? _host.DownloadsDirectory : null;
+            string own = ManualFetchDir(instance);
+            var results = await Task.Run(() => ManualFiles.Place(instance, downloads, own));
+            try { if (Directory.Exists(own) && !Directory.EnumerateFileSystemEntries(own).Any()) Directory.Delete(own); } catch { }
             int placed = results.Count(r => r.Status == "placed");
             if (placed > 0) Log(L.F("{0}: elle indirilen {1} dosya yerine kondu.", instance.Name, placed), "ok");
             return new
@@ -82,6 +85,45 @@ namespace VuluLauncher
                 results = results.Select(r => new { fileId = r.File.FileId, status = r.Status, problem = r.Problem }),
                 pending = ManualList(instance.PendingManual),
             };
+        }
+
+        private static string ManualFetchDir(InstanceMeta instance) => Path.Combine(InstanceStore.PathOf(instance.Folder), ".vulu-elle");
+
+        /// <summary>
+        /// Launcher'ın kendi tarayıcısında CurseForge sayfasından başlatılan indirme: kullanıcı sayfayı açıp indirmeyi
+        /// başlattığında tarayıcının gittiği dosya adresi buraya gelir, launcher dosyayı indirir ve her zamanki gibi
+        /// doğrulayıp yerine koyar. Yalnızca bekleyen listedeki dosyalar ve CurseForge'un kendi adresleri kabul edilir.
+        /// </summary>
+        private async Task<object?> FetchManualAsync(string instanceId, string url)
+        {
+            var instance = RequireCustomInstance(instanceId);
+            var file = ManualFetchTarget(instance.PendingManual, url)
+                ?? throw new InvalidOperationException("Bu adres bekleyen dosyalardan birine ait değil.");
+            string dir = ManualFetchDir(instance);
+            string path = Path.Combine(dir, Path.GetFileName(file.FileName));
+            await Downloader.DownloadAsync(url, path);
+            return await PlaceManualAsync(instanceId);
+        }
+
+        /// <summary>
+        /// Tarayıcının gittiği adres bekleyen dosyalardan birinin indirmesi mi: CurseForge indirme API'si
+        /// (/api/v1/mods/{proje}/files/{dosya}/download) ya da forgecdn dosya adresi (.../files/{a}/{b}/{ad}).
+        /// </summary>
+        internal static ManualDownload? ManualFetchTarget(IEnumerable<ManualDownload> pending, string url)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return null;
+            var list = pending.ToList();
+            if (uri.Host is "www.curseforge.com" or "curseforge.com")
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(uri.AbsolutePath, @"^/api/v1/mods/\d+/files/(\d+)/download/?$");
+                return m.Success ? list.FirstOrDefault(f => f.FileId == m.Groups[1].Value) : null;
+            }
+            if (uri.Host.EndsWith(".forgecdn.net", StringComparison.OrdinalIgnoreCase))
+            {
+                string name = Uri.UnescapeDataString(uri.Segments.LastOrDefault() ?? "");
+                return list.FirstOrDefault(f => string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase));
+            }
+            return null;
         }
 
         private static int RequireCfId(string value, string what) =>

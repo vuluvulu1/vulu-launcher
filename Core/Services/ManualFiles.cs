@@ -29,17 +29,17 @@ namespace VuluLauncher
         /// Bekleyen dosyaları İndirilenler'de arar; doğru olanları yerine koyar, instance'ın içerik listesine ekler ve
         /// bekleyenlerden çıkarır. Kullanıcı dosyayı instance klasörüne kendisi koyduysa o da doğrulanıp sayılır.
         /// </summary>
-        public static List<ManualPlacement> Place(InstanceMeta instance, string? downloadsDir)
+        public static List<ManualPlacement> Place(InstanceMeta instance, params string?[] sourceDirs)
         {
-            lock (PlaceGate) return PlaceLocked(instance, downloadsDir);
+            lock (PlaceGate) return PlaceLocked(instance, sourceDirs);
         }
 
-        private static List<ManualPlacement> PlaceLocked(InstanceMeta instance, string? downloadsDir)
+        private static List<ManualPlacement> PlaceLocked(InstanceMeta instance, string?[] sourceDirs)
         {
             string instanceDir = InstanceStore.PathOf(instance.Folder);
-            var candidates = downloadsDir != null && Directory.Exists(downloadsDir)
-                ? new DirectoryInfo(downloadsDir).EnumerateFiles().Where(f => f.Extension is ".jar" or ".zip").ToList()
-                : new List<FileInfo>();
+            // İndirilenler klasörü ve launcher'ın kendi tarayıcısının indirdikleri
+            var candidates = sourceDirs.Where(d => d != null && Directory.Exists(d))
+                .SelectMany(d => new DirectoryInfo(d!).EnumerateFiles().Where(f => f.Extension is ".jar" or ".zip")).ToList();
 
             var results = new List<ManualPlacement>();
             foreach (var file in instance.PendingManual.ToList())

@@ -190,6 +190,7 @@ namespace VuluLauncher.ViewModels
                 Rows.Add(new ManualRow(m.Get("fileId").ToString(), m.Text("title") ?? "", L.F("{0}/ · tam olarak bu dosya: {1}", m.Text("folder"), m.Text("fileName")), m.Text("url") ?? "")
                 {
                     Status = instanceId != null ? "İndirilmesi bekleniyor…" : "",
+                    OpenInApp = instanceId != null ? OpenInAppAsync : null,
                 });
             // İndirilenler klasörü izlenir: inen her dosya kendiliğinden doğrulanıp yerine konur (Prism gibi)
             if (instanceId != null)
@@ -239,29 +240,54 @@ namespace VuluLauncher.ViewModels
             try
             {
                 var r = await CoreClient.Instance.Call("cf.manualPlace", new { instanceId = _instanceId });
-                foreach (var res in r.Items("results"))
-                {
-                    var row = Rows.FirstOrDefault(x => x.FileId == res.Get("fileId").ToString());
-                    if (row == null) continue;
-                    string status = res.Text("status") ?? "";
-                    row.Placed = status == "placed";
-                    row.Status = status == "placed" ? "✓ Yerine kondu" : status == "problem" ? res.Text("problem") ?? "" : "İndirilmesi bekleniyor…";
-                    row.IsProblem = status == "problem";
-                }
-                Note = r.Get("downloads").ValueKind is JsonValueKind.Null or JsonValueKind.Undefined or JsonValueKind.False
-                    ? "İndirilenler klasörü bulunamadı; dosyaları instance klasöründe yazan klasöre kendin koy." : null;
-                AllPlaced = Rows.All(x => x.Placed);
-                if (AllPlaced)
-                {
-                    _watch?.Stop();
-                    Note = null;
-                    Done = CloseWhenDone ? (Rows.Count == 1 ? "Dosya yerine kondu; oyun açılıyor…" : "Hepsi yerine kondu; oyun açılıyor…")
-                        : Rows.Count == 1 ? "Dosya yerine kondu; kapatıp devam edebilirsin." : "Hepsi yerine kondu; kapatıp devam edebilirsin.";
-                    if (CloseWhenDone) Avalonia.Threading.DispatcherTimer.RunOnce(() => Close(null), TimeSpan.FromMilliseconds(1200));
-                }
+                Apply(r);
             }
             catch (Exception ex) { if (!quiet) Note = ex.Message; }
             finally { Checking = false; _busy = false; }
+        }
+
+        /// <summary>Core'un yerleştirme sonucunu satırlara yansıtır (izleme ve gömülü tarayıcı indirmesi aynı yoldan geçer).</summary>
+        private void Apply(JsonElement r)
+        {
+            foreach (var res in r.Items("results"))
+            {
+                var row = Rows.FirstOrDefault(x => x.FileId == res.Get("fileId").ToString());
+                if (row == null) continue;
+                string status = res.Text("status") ?? "";
+                row.Placed = status == "placed";
+                row.Status = status == "placed" ? "✓ Yerine kondu" : status == "problem" ? res.Text("problem") ?? "" : "İndirilmesi bekleniyor…";
+                row.IsProblem = status == "problem";
+            }
+            Note = r.Get("downloads").ValueKind is JsonValueKind.Null or JsonValueKind.Undefined or JsonValueKind.False
+                ? "İndirilenler klasörü bulunamadı; dosyaları instance klasöründe yazan klasöre kendin koy." : null;
+            AllPlaced = Rows.All(x => x.Placed);
+            if (AllPlaced)
+            {
+                _watch?.Stop();
+                Note = null;
+                Done = CloseWhenDone ? (Rows.Count == 1 ? "Dosya yerine kondu; oyun açılıyor…" : "Hepsi yerine kondu; oyun açılıyor…")
+                    : Rows.Count == 1 ? "Dosya yerine kondu; kapatıp devam edebilirsin." : "Hepsi yerine kondu; kapatıp devam edebilirsin.";
+                if (CloseWhenDone) Avalonia.Threading.DispatcherTimer.RunOnce(() => Close(null), TimeSpan.FromMilliseconds(1200));
+            }
+        }
+
+        /// <summary>
+        /// Sayfayı launcher'ın tarayıcısında açar; indirme başlayınca dosyayı launcher indirip yerine koyar.
+        /// Gömülü tarayıcı bu bilgisayarda çalışmıyorsa sayfa dış tarayıcıda açılır ve İndirilenler izlenir.
+        /// </summary>
+        private async Task OpenInAppAsync(ManualRow row)
+        {
+            bool opened = await Views.ManualBrowserWindow.TryOpenAsync(row.Title, row.Url, async fileUrl =>
+            {
+                try
+                {
+                    var r = await CoreClient.Instance.Call("cf.manualFetch", new { instanceId = _instanceId, url = fileUrl });
+                    Apply(r);
+                    return true; // indirildi; doğrulama sonucu satırda görünür
+                }
+                catch { return false; }
+            });
+            if (!opened) await row.OpenExternalAsync();
         }
 
         [ObservableProperty] private string? _done;
@@ -286,10 +312,16 @@ namespace VuluLauncher.ViewModels
         [ObservableProperty] private bool _placed;
         [ObservableProperty] private bool _isProblem;
 
+        public string Url { get; } = url;
+        /// <summary>Kurulu bir instance için açılıyorsa launcher'ın kendi tarayıcısı (yoksa dış tarayıcı).</summary>
+        public Func<ManualRow, Task>? OpenInApp { get; init; }
+
         [RelayCommand]
-        private async Task Open()
+        private Task Open() => OpenInApp != null ? OpenInApp(this) : OpenExternalAsync();
+
+        public async Task OpenExternalAsync()
         {
-            try { await CoreClient.Instance.Call("cf.openPage", new { url }); }
+            try { await CoreClient.Instance.Call("cf.openPage", new { url = Url }); }
             catch { /* tarayıcı açılamadı */ }
         }
     }
