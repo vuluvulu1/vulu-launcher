@@ -455,11 +455,46 @@ namespace VuluLauncher
         /// çalışıyor ama sürücü yüklendikten sonra geç kalıyor; değişken süreç başlamadan verilmeli. Diğer
         /// sürücüler bu değişkeni yok sayar. Kullanıcı kendisi bir değer verdiyse dokunulmaz.
         /// </summary>
-        internal static void ApplyLinuxGraphicsWorkarounds(ProcessStartInfo info)
+        internal static void ApplyLinuxGraphicsWorkarounds(ProcessStartInfo info) =>
+            ApplyLinuxGraphicsWorkarounds(info, ReadStartupEnvironment("/proc/self/environ"));
+
+        /// <summary>
+        /// Gömülü tarayıcı (WebKitGTK) launcher'ın kendi ortamında WAYLAND_DISPLAY'i sahte bir yola, GDK_BACKEND'i x11'e
+        /// çeviriyor. Oyun bunları devralınca SDL Wayland'e bağlanamıyor, XWayland'de OpenGL açılamıyor ve oyun çöküyor.
+        /// Bu yüzden oyuna, launcher açıldığı andaki değerler (/proc/self/environ) verilir.
+        /// </summary>
+        internal static readonly string[] DisplayVariables = { "WAYLAND_DISPLAY", "GDK_BACKEND" };
+
+        internal static void ApplyLinuxGraphicsWorkarounds(ProcessStartInfo info, IReadOnlyDictionary<string, string>? startup)
         {
             if (Environment.GetEnvironmentVariable("__GL_THREADED_OPTIMIZATIONS") == null
                 && !info.Environment.ContainsKey("__GL_THREADED_OPTIMIZATIONS"))
                 info.Environment["__GL_THREADED_OPTIMIZATIONS"] = "0";
+            if (startup == null) return;
+            foreach (string name in DisplayVariables)
+            {
+                if (startup.TryGetValue(name, out var original)) info.Environment[name] = original;
+                else info.Environment.Remove(name);
+            }
+        }
+
+        /// <summary>Sürecin başlarken aldığı ortam (sonradan yapılan değişiklikler burada görünmez).</summary>
+        internal static Dictionary<string, string>? ReadStartupEnvironment(string path)
+        {
+            try
+            {
+                var env = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (string entry in File.ReadAllText(path).Split('\0', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int eq = entry.IndexOf('=');
+                    if (eq > 0) env[entry[..eq]] = entry[(eq + 1)..];
+                }
+                return env;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static void AddSkinAgent(ProcessStartInfo info, SkinSession skins)

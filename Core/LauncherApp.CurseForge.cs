@@ -76,7 +76,10 @@ namespace VuluLauncher
             string? downloads = !OperatingSystem.IsAndroid() && Directory.Exists(_host.DownloadsDirectory) ? _host.DownloadsDirectory : null;
             string own = ManualFetchDir(instance);
             var results = await Task.Run(() => ManualFiles.Place(instance, downloads, own));
-            try { if (Directory.Exists(own) && !Directory.EnumerateFileSystemEntries(own).Any()) Directory.Delete(own); } catch { }
+            // Klasör yalnız hepsi yerine konunca silinir: izleme 2 sn'de bir çalışıyor, boşken silseydi o sırada başlayan
+            // gömülü tarayıcı indirmesi klasörü bulamıyordu (DirectoryNotFoundException)
+            if (results.All(r => r.Status == "placed"))
+                try { if (Directory.Exists(own) && !Directory.EnumerateFileSystemEntries(own).Any()) Directory.Delete(own); } catch { }
             int placed = results.Count(r => r.Status == "placed");
             if (placed > 0) Log(L.F("{0}: elle indirilen {1} dosya yerine kondu.", instance.Name, placed), "ok");
             return new

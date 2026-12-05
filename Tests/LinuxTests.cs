@@ -57,6 +57,27 @@ namespace VuluLauncher.Tests
         }
 
         [Fact]
+        public void GameGetsDisplayVariablesFromLauncherStartup()
+        {
+            string file = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllText(file, "HOME=/home/a\0WAYLAND_DISPLAY=wayland-1\0DISPLAY=:0\0");
+                var startup = GameLauncher.ReadStartupEnvironment(file);
+                Assert.Equal("wayland-1", startup!["WAYLAND_DISPLAY"]);
+
+                // Gömülü tarayıcının launcher ortamına koyduğu değerler oyuna geçmez
+                var info = new System.Diagnostics.ProcessStartInfo("java");
+                info.Environment["WAYLAND_DISPLAY"] = "/proc/fake-display-to-prevent-wayland-initialization-by-gtk3";
+                info.Environment["GDK_BACKEND"] = "x11";
+                GameLauncher.ApplyLinuxGraphicsWorkarounds(info, startup);
+                Assert.Equal("wayland-1", info.Environment["WAYLAND_DISPLAY"]);
+                Assert.False(info.Environment.ContainsKey("GDK_BACKEND"));
+            }
+            finally { File.Delete(file); }
+        }
+
+        [Fact]
         public void HeadlessJavaIsSkipped()
         {
             string home = Path.Combine(Path.GetTempPath(), "vulu-java-" + Guid.NewGuid().ToString("N"));
