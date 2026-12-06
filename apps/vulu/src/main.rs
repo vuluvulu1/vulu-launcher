@@ -344,7 +344,7 @@ fn main() -> anyhow::Result<()> {
             slint::CloseRequestResponse::HideWindow
         });
     }
-    startup_probe(&ui, started);
+    startup_probe(&splash, &ui, started);
     // Devir: çekirdek hazır olunca (en az MIN_SPLASH, en geç MAX_SPLASH) açılış söner, ana pencere kayarak gelir
     let handoff = slint::Timer::default();
     {
@@ -395,32 +395,54 @@ fn apply_language(code: &str) {
     }
 }
 
-/// Ölçüm: VULU_STARTUP_PROBE=1 → ilk kare çizildikten sonra süreyi yaz ve çık.
+/// Ölçüm: VULU_STARTUP_PROBE=1 → açılış penceresinin ve ana pencerenin ilk karesinin süresini yazar, sonra çıkar.
 /// Not: notifier içinde pencere durumu değiştirilemez (RefCell); çıkış bir sonraki tura bırakılır.
-fn startup_probe(ui: &MainWindow, started: Instant) {
+fn startup_probe(splash: &SplashWindow, ui: &MainWindow, started: Instant) {
     if std::env::var_os("VULU_STARTUP_PROBE").is_none() {
         return;
     }
-    let report = move |how: &str| {
+    fn report(what: &str, how: &str, started: Instant) {
         eprintln!(
-            "vulu-startup-ms {:.1} main'den, {} süreç başından ({how})",
+            "vulu-startup-ms {what}: {:.1} main'den, {} süreç başından ({how})",
             started.elapsed().as_secs_f64() * 1000.0,
             since_process_start_ms().map_or("?".into(), |ms| format!("{ms:.0}")),
         );
+    }
+    let mut done = false;
+    let s = splash.window().set_rendering_notifier(move |state, _| {
+        if !done && matches!(state, slint::RenderingState::AfterRendering) {
+            done = true;
+            report("açılış penceresi", "ilk kare", started);
+        }
+    });
+    if s.is_err() {
+        // Yazılım çizicide notifier yok: olay döngüsünün ilk turu (pencere gösterildikten sonra).
+        slint::Timer::single_shot(Duration::ZERO, move || report("açılış penceresi", "ilk tur", started));
+    }
+    let quit = || {
         slint::Timer::single_shot(Duration::ZERO, || {
             let _ = slint::quit_event_loop();
-        });
+        })
     };
     let mut done = false;
     let notifier = ui.window().set_rendering_notifier(move |state, _| {
         if !done && matches!(state, slint::RenderingState::AfterRendering) {
             done = true;
-            report("ilk kare");
+            report("ana pencere", "ilk kare", started);
+            quit();
         }
     });
     if notifier.is_err() {
-        // Yazılım çizicide notifier yok: olay döngüsünün ilk turu (pencere gösterildikten sonra).
-        slint::Timer::single_shot(Duration::ZERO, move || report("ilk tur"));
+        // Yazılım çizici: ana pencere görünür olduğu an (devirden sonra) ölçülür.
+        let uw = ui.as_weak();
+        let t = slint::Timer::default();
+        t.start(slint::TimerMode::Repeated, Duration::from_millis(5), move || {
+            if uw.upgrade().is_some_and(|u| u.window().is_visible()) {
+                report("ana pencere", "görünür oldu", started);
+                quit();
+            }
+        });
+        std::mem::forget(t);
     }
 }
 
