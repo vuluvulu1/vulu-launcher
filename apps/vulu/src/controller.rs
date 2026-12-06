@@ -11,7 +11,7 @@ use vulu_core::{InstanceStore, Paths, packs};
 use vulu_net::{CancellationToken, Net, ServerConfig};
 use vulu_play::{Event, PlayError};
 
-use crate::state::{InstanceView, JobUpdate, PackRow, Update};
+use crate::state::{Announce, InstanceView, JobUpdate, PackRow, Profile, SettingsForm, Update};
 
 /// Arayüzden denetleyiciye.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,9 +29,29 @@ pub enum Cmd {
     OpenFolder(String),
     OpenUrl(String),
     RecheckManual(String),
+    SaveSettings(SettingsForm),
+    SeenAnnouncement(String),
+    LoadProfile,
+    ChangePassword { current: String, new: String },
+    /// Dosya seçiciyle skin yükle (model: ince mi).
+    PickSkin { slim: bool },
+    ResetSkin,
+    SetSkinModel(bool),
+    /// Dosya seçiciyle Java seç.
+    PickJava,
+    OpenLogs,
 }
 
 pub type Sink = Arc<dyn Fn(Update) + Send + Sync>;
+
+/// Sistem dosya seçicisi (Linux: XDG portalı). Kapatılırsa `None`.
+async fn pick_file(title: &str, filter: &str, ext: &[&str]) -> Option<std::path::PathBuf> {
+    let mut d = rfd::AsyncFileDialog::new().set_title(title);
+    if !ext.is_empty() {
+        d = d.add_filter(filter, ext);
+    }
+    d.pick_file().await.map(|f| f.path().to_path_buf())
+}
 
 /// Adresi varsayılan tarayıcıda / klasörü dosya yöneticisinde açar.
 pub fn open_url(target: &str) {
@@ -137,6 +157,15 @@ impl Worker {
         }
         self.send(Update::LoggedIn { user: user.clone(), online: true, can_offline: crate::state::offline_allowed(&st, &user) });
         self.refresh_instances().await;
+        match vulu_auth::announcement(&self.net).await {
+            Ok(a) => self.send(Update::Announcement(a.map(|a| Announce {
+                id: a.id,
+                text: a.text,
+                author: a.author,
+                date: a.created_at.chars().take(10).collect(),
+            }))),
+            Err(e) => tracing::warn!("duyuru alınamadı: {e}"),
+        }
     }
 
     async fn refresh_instances(&self) {
@@ -207,6 +236,95 @@ impl Worker {
                 }
                 self.refresh_instances().await;
             }
+            Cmd::SaveSettings(form) => {
+                let path = self.paths.settings();
+                let mut s = Settings::load_or_default(&path);
+                form.apply_to(&mut s);
+                if let Err(e) = s.save(&path) {
+                    tracing::error!("ayarlar kaydedilemedi: {e}");
+                }
+            }
+            Cmd::SeenAnnouncement(id) => {
+                let mut st = self.ui_state();
+                st.seen_announcement = Some(id);
+                if let Err(e) = st.save(&self.paths.ui_state()) {
+                    tracing::warn!("ui-state yazılamadı: {e}");
+                }
+            }
+            Cmd::LoadProfile => self.load_profile().await,
+            Cmd::ChangePassword { current, new } => {
+                let (ok, text) = match self.auth().change_password(&current, &new).await {
+                    Ok(()) => (true, "Şifre değişti. Diğer cihazlardaki oturumlar kapatıldı.".to_string()),
+                    Err(e) => (false, e.to_string()),
+                };
+                self.send(Update::AccountMsg { ok, text });
+            }
+            Cmd::PickSkin { slim } => {
+                let r = match pick_file("Skin seç", "PNG", &["png"]).await {
+                    None => Ok(String::new()),
+                    Some(path) => self.upload_skin(&path, slim).await,
+                };
+                self.account_done(r).await;
+            }
+            Cmd::ResetSkin => {
+                let r = vulu_auth::reset_skin(&self.net).await.map(|_| "Varsayılan skine dönüldü".to_string());
+                self.account_done(r.map_err(|e| e.to_string())).await;
+            }
+            Cmd::SetSkinModel(slim) => {
+                let r = vulu_auth::set_skin_model(&self.net, slim).await.map(|_| String::new());
+                self.account_done(r.map_err(|e| e.to_string())).await;
+            }
+            Cmd::PickJava => {
+                if let Some(path) = pick_file("Java seç", "Java", if cfg!(windows) { &["exe"] } else { &[] }).await {
+                    let p = self.paths.settings();
+                    let mut s = Settings::load_or_default(&p);
+                    s.java_mode = Some("custom".into());
+                    s.custom_java_path = Some(path.display().to_string());
+                    if let Err(e) = s.save(&p) {
+                        tracing::error!("ayarlar kaydedilemedi: {e}");
+                    }
+                    self.send(Update::Settings(SettingsForm::from_settings(&s)));
+                }
+            }
+            Cmd::OpenLogs => open_url(&self.paths.logs().display().to_string()),
+        }
+    }
+
+    async fn load_profile(&self) {
+        let profile = match vulu_auth::me(&self.net).await {
+            Ok(me) => {
+                let skin = if me.skin_hash.is_empty() {
+                    None
+                } else {
+                    vulu_auth::skin_png(&self.net, &me.skin_hash).await.map(|b| b.to_vec()).ok()
+                };
+                Profile { skin, slim: me.slim }
+            }
+            Err(e) => {
+                tracing::warn!("profil alınamadı: {e}");
+                Profile::default()
+            }
+        };
+        self.send(Update::Profile(profile));
+    }
+
+    async fn upload_skin(&self, path: &std::path::Path, slim: bool) -> Result<String, String> {
+        let png = std::fs::read(path).map_err(|e| format!("dosya okunamadı: {e}"))?;
+        vulu_auth::check_skin(&png).map_err(|e| e.to_string())?;
+        vulu_auth::upload_skin(&self.net, png.into(), slim).await.map_err(|e| e.to_string())?;
+        Ok("Skin yüklendi".into())
+    }
+
+    /// Hesap işi bitti: sonucu bildir, profili yenile.
+    async fn account_done(&self, r: Result<String, String>) {
+        let reload = r.is_ok();
+        let (ok, text) = match r {
+            Ok(t) => (true, t),
+            Err(e) => (false, e),
+        };
+        self.send(Update::AccountMsg { ok, text });
+        if reload {
+            self.load_profile().await;
         }
     }
 
@@ -404,5 +522,44 @@ mod tests {
         assert!(is_offline_error(&err), "{err:?}");
         assert!(!is_offline_error(&vulu_auth::Error::SessionExpired));
         assert!(!is_offline_error(&vulu_auth::Error::Net(vulu_net::Error::Api { status: 500, message: "x".into(), code: None })));
+    }
+
+    #[tokio::test]
+    async fn settings_modal_saves_and_keeps_unknown_fields() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let dir = tempfile::tempdir().unwrap();
+        let (w, _) = worker(port, dir.path());
+        std::fs::create_dir_all(&w.paths.data).unwrap();
+        std::fs::write(w.paths.settings(), r#"{"defaultRamGb":4,"theme":"neon","uiScale":1.25}"#).unwrap();
+        let form = SettingsForm {
+            ram_gb: 8,
+            java_custom: true,
+            java_path: "/usr/bin/java".into(),
+            width: 1280,
+            height: 720,
+            fullscreen: false,
+            language: "en".into(),
+            tray: true,
+        };
+        w.clone().handle(Cmd::SaveSettings(form.clone())).await;
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(w.paths.settings()).unwrap()).unwrap();
+        assert_eq!(v["theme"], "neon");
+        assert_eq!(v["uiScale"], 1.25);
+        assert_eq!(v["defaultRamGb"], 8);
+        assert_eq!(v["javaMode"], "custom");
+        assert_eq!(v["customJavaPath"], "/usr/bin/java");
+        assert_eq!((v["gameWidth"].as_u64(), v["gameHeight"].as_u64()), (Some(1280), Some(720)));
+        assert_eq!(v["language"], "en");
+        assert_eq!(v["closeToTray"], true);
+        assert_eq!(SettingsForm::from_settings(&Settings::load(&w.paths.settings()).unwrap()), form);
+    }
+
+    #[tokio::test]
+    async fn seen_announcement_is_written_to_ui_state() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let dir = tempfile::tempdir().unwrap();
+        let (w, _) = worker(port, dir.path());
+        w.clone().handle(Cmd::SeenAnnouncement("d2".into())).await;
+        assert_eq!(UiState::load(&w.paths.ui_state()).seen_announcement.as_deref(), Some("d2"));
     }
 }

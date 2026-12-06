@@ -1,13 +1,11 @@
 // Release'te konsol penceresi açılmasın (Windows).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-// TODO(Görev 11): katmanlar bağlanınca kaldırılacak
-#[allow(dead_code)]
 mod controller;
 mod logging;
 mod single;
+mod skin;
 mod splash;
-#[allow(dead_code)]
 mod state;
 mod ui;
 
@@ -20,7 +18,8 @@ use vulu_core::Paths;
 use vulu_core::ui_state::UiState;
 
 use crate::controller::Cmd;
-use crate::state::{Home, Modal, Update};
+use crate::state::{Home, Modal, SettingsForm, Update};
+use vulu_core::settings::Settings;
 
 slint::include_modules!();
 
@@ -79,8 +78,15 @@ fn main() -> anyhow::Result<()> {
     ui.set_version(vulu_core::VERSION.into());
     if cfg!(windows) {
         ui.global::<Theme>().set_serif("Georgia".into());
+        ui.global::<Theme>().set_mono("Consolas".into());
     }
-    HOME.with(|h| h.borrow_mut().saved = UiState::load(&paths.ui_state()).selected);
+    HOME.with(|h| {
+        let st = UiState::load(&paths.ui_state());
+        let mut h = h.borrow_mut();
+        h.saved = st.selected;
+        h.seen_announcement = st.seen_announcement;
+        h.settings = SettingsForm::from_settings(&Settings::load_or_default(&paths.settings()));
+    });
 
     // Geliştirme: VULU_DEV_AUTOPLAY=1 → liste gelince bir kez Oyna (tıklama aracı olmadan uçtan uca deneme)
     let autoplay = Arc::new(std::sync::atomic::AtomicBool::new(std::env::var_os("VULU_DEV_AUTOPLAY").is_some()));
@@ -91,6 +97,8 @@ fn main() -> anyhow::Result<()> {
         let w = weak.clone();
         let autoplay = autoplay.clone();
         let tx = tx_for_sink.clone();
+        // oyun satırları yalnız konsol açıkken ekrana yansır (saniyede yüzlerce gelebilir)
+        let quiet = matches!(&u, Update::Play(vulu_play::Event::GameLine(_)));
         let _ = slint::invoke_from_event_loop(move || {
             READY.with(|r| {
                 if r.get().is_none() {
@@ -111,6 +119,9 @@ fn main() -> anyhow::Result<()> {
                     if let (Some(c), Some(tx)) = (cmd, tx.get()) {
                         let _ = tx.send(c);
                     }
+                }
+                if quiet && h.borrow().modal != Modal::Console {
+                    return;
                 }
                 if let Some(ui) = w.upgrade() {
                     ui.set_login_busy(false);
@@ -205,13 +216,10 @@ fn main() -> anyhow::Result<()> {
             let _ = tx.send(Cmd::OpenUrl(u.to_string()));
         });
     }
-    let tx_modal = tx.clone();
-    ui.on_modal_changed(move |m| {
-        if m == 1 {
-            let _ = tx_modal.send(Cmd::LoadPacks);
-        }
-        HOME.with(|h| {
-            h.borrow_mut().modal = match m {
+    {
+        let act = act.clone();
+        ui.on_modal_changed(move |m| {
+            let m = match m {
                 1 => Modal::AddPack,
                 2 => Modal::Instance,
                 3 => Modal::Settings,
@@ -221,9 +229,72 @@ fn main() -> anyhow::Result<()> {
                 7 => Modal::Manual,
                 8 => Modal::UpdatePrompt,
                 _ => Modal::None,
-            }
-        })
-    });
+            };
+            act(&|h| h.on_modal(m))
+        });
+    }
+    // Ayarlar: her değişiklik bütün formu kaydeder
+    {
+        let act = act.clone();
+        ui.on_set_default_ram(move |gb| act(&|h| h.on_settings(|f| f.ram_gb = gb.max(0) as u32)));
+    }
+    {
+        let act = act.clone();
+        ui.on_set_java_custom(move |c| act(&|h| h.on_settings(|f| f.java_custom = c)));
+    }
+    {
+        let act = act.clone();
+        ui.on_set_game_size(move |w, hh| {
+            let (w, hh) = (w.trim().parse().unwrap_or(0), hh.trim().parse().unwrap_or(0));
+            act(&|h| {
+                h.on_settings(|f| {
+                    f.width = w;
+                    f.height = hh;
+                })
+            })
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_set_fullscreen(move |v| act(&|h| h.on_settings(|f| f.fullscreen = v)));
+    }
+    {
+        let act = act.clone();
+        ui.on_set_language(move |l| act(&|h| h.on_settings(|f| f.language = l.to_string())));
+    }
+    {
+        let act = act.clone();
+        ui.on_set_tray(move |v| act(&|h| h.on_settings(|f| f.tray = v)));
+    }
+    {
+        let act = act.clone();
+        ui.on_pick_java(move || act(&|_| Some(Cmd::PickJava)));
+    }
+    // Hesap
+    {
+        let act = act.clone();
+        ui.on_pick_skin(move |slim| act(&|h| h.on_account(Cmd::PickSkin { slim })));
+    }
+    {
+        let act = act.clone();
+        ui.on_reset_skin(move || act(&|h| h.on_account(Cmd::ResetSkin)));
+    }
+    {
+        let act = act.clone();
+        ui.on_set_skin_model(move |slim| act(&|h| h.on_account(Cmd::SetSkinModel(slim))));
+    }
+    {
+        let act = act.clone();
+        ui.on_change_password(move |c, a, b| act(&|h| h.on_change_password(&c, &a, &b)));
+    }
+    {
+        let act = act.clone();
+        ui.on_logout(move || act(&|_| Some(Cmd::Logout)));
+    }
+    {
+        let act = act.clone();
+        ui.on_open_logs(move || act(&|_| Some(Cmd::OpenLogs)));
+    }
 
     startup_probe(&ui, started);
     // Devir: çekirdek hazır olunca (en az MIN_SPLASH, en geç MAX_SPLASH) açılış söner, ana pencere kayarak gelir

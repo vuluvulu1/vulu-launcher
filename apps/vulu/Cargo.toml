@@ -20,6 +20,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
 tokio.workspace = true
+png = "0.18"
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 
 use vulu_core::InstanceMeta;
 use vulu_core::packs::SharedPack;
+use vulu_core::settings::Settings;
 use vulu_core::ui_state::UiState;
 use vulu_play::{Event, Stage};
 
@@ -81,11 +82,6 @@ pub fn offline_allowed(st: &UiState, user: &str) -> bool {
     st.can_play_offline(user)
 }
 
-/// Kayıtlı seçim hâlâ varsa o, yoksa ilk instance.
-pub fn select_initial(list: &[InstanceView], saved: Option<&str>) -> usize {
-    saved.and_then(|f| list.iter().position(|i| i.folder == f)).unwrap_or(0)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayButton {
     Play,
@@ -119,6 +115,72 @@ pub enum Modal {
     UpdatePrompt = 8,
 }
 
+/// Ayarlar katmanının alanları (`settings.json`'a C# adlarıyla yazılır).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsForm {
+    /// 0 = paketin önerdiği.
+    pub ram_gb: u32,
+    pub java_custom: bool,
+    pub java_path: String,
+    /// 0 = oyunun varsayılanı.
+    pub width: u32,
+    pub height: u32,
+    pub fullscreen: bool,
+    /// "tr" ya da "en".
+    pub language: String,
+    pub tray: bool,
+}
+
+impl Default for SettingsForm {
+    fn default() -> Self {
+        Self::from_settings(&Settings::default())
+    }
+}
+
+impl SettingsForm {
+    pub fn from_settings(s: &Settings) -> Self {
+        Self {
+            ram_gb: s.default_ram_gb,
+            java_custom: s.java_mode() == "custom",
+            java_path: s.custom_java_path.clone().unwrap_or_default(),
+            width: s.game_width,
+            height: s.game_height,
+            fullscreen: s.fullscreen,
+            language: if s.language.as_deref() == Some("en") { "en".into() } else { "tr".into() },
+            tray: s.close_to_tray,
+        }
+    }
+
+    /// Bilinen alanları yazar; dosyadaki diğer alanlara dokunmaz.
+    pub fn apply_to(&self, s: &mut Settings) {
+        s.default_ram_gb = self.ram_gb;
+        s.java_mode = Some(if self.java_custom { "custom" } else { "auto" }.into());
+        s.custom_java_path = Some(self.java_path.clone()).filter(|p| !p.trim().is_empty());
+        s.game_width = self.width;
+        s.game_height = self.height;
+        s.fullscreen = self.fullscreen;
+        s.language = Some(self.language.clone());
+        s.close_to_tray = self.tray;
+    }
+}
+
+/// Sunucu duyurusu.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Announce {
+    pub id: String,
+    pub text: String,
+    pub author: String,
+    /// "2026-12-07"
+    pub date: String,
+}
+
+/// Hesap katmanı: skin PNG'si (yoksa varsayılan) ve model.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Profile {
+    pub skin: Option<Vec<u8>>,
+    pub slim: bool,
+}
+
 /// Süren kurulum/güncelleme işi.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Job {
@@ -144,12 +206,20 @@ pub enum Update {
     Play(Event),
     PlayFailed(String),
     Job(JobUpdate),
+    Announcement(Option<Announce>),
+    Profile(Profile),
+    /// Hesap katmanındaki işin sonucu (şifre, skin).
+    AccountMsg { ok: bool, text: String },
+    /// Ayarlar dışarıda değişti (Java dosyası seçildi).
+    Settings(SettingsForm),
 }
 
 /// Oyun çıktısının son satırları.
 #[derive(Debug, Clone, Default)]
 pub struct Console {
     lines: VecDeque<String>,
+    /// Her satırda artar (arayüz metni yalnız değişince yeniden kurar).
+    rev: u64,
 }
 
 pub const CONSOLE_LINES: usize = 2000;
@@ -160,10 +230,19 @@ impl Console {
             self.lines.pop_front();
         }
         self.lines.push_back(line);
+        self.rev += 1;
     }
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+    pub fn text(&self) -> String {
+        self.lines.iter().map(String::as_str).collect::<Vec<_>>().join("\n")
+    }
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.lines.len()
     }
+    #[cfg(test)]
     pub fn lines(&self) -> impl DoubleEndedIterator<Item = &str> {
         self.lines.iter().map(String::as_str)
     }
@@ -189,6 +268,16 @@ pub struct Home {
     /// ui-state.json'daki seçim (ilk liste gelene kadar).
     pub saved: Option<String>,
     pub packs: Vec<PackRow>,
+    pub settings: SettingsForm,
+    pub announcement: Option<Announce>,
+    /// ui-state.json'daki son görülen duyuru.
+    pub seen_announcement: Option<String>,
+    pub profile: Option<Profile>,
+    /// Her profil cevabında artar (skin görüntüsü yalnız değişince yeniden çizilir).
+    pub profile_rev: u64,
+    /// Hesap katmanındaki son mesaj: (başarılı mı, metin).
+    pub account_msg: Option<(bool, String)>,
+    pub account_busy: bool,
 }
 
 impl Default for Home {
@@ -210,6 +299,13 @@ impl Default for Home {
             celebrate: false,
             saved: None,
             packs: vec![],
+            settings: SettingsForm::default(),
+            announcement: None,
+            seen_announcement: None,
+            profile: None,
+            profile_rev: 0,
+            account_msg: None,
+            account_busy: false,
         }
     }
 }
@@ -294,6 +390,70 @@ impl Home {
         self.current().map(|c| Cmd::RecheckManual(c.folder.clone()))
     }
 
+    /// Katman açıldı/kapandı: açılan katmanın verisini ister.
+    pub fn on_modal(&mut self, m: Modal) -> Option<Cmd> {
+        self.modal = m;
+        match m {
+            Modal::AddPack => Some(Cmd::LoadPacks),
+            Modal::Account => {
+                self.account_msg = None;
+                Some(Cmd::LoadProfile)
+            }
+            Modal::Announcement => {
+                let id = self.announcement.as_ref().map(|a| a.id.clone()).filter(|_| self.has_unseen())?;
+                self.seen_announcement = Some(id.clone());
+                Some(Cmd::SeenAnnouncement(id))
+            }
+            Modal::None => {
+                self.account_msg = None;
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Görülmemiş duyuru var mı (zil noktası).
+    pub fn has_unseen(&self) -> bool {
+        self.announcement.as_ref().is_some_and(|a| self.seen_announcement.as_deref() != Some(a.id.as_str()))
+    }
+
+    /// Şifre değiştir: alanlar boşsa ya da yeni şifreler aynı değilse istek gitmez.
+    pub fn on_change_password(&mut self, current: &str, new: &str, again: &str) -> Option<Cmd> {
+        if self.account_busy {
+            return None;
+        }
+        let err = if current.is_empty() || new.is_empty() {
+            Some("Şifre alanları boş olamaz")
+        } else if new != again {
+            Some("Yeni şifreler aynı değil")
+        } else {
+            None
+        };
+        if let Some(e) = err {
+            self.account_msg = Some((false, e.into()));
+            return None;
+        }
+        self.account_busy = true;
+        self.account_msg = None;
+        Some(Cmd::ChangePassword { current: current.into(), new: new.into() })
+    }
+
+    /// Hesap katmanında sunucuya giden diğer işler (skin yükle/sıfırla/model).
+    pub fn on_account(&mut self, cmd: Cmd) -> Option<Cmd> {
+        if self.account_busy {
+            return None;
+        }
+        self.account_busy = true;
+        self.account_msg = None;
+        Some(cmd)
+    }
+
+    /// Ayar değişti: bütün form kaydedilir.
+    pub fn on_settings(&mut self, f: impl FnOnce(&mut SettingsForm)) -> Option<Cmd> {
+        f(&mut self.settings);
+        Some(Cmd::SaveSettings(self.settings.clone()))
+    }
+
     pub fn on_cancel_job(&mut self) -> Option<Cmd> {
         self.job.as_ref().map(|_| Cmd::CancelJob)
     }
@@ -330,6 +490,17 @@ impl Home {
                 }
             }
             Update::Packs(p) => self.packs = p,
+            Update::Announcement(a) => self.announcement = a,
+            Update::Profile(p) => {
+                self.profile = Some(p);
+                self.profile_rev += 1;
+            }
+            Update::AccountMsg { ok, text } => {
+                self.account_busy = false;
+                // boş metin: iş bitti, gösterilecek bir şey yok (ör. dosya seçici kapatıldı)
+                self.account_msg = (!text.is_empty()).then_some((ok, text));
+            }
+            Update::Settings(f) => self.settings = f,
             Update::Play(e) => self.on_event(e),
             Update::PlayFailed(msg) => self.play = PlayButton::Error(msg),
             Update::Job(j) => match j {
@@ -459,11 +630,9 @@ mod tests {
 
     #[test]
     fn selection_falls_back_when_missing() {
-        let list = vec![inst("a"), inst("b")];
-        assert_eq!(select_initial(&list, Some("b")), 1);
-        assert_eq!(select_initial(&list, Some("silinmis")), 0);
-        assert_eq!(select_initial(&list, None), 0);
-        assert_eq!(select_initial(&[], Some("a")), 0);
+        let mut h = Home { saved: Some("silinmis".into()), ..Default::default() };
+        h.apply(Update::Instances(vec![inst("a"), inst("b")]));
+        assert_eq!(h.current().unwrap().folder, "a", "kayıtlı klasör yoksa ilki");
         // Liste yenilenince seçim klasöre göre korunur
         let mut h = home(&["a", "b"]);
         h.select(1);
@@ -587,5 +756,60 @@ mod tests {
         assert_eq!(c.len(), 2000);
         assert_eq!(c.lines().next().unwrap(), "satır 500");
         assert_eq!(c.lines().last().unwrap(), "satır 2499");
+    }
+
+    #[test]
+    fn password_mismatch_never_sends() {
+        let mut h = home(&["a"]);
+        assert!(h.on_change_password("eski", "yeni123", "yeni124").is_none());
+        assert_eq!(h.account_msg, Some((false, "Yeni şifreler aynı değil".into())));
+        assert!(h.on_change_password("", "yeni123", "yeni123").is_none(), "boş mevcut şifre");
+        assert!(h.on_change_password("eski", "", "").is_none(), "boş yeni şifre");
+        assert!(matches!(
+            h.on_change_password("eski", "yeni123", "yeni123"),
+            Some(Cmd::ChangePassword { ref current, ref new }) if current == "eski" && new == "yeni123"
+        ));
+        assert!(h.account_busy);
+        assert!(h.on_change_password("eski", "yeni123", "yeni123").is_none(), "istek sürerken ikincisi gitmez");
+        h.apply(Update::AccountMsg { ok: true, text: "Şifre değişti".into() });
+        assert!(!h.account_busy);
+    }
+
+    #[test]
+    fn seen_announcement_clears_dot() {
+        let mut h = Home { seen_announcement: Some("eski".into()), ..home(&["a"]) };
+        assert!(!h.has_unseen(), "duyuru yokken nokta yok");
+        let ann = Announce { id: "d2".into(), text: "Bakım".into(), author: "vulu".into(), date: "2026-12-07".into() };
+        h.apply(Update::Announcement(Some(ann.clone())));
+        assert!(h.has_unseen());
+        assert!(matches!(h.on_modal(Modal::Announcement), Some(Cmd::SeenAnnouncement(ref id)) if id == "d2"));
+        assert!(!h.has_unseen());
+        assert!(h.on_modal(Modal::Announcement).is_none(), "ikinci açılışta yazılmaz");
+        h.apply(Update::Announcement(Some(ann)));
+        assert!(!h.has_unseen(), "aynı duyuru yeniden gelince nokta yanmaz");
+    }
+
+    #[test]
+    fn opening_modals_requests_their_data() {
+        let mut h = home(&["a"]);
+        assert!(matches!(h.on_modal(Modal::AddPack), Some(Cmd::LoadPacks)));
+        assert!(matches!(h.on_modal(Modal::Account), Some(Cmd::LoadProfile)));
+        assert_eq!(h.modal, Modal::Account);
+        assert!(h.on_modal(Modal::None).is_none());
+        assert_eq!(h.account_msg, None, "katman kapanınca mesaj silinir");
+    }
+
+    #[test]
+    fn settings_changes_save_whole_form() {
+        let mut h = home(&["a"]);
+        let cmd = h.on_settings(|f| {
+            f.width = 1280;
+            f.height = 720;
+        });
+        assert!(matches!(cmd, Some(Cmd::SaveSettings(ref f)) if f.width == 1280 && f.height == 720));
+        let mut s = vulu_core::settings::Settings::default();
+        h.settings.apply_to(&mut s);
+        assert_eq!((s.game_width, s.game_height), (1280, 720));
+        assert_eq!(SettingsForm::from_settings(&s), h.settings);
     }
 }

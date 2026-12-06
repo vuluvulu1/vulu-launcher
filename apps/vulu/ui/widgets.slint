@@ -6,10 +6,11 @@ export component Field inherits Rectangle {
     in property <bool> secret: false;
     in-out property <string> text;
     callback accepted();
-    height: 56px;
+    // etiketsiz alan (yalnız yer tutucu) daha alçak
+    height: root.label == "" ? 34px : 56px;
     VerticalLayout {
         spacing: 4px;
-        Text { text: root.label; color: Theme.muted; font-size: 12px; }
+        if root.label != "": Text { text: root.label; color: Theme.muted; font-size: 12px; }
         Rectangle {
             height: 34px;
             border-width: 1px;
@@ -24,7 +25,7 @@ export component Field inherits Rectangle {
                 input-type: root.secret ? InputType.password : InputType.text;
                 color: Theme.ink;
                 font-size: 15px;
-                accessible-label: root.label;
+                accessible-label: root.label != "" ? root.label : root.placeholder;
                 accepted => { root.accepted(); }
             }
             if root.text == "" && !input.has-focus: Text {
@@ -98,4 +99,40 @@ export component Link inherits Text {
     accessible-label: self.text;
     accessible-action-default => { root.clicked(); }
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+/// Seçim çipi (RAM, dil, Java türü, aç/kapa).
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    width: label.preferred-width + 18px; height: 28px; border-radius: 14px;
+    background: root.on ? Theme.accent : touch.has-hover ? Theme.paper-deep : transparent;
+    border-width: 1px; border-color: root.on ? Theme.accent : Theme.rule;
+    animate background { duration: Theme.quick; }
+    accessible-role: button; accessible-label: root.text; accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    label := Text { text: root.text; color: root.on ? Theme.accent-ink : Theme.ink; font-size: 12px; }
+    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+/// Küçük sayı alanı (oyun penceresi boyutu); her değişiklikte `edited`.
+export component NumberField inherits Rectangle {
+    in property <string> label;
+    in-out property <string> text;
+    callback edited(string);
+    width: 64px; height: 28px;
+    border-width: 1px; border-radius: Theme.radius;
+    border-color: input.has-focus ? Theme.accent : Theme.rule;
+    background: Theme.card;
+    input := TextInput {
+        x: 8px; width: parent.width - 16px;
+        vertical-alignment: center; horizontal-alignment: center;
+        text <=> root.text;
+        input-type: number;
+        color: Theme.ink; font-size: 13px;
+        accessible-label: root.label;
+        edited => { root.edited(self.text); }
+    }
+    if root.text == "" && !input.has-focus: Text { text: "oto"; color: Theme.muted; font-size: 12px; }
 }

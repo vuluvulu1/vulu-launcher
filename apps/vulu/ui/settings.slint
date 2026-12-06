@@ -1,0 +1,77 @@
+import { Theme } from "theme.slint";
+import { GhostButton, Chip, NumberField, Link } from "widgets.slint";
+
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 8px;
+    height: 38px;
+    Text { text: root.label; color: Theme.ink; font-size: 13px; vertical-alignment: center; min-width: 120px; max-width: 120px; }
+    @children
+}
+
+/// Ayarlar: RAM, Java, oyun penceresi, dil, tepsi (5 öğe). Her değişiklik hemen kaydedilir.
+export component SettingsBody inherits VerticalLayout {
+    in property <int> ram;
+    in property <bool> java-custom;
+    in property <string> java-path;
+    in property <string> game-width;
+    in property <string> game-height;
+    in property <bool> fullscreen;
+    in property <string> language;
+    in property <bool> tray;
+    in property <string> version;
+    callback set-ram(int);
+    callback set-java-custom(bool);
+    callback pick-java();
+    callback set-size(string, string);
+    callback set-fullscreen(bool);
+    callback set-language(string);
+    callback set-tray(bool);
+    callback open-url(string);
+    spacing: 2px;
+
+    Row {
+        label: "Varsayılan RAM";
+        Chip { text: "Paketin önerdiği"; on: root.ram == 0; clicked => { root.set-ram(0); } }
+        for gb in [4, 8, 12, 16]: Chip { text: gb + " GB"; on: root.ram == gb; clicked => { root.set-ram(gb); } }
+        Rectangle { }
+    }
+    Row {
+        label: "Java";
+        Chip { text: "Otomatik"; on: !root.java-custom; clicked => { root.set-java-custom(false); } }
+        Chip { text: "Kendi Java'm"; on: root.java-custom; clicked => { root.set-java-custom(true); } }
+        if root.java-custom: GhostButton { text: root.java-path == "" ? "Dosya seç…" : "Değiştir"; height: 28px; clicked => { root.pick-java(); } }
+        if root.java-custom: Text {
+            text: root.java-path; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if !root.java-custom: Rectangle { }
+    }
+    Row {
+        label: "Oyun penceresi";
+        w := NumberField { label: "Genişlik"; text: root.game-width; edited(t) => { root.set-size(t, h.text); } }
+        Text { text: "×"; color: Theme.muted; vertical-alignment: center; }
+        h := NumberField { label: "Yükseklik"; text: root.game-height; edited(t) => { root.set-size(w.text, t); } }
+        Chip { text: "Tam ekran"; on: root.fullscreen; clicked => { root.set-fullscreen(!root.fullscreen); } }
+        Rectangle { }
+    }
+    Row {
+        label: "Dil";
+        Chip { text: "Türkçe"; on: root.language == "tr"; clicked => { root.set-language("tr"); } }
+        Chip { text: "English"; on: root.language == "en"; clicked => { root.set-language("en"); } }
+        Rectangle { }
+    }
+    Row {
+        label: "Kapatınca";
+        Chip { text: "Tamamen kapan"; on: !root.tray; clicked => { root.set-tray(false); } }
+        Chip { text: "Tepside kal"; on: root.tray; clicked => { root.set-tray(true); } }
+        Rectangle { }
+    }
+    Rectangle { }
+    HorizontalLayout {
+        spacing: 6px;
+        Text { text: "vulu " + root.version; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+        Rectangle { }
+        Link { text: "Made with Slint"; font-size: 11px; clicked => { root.open-url("https://slint.dev"); } }
+    }
+}

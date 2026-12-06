@@ -1,11 +1,12 @@
 //! `Home` durumunu Slint penceresine yazar; düğme metinleri burada.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use slint::{ModelRc, VecModel};
 use vulu_play::Stage;
 
-use crate::state::{Home, PlayButton, Screen};
+use crate::state::{Home, Modal, PlayButton, Screen};
 use crate::{InstanceRow, MainWindow, ManualRow, PackRow};
 
 /// Oyna düğmesi: (tür, düğme metni, altındaki durum metni, ilerleme 0–1 ya da -1 belirsiz).
@@ -35,6 +36,15 @@ pub fn play_view(p: &PlayButton) -> (i32, String, String, f32) {
             -1.0,
         ),
     }
+}
+
+thread_local! {
+    /// Son yazılan (konsol, profil) sürümleri: pahalı alanlar yalnız değişince yeniden kurulur.
+    static MEMO: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+}
+
+fn size_text(n: u32) -> slint::SharedString {
+    if n == 0 { "".into() } else { n.to_string().into() }
 }
 
 /// Durumu pencereye yazar.
@@ -76,6 +86,42 @@ pub fn render(ui: &MainWindow, h: &Home) {
         })
         .unwrap_or_default();
     ui.set_manual(ModelRc::from(Rc::new(VecModel::from(manual))));
+    let f = &h.settings;
+    ui.set_s_ram(f.ram_gb as i32);
+    ui.set_s_java_custom(f.java_custom);
+    ui.set_s_java_path(f.java_path.clone().into());
+    ui.set_s_width(size_text(f.width));
+    ui.set_s_height(size_text(f.height));
+    ui.set_s_fullscreen(f.fullscreen);
+    ui.set_s_language(f.language.clone().into());
+    ui.set_s_tray(f.tray);
+    ui.set_has_unseen(h.has_unseen());
+    let ann = h.announcement.clone().unwrap_or_default();
+    ui.set_ann_text(ann.text.into());
+    ui.set_ann_author(ann.author.into());
+    ui.set_ann_date(ann.date.into());
+    let (ok, msg) = h.account_msg.clone().unwrap_or_default();
+    ui.set_account_msg(msg.into());
+    ui.set_account_ok(ok);
+    ui.set_account_busy(h.account_busy);
+    MEMO.with(|m| {
+        let (mut console, mut skin) = m.get();
+        if h.modal == Modal::Console && console != h.console.rev() {
+            console = h.console.rev();
+            ui.set_console_text(h.console.text().into());
+        }
+        if skin != h.profile_rev {
+            skin = h.profile_rev;
+            let p = h.profile.clone().unwrap_or_default();
+            let img = p.skin.as_deref().and_then(|png| crate::skin::front_view(png, p.slim));
+            ui.set_has_skin(img.is_some());
+            ui.set_skin_slim(p.slim);
+            if let Some(buf) = img {
+                ui.set_skin(slint::Image::from_rgba8(buf));
+            }
+        }
+        m.set((console, skin));
+    });
     let (kind, text, status, progress) = play_view(&h.play);
     ui.set_play_kind(kind);
     ui.set_play_text(text.into());

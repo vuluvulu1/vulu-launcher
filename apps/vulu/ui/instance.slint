@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton } from "widgets.slint";
+import { PrimaryButton, GhostButton, Chip } from "widgets.slint";
 
 export struct ManualRow {
     title: string,
@@ -13,20 +13,6 @@ component Row inherits HorizontalLayout {
     height: 36px;
     Text { text: root.label; color: Theme.ink; font-size: 13px; vertical-alignment: center; min-width: 120px; }
     @children
-}
-
-component RamChip inherits Rectangle {
-    in property <string> text;
-    in property <bool> on;
-    callback clicked();
-    width: label.preferred-width + 18px; height: 28px; border-radius: 14px;
-    background: root.on ? Theme.accent : touch.has-hover ? Theme.paper-deep : transparent;
-    border-width: 1px; border-color: root.on ? Theme.accent : Theme.rule;
-    animate background { duration: Theme.quick; }
-    accessible-role: button; accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-    label := Text { text: root.text; color: root.on ? Theme.accent-ink : Theme.ink; font-size: 12px; }
-    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
 /// Instance katmanı: içerik ve yedekler (yakında), güncelleme, klasör, RAM, sil.
@@ -46,8 +32,8 @@ export component InstanceBody inherits VerticalLayout {
     Row { label: "Klasör"; GhostButton { text: "Klasörü aç"; clicked => { root.open-folder(); } } Rectangle { } }
     Row {
         label: "RAM";
-        RamChip { text: "Ayarlardaki"; on: root.ram == 0; clicked => { root.set-ram(0); } }
-        for gb in [4, 8, 12, 16]: RamChip { text: gb + " GB"; on: root.ram == gb; clicked => { root.set-ram(gb); } }
+        Chip { text: "Ayarlardaki"; on: root.ram == 0; clicked => { root.set-ram(0); } }
+        for gb in [4, 8, 12, 16]: Chip { text: gb + " GB"; on: root.ram == gb; clicked => { root.set-ram(gb); } }
         Rectangle { }
     }
     Row {
@@ -71,7 +57,7 @@ export component ManualBody inherits VerticalLayout {
         color: Theme.muted; font-size: 12px; wrap: word-wrap;
     }
     Flickable {
-        viewport-height: rows.preferred-height;
+        content-height: rows.preferred-height;
         rows := VerticalLayout {
             spacing: 4px;
             for f in root.files: HorizontalLayout {

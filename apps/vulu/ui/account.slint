@@ -1,0 +1,77 @@
+import { Theme } from "theme.slint";
+import { Field, PrimaryButton, GhostButton, Chip } from "widgets.slint";
+
+/// Hesap: skin önizleme + yükle/model/varsayılan, şifre değiştir, çıkış.
+export component AccountBody inherits HorizontalLayout {
+    in property <string> account;
+    in property <image> skin;
+    in property <bool> has-skin;
+    in property <bool> slim;
+    in property <string> msg;
+    in property <bool> msg-ok;
+    in property <bool> busy;
+    callback pick-skin(bool);
+    callback reset-skin();
+    callback set-model(bool);
+    callback change-password(string, string, string);
+    callback logout();
+    spacing: 18px;
+
+    // başarılı şifre değişikliğinden sonra alanlar temizlenir
+    changed msg-ok => {
+        if (root.msg-ok) { cur.text = ""; new1.text = ""; new2.text = ""; }
+    }
+
+    VerticalLayout {
+        width: 132px; spacing: 8px;
+        Rectangle {
+            height: 216px; border-radius: 4px; background: Theme.paper-deep;
+            if root.has-skin: Image {
+                source: root.skin; width: 96px; height: 192px; image-rendering: pixelated;
+                accessible-role: image; accessible-label: "Skin önizlemesi";
+            }
+            if !root.has-skin: Text { text: "varsayılan\nskin"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
+        }
+        HorizontalLayout {
+            spacing: 6px; alignment: center;
+            Chip { text: "Klasik"; on: !root.slim; clicked => { if (!root.busy && root.slim) { root.set-model(false); } } }
+            Chip { text: "İnce"; on: root.slim; clicked => { if (!root.busy && !root.slim) { root.set-model(true); } } }
+        }
+    }
+    VerticalLayout {
+        spacing: 8px;
+        Text { text: root.account; font-family: Theme.serif; font-size: 18px; color: Theme.ink; }
+        HorizontalLayout {
+            spacing: 8px; alignment: start;
+            GhostButton { text: "Skin yükle"; enabled: !root.busy; clicked => { root.pick-skin(root.slim); } }
+            GhostButton { text: "Varsayılana dön"; enabled: !root.busy && root.has-skin; clicked => { root.reset-skin(); } }
+        }
+        Rectangle { height: 1px; background: Theme.rule; }
+        Text { text: "Şifre değiştir"; color: Theme.muted; font-size: 12px; }
+        cur := Field { placeholder: "Mevcut şifre"; secret: true; }
+        HorizontalLayout {
+            spacing: 8px;
+            new1 := Field { placeholder: "Yeni şifre"; secret: true; }
+            new2 := Field {
+                placeholder: "Yeni şifre (tekrar)"; secret: true;
+                accepted => { root.change-password(cur.text, new1.text, new2.text); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.msg; color: root.msg-ok ? Theme.ok : Theme.danger; font-size: 12px;
+                wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1;
+            }
+            PrimaryButton {
+                width: 150px; height: 34px; text: root.busy ? "Bekle…" : "Şifreyi değiştir"; enabled: !root.busy;
+                clicked => { root.change-password(cur.text, new1.text, new2.text); }
+            }
+        }
+        Rectangle { }
+        HorizontalLayout {
+            alignment: end;
+            GhostButton { text: "Çıkış yap"; tint: Theme.danger; clicked => { root.logout(); } }
+        }
+    }
+}

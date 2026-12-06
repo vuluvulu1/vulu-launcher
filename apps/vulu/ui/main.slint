@@ -5,6 +5,10 @@ import { Modal } from "modal.slint";
 import { SplashWindow } from "splash.slint";
 import { AddPackBody, PackRow } from "add_pack.slint";
 import { InstanceBody, ManualBody, UpdateBody, ManualRow } from "instance.slint";
+import { SettingsBody } from "settings.slint";
+import { AccountBody } from "account.slint";
+import { AnnounceBody } from "announce.slint";
+import { ConsoleBody } from "console.slint";
 export { Theme, InstanceRow, SplashWindow, PackRow, ManualRow }
 
 export component MainWindow inherits Window {
@@ -44,6 +48,40 @@ export component MainWindow inherits Window {
     in property <bool> inst-update;
     in property <int> inst-ram;
     in property <[ManualRow]> manual;
+    // ayarlar
+    in property <int> s-ram;
+    in property <bool> s-java-custom;
+    in property <string> s-java-path;
+    in property <string> s-width;
+    in property <string> s-height;
+    in property <bool> s-fullscreen;
+    in property <string> s-language: "tr";
+    in property <bool> s-tray;
+    callback set-default-ram(int);
+    callback set-java-custom(bool);
+    callback pick-java();
+    callback set-game-size(string, string);
+    callback set-fullscreen(bool);
+    callback set-language(string);
+    callback set-tray(bool);
+    // hesap
+    in property <image> skin;
+    in property <bool> has-skin;
+    in property <bool> skin-slim;
+    in property <string> account-msg;
+    in property <bool> account-ok;
+    in property <bool> account-busy;
+    callback pick-skin(bool);
+    callback reset-skin();
+    callback set-skin-model(bool);
+    callback change-password(string, string, string);
+    callback logout();
+    // duyuru, konsol
+    in property <string> ann-text;
+    in property <string> ann-author;
+    in property <string> ann-date;
+    in property <string> console-text;
+    callback open-logs();
     callback install(string);
     callback cancel-job();
     callback update-choice(bool);
@@ -139,14 +177,34 @@ export component MainWindow inherits Window {
             set-ram(gb) => { root.set-ram(gb); }
             delete => { root.delete-instance(); }
         } }
-    Modal { open: root.modal == 3; title: "Ayarlar"; close => { root.close-modal(); }
-        Text { text: "yakında"; color: Theme.muted; } }
-    Modal { open: root.modal == 4; title: "Hesap"; close => { root.close-modal(); }
-        Text { text: "yakında"; color: Theme.muted; } }
-    Modal { open: root.modal == 5; title: "Duyuru"; close => { root.close-modal(); }
-        Text { text: "yakında"; color: Theme.muted; } }
-    Modal { open: root.modal == 6; title: "Konsol"; close => { root.close-modal(); }
-        Text { text: "yakında"; color: Theme.muted; } }
+    Modal { open: root.modal == 3; title: "Ayarlar"; card-width: 580px; card-height: 340px; close => { root.close-modal(); }
+        SettingsBody {
+            ram: root.s-ram; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
+            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray;
+            version: root.version;
+            set-ram(gb) => { root.set-default-ram(gb); }
+            set-java-custom(c) => { root.set-java-custom(c); }
+            pick-java => { root.pick-java(); }
+            set-size(w, h) => { root.set-game-size(w, h); }
+            set-fullscreen(f) => { root.set-fullscreen(f); }
+            set-language(l) => { root.set-language(l); }
+            set-tray(t) => { root.set-tray(t); }
+            open-url(u) => { root.open-url(u); }
+        } }
+    Modal { open: root.modal == 4; title: "Hesap"; card-width: 600px; card-height: 372px; close => { root.close-modal(); }
+        AccountBody {
+            account: root.account; skin: root.skin; has-skin: root.has-skin; slim: root.skin-slim;
+            msg: root.account-msg; msg-ok: root.account-ok; busy: root.account-busy;
+            pick-skin(s) => { root.pick-skin(s); }
+            reset-skin => { root.reset-skin(); }
+            set-model(s) => { root.set-skin-model(s); }
+            change-password(c, a, b) => { root.change-password(c, a, b); }
+            logout => { root.logout(); }
+        } }
+    Modal { open: root.modal == 5; title: "Duyuru"; card-height: root.ann-text == "" ? 160px : 320px; close => { root.close-modal(); }
+        AnnounceBody { text: root.ann-text; author: root.ann-author; date: root.ann-date; } }
+    Modal { open: root.modal == 6; title: "Konsol"; card-width: 660px; card-height: 390px; close => { root.close-modal(); }
+        ConsoleBody { text: root.console-text; open: root.modal == 6; open-logs => { root.open-logs(); } } }
     Modal { open: root.modal == 7; title: "Elle indirilecek dosyalar"; card-width: 560px; card-height: 340px; close => { root.close-modal(); }
         ManualBody {
             files: root.manual;

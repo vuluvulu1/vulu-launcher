@@ -1,0 +1,38 @@
+import { Theme } from "theme.slint";
+import { GhostButton } from "widgets.slint";
+
+/// Oyun çıktısının son 2000 satırı; Kopyala ve günlük klasörü.
+export component ConsoleBody inherits VerticalLayout {
+    in property <string> text;
+    in property <bool> open;
+    callback open-logs();
+    property <bool> copied;
+    spacing: 8px;
+    // açılınca en alta kaydır; kapanınca "Kopyalandı" sıfırlanır
+    changed open => {
+        root.copied = false;
+        if (root.open) { flick.content-y = min(0px, flick.height - out.preferred-height); }
+    }
+    Rectangle {
+        background: Theme.card; border-width: 1px; border-color: Theme.rule; border-radius: Theme.radius;
+        flick := Flickable {
+            x: 8px; width: parent.width - 16px;
+            content-height: out.preferred-height;
+            out := TextInput {
+                width: parent.width;
+                text: root.text == "" ? "Henüz çıktı yok." : root.text;
+                read-only: true; single-line: false; wrap: word-wrap;
+                font-family: Theme.mono; font-size: 11px; color: root.text == "" ? Theme.muted : Theme.ink;
+                accessible-label: "Konsol";
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px; alignment: end;
+        GhostButton { text: "Günlük klasörü"; clicked => { root.open-logs(); } }
+        GhostButton {
+            text: root.copied ? "Kopyalandı ✓" : "Kopyala"; enabled: root.text != "";
+            clicked => { out.select-all(); out.copy(); out.clear-selection(); root.copied = true; }
+        }
+    }
+}

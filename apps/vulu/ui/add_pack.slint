@@ -54,7 +54,7 @@ export component AddPackBody inherits VerticalLayout {
         Text { text: root.job-error != "" ? root.job-error : "Paketler yükleniyor…"; color: root.job-error != "" ? Theme.danger : Theme.muted; font-size: 13px; wrap: word-wrap; }
     }
     if root.source == 0 && root.packs.length > 0: Flickable {
-        viewport-height: list.preferred-height;
+        content-height: list.preferred-height;
         list := VerticalLayout {
             spacing: 6px;
             for p in root.packs: Rectangle {
