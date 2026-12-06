@@ -1,0 +1,234 @@
+//! Komut satırı kurma: sürüm JSON'unun argüman şablonu + vulu'nun ekleri, CmlLib ile aynı sıra.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use crate::library::LibFile;
+use crate::rules::{Env, allowed};
+use crate::session::Session;
+use crate::version::{Argument, Version};
+
+/// CmlLib.Core 4 `MLaunchOption.DefaultExtraJvmArguments`.
+pub const CMLLIB_DEFAULT_JVM: &[&str] = &[
+    "-XX:+UnlockExperimentalVMOptions",
+    "-XX:+UseG1GC",
+    "-XX:G1NewSizePercent=20",
+    "-XX:G1ReservePercent=20",
+    "-XX:MaxGCPauseMillis=50",
+    "-XX:G1HeapRegionSize=16M",
+    "-Dlog4j2.formatMsgNoLookups=true",
+];
+
+/// vulu'nun ekleri (C# `GameLauncher`: EnglishLocaleArgs + SkipPerfCounterArgs).
+pub const VULU_EXTRA_JVM: &[&str] = &[
+    "-Duser.language=en",
+    "-Duser.country=US",
+    "-Doshi.os.windows.hkeyperfdata=false",
+    "-Doshi.os.windows.perfproc.disabled=true",
+];
+
+#[derive(Debug, Clone)]
+pub struct LaunchContext {
+    /// `minecraft_core` klasörü.
+    pub core: PathBuf,
+    pub game_dir: PathBuf,
+    pub java: PathBuf,
+    pub max_ram_mb: u32,
+    /// En başa (skin ajanı gibi).
+    pub agent_jvm: Vec<String>,
+    /// Kullanıcının JVM argümanları (vulu varsayılanlarından sonra).
+    pub user_jvm: Vec<String>,
+    pub session: Session,
+    pub launcher_name: String,
+    pub launcher_version: String,
+    pub quick_play_world: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+}
+
+pub fn natives_dir(core: &Path, version_id: &str) -> PathBuf {
+    core.join("versions").join(version_id).join("natives")
+}
+
+pub fn client_jar(core: &Path, v: &Version) -> PathBuf {
+    let id = v.jar_id();
+    core.join("versions").join(id).join(format!("{id}.jar"))
+}
+
+fn sep() -> &'static str {
+    if cfg!(windows) { ";" } else { ":" }
+}
+
+fn substitute(s: &str, vars: &HashMap<&str, String>) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        match after.find('}') {
+            Some(end) => {
+                let key = &after[..end];
+                match vars.get(key) {
+                    Some(v) => out.push_str(v),
+                    None => out.push_str(&rest[start..start + 2 + end + 1]),
+                }
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push_str(&rest[start..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn expand(list: &[Argument], env: &Env, vars: &HashMap<&str, String>, out: &mut Vec<String>) {
+    for a in list {
+        match a {
+            Argument::Plain(s) => out.push(substitute(s, vars)),
+            Argument::Conditional { rules, value } => {
+                if allowed(rules, env) {
+                    out.extend(value.iter().map(|s| substitute(s, vars)));
+                }
+            }
+        }
+    }
+}
+
+/// Komutu kurar. `libs`: `library::resolve` çıktısı. Eski `minecraftArguments` biçimi desteklenmez.
+pub fn build(v: &Version, libs: &[LibFile], ctx: &LaunchContext, env: &Env) -> crate::Result<Command> {
+    let Some(arguments) = v.arguments.as_ref() else {
+        return Err(crate::Error::LegacyUnsupported("minecraftArguments"));
+    };
+    let main_class = v.main_class.clone().ok_or_else(|| crate::Error::Other("sürümde mainClass yok".into()))?;
+
+    let lib_dir = ctx.core.join("libraries");
+    let mut cp: Vec<String> = libs.iter().filter(|l| l.classpath).map(|l| lib_dir.join(&l.path).display().to_string()).collect();
+    cp.push(client_jar(&ctx.core, v).display().to_string());
+
+    let s = &ctx.session;
+    let assets = ctx.core.join("assets");
+    let mut vars: HashMap<&str, String> = HashMap::new();
+    vars.insert("auth_player_name", s.name.clone());
+    vars.insert("auth_uuid", s.uuid.clone());
+    vars.insert("auth_access_token", s.access_token.clone());
+    vars.insert("auth_session", s.access_token.clone());
+    vars.insert("user_type", s.user_type.clone());
+    // CmlLib, Microsoft dışı oturumda bu ikisini şablon adlarıyla doldurur; oyun bunları yok sayıyor.
+    vars.insert("auth_xuid", s.xuid.clone().unwrap_or_else(|| "xuid".into()));
+    vars.insert("clientid", s.client_id.clone().unwrap_or_else(|| "clientId".into()));
+    vars.insert("user_properties", "{}".into());
+    vars.insert("version_name", v.id.clone());
+    vars.insert("version_type", v.kind.clone().unwrap_or_else(|| "release".into()));
+    vars.insert("game_directory", ctx.game_dir.display().to_string());
+    vars.insert("assets_root", assets.display().to_string());
+    vars.insert("game_assets", assets.display().to_string());
+    vars.insert(
+        "assets_index_name",
+        v.asset_index.as_ref().map(|a| a.id.clone()).or_else(|| v.assets.clone()).unwrap_or_default(),
+    );
+    vars.insert("natives_directory", natives_dir(&ctx.core, &v.id).display().to_string());
+    vars.insert("library_directory", lib_dir.display().to_string());
+    vars.insert("classpath_separator", sep().into());
+    vars.insert("classpath", cp.join(sep()));
+    vars.insert("launcher_name", ctx.launcher_name.clone());
+    vars.insert("launcher_version", ctx.launcher_version.clone());
+
+    let mut env = env.clone();
+    if let Some(world) = &ctx.quick_play_world
+        && v.supports_quick_play()
+    {
+        env.features.insert("is_quick_play_singleplayer".into(), true);
+        vars.insert("quickPlaySingleplayer", world.clone());
+    }
+
+    let mut args: Vec<String> = ctx.agent_jvm.clone();
+    expand(&arguments.jvm, &env, &vars, &mut args);
+    args.extend(CMLLIB_DEFAULT_JVM.iter().map(|s| s.to_string()));
+    args.extend(VULU_EXTRA_JVM.iter().map(|s| s.to_string()));
+    args.extend(ctx.user_jvm.iter().cloned());
+    args.push(format!("-Xmx{}m", ctx.max_ram_mb));
+    if let Some(log) = v.logging.as_ref().and_then(|l| l.client.as_ref()) {
+        let path = assets.join("log_configs").join(&log.file.id);
+        args.push(log.argument.replace("${path}", &path.display().to_string()));
+    }
+    args.push(main_class);
+    expand(&arguments.game, &env, &vars, &mut args);
+
+    Ok(Command { program: ctx.java.clone(), args, cwd: ctx.game_dir.clone() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> Version {
+        let p = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        Version::from_json(&std::fs::read_to_string(p).unwrap()).unwrap()
+    }
+
+    fn ctx() -> LaunchContext {
+        LaunchContext {
+            core: "/r/minecraft_core".into(),
+            game_dir: "/r/instances/x".into(),
+            java: "/usr/bin/java".into(),
+            max_ram_mb: 4096,
+            agent_jvm: vec![],
+            user_jvm: vec![],
+            session: Session::offline("Steve"),
+            launcher_name: "vulu".into(),
+            launcher_version: "0.0.1".into(),
+            quick_play_world: None,
+        }
+    }
+
+    fn linux() -> Env {
+        Env { os: crate::rules::Os::Linux, arch: crate::rules::Arch::X64, ..Env::current() }
+    }
+
+    #[test]
+    fn unknown_placeholder_is_kept() {
+        let vars = HashMap::from([("a", "1".to_string())]);
+        assert_eq!(substitute("x${a}y${b}z", &vars), "x1y${b}z");
+    }
+
+    #[test]
+    fn builds_vanilla_order_and_classpath() {
+        let v = fixture("26.3.json");
+        let libs = crate::library::resolve(&v, &linux());
+        let c = build(&v, &libs, &ctx(), &linux()).unwrap();
+        let a = &c.args;
+        let cp_i = a.iter().position(|s| s == "-cp").unwrap();
+        assert!(a[cp_i + 1].ends_with(":/r/minecraft_core/versions/26.3/26.3.jar"));
+        let main_i = a.iter().position(|s| s == "net.minecraft.client.main.Main").unwrap();
+        assert!(a[main_i - 1].starts_with("-Dlog4j.configurationFile=/r/minecraft_core/assets/log_configs/"));
+        assert_eq!(a[main_i - 2], "-Xmx4096m");
+        assert!(a.contains(&"-Djava.library.path=/r/minecraft_core/versions/26.3/natives/java".to_string()));
+        assert!(!a.iter().any(|s| s.contains("${")), "{a:?}");
+        assert!(!a.contains(&"--demo".to_string()));
+        assert!(!a.iter().any(|s| s.starts_with("--quickPlay")));
+    }
+
+    #[test]
+    fn quick_play_only_when_requested_and_supported() {
+        let v = fixture("26.3.json");
+        let mut cx = ctx();
+        cx.quick_play_world = Some("Yeni Dünya".into());
+        let c = build(&v, &[], &cx, &linux()).unwrap();
+        let i = c.args.iter().position(|s| s == "--quickPlaySingleplayer").expect("quick play");
+        assert_eq!(c.args[i + 1], "Yeni Dünya");
+    }
+
+    #[test]
+    fn legacy_minecraft_arguments_unsupported() {
+        let v = Version { minecraft_arguments: Some("--username ${auth_player_name}".into()), main_class: Some("x".into()), ..Default::default() };
+        assert!(matches!(build(&v, &[], &ctx(), &linux()), Err(crate::Error::LegacyUnsupported(_))));
+    }
+}
