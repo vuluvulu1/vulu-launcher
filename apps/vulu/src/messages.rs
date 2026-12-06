@@ -52,6 +52,8 @@ pub enum Msg {
     SessionExpired,
     NoNetwork,
     Ownership,
+    TrayShow,
+    TrayQuit,
 }
 
 #[cfg(test)]
@@ -79,6 +81,8 @@ pub const ALL: &[Msg] = &[
     Msg::SessionExpired,
     Msg::NoNetwork,
     Msg::Ownership,
+    Msg::TrayShow,
+    Msg::TrayQuit,
 ];
 
 pub fn text(key: Msg, lang: Lang) -> &'static str {
@@ -115,6 +119,8 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
             vulu_play::OWNERSHIP_TEXT,
             "To play on this server, your Minecraft account must be linked to your vulu account.",
         ),
+        Msg::TrayShow => ("Göster", "Show"),
+        Msg::TrayQuit => ("Çık", "Quit"),
     };
     match lang {
         Lang::Tr => tr,

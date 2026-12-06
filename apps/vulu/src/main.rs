@@ -8,6 +8,7 @@ mod single;
 mod skin;
 mod splash;
 mod state;
+mod tray;
 mod ui;
 
 use std::cell::RefCell;
@@ -29,6 +30,9 @@ thread_local! {
     static HOME: RefCell<Home> = RefCell::new(Home::default());
     /// Çekirdeğin ilk cevabı (açılış penceresinin devri için).
     static READY: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+    /// Tepsi ("Tepside kal" açıkken ilk kapatmada başlar).
+    static TRAY: RefCell<Option<tray::TrayHandle>> = const { RefCell::new(None) };
+    static DEV_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DEV_MODAL: std::cell::Cell<Option<i32>> =
         std::cell::Cell::new(std::env::var("VULU_DEV_MODAL").ok().and_then(|v| v.parse().ok()));
 }
@@ -115,6 +119,14 @@ fn main() -> anyhow::Result<()> {
                     && let Some(ui) = w.upgrade()
                 {
                     ui.invoke_open_modal(m);
+                }
+                // Geliştirme: VULU_DEV_CLOSE=1 → liste gelince bir kez kapatma isteği (tepsi denemesi)
+                if !h.borrow().instances.is_empty()
+                    && std::env::var_os("VULU_DEV_CLOSE").is_some()
+                    && !DEV_CLOSED.with(|c| c.replace(true))
+                    && let Some(ui) = w.upgrade()
+                {
+                    ui.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
                 }
                 if !h.borrow().instances.is_empty() && autoplay.swap(false, std::sync::atomic::Ordering::SeqCst) {
                     let cmd = h.borrow_mut().on_play();
@@ -301,6 +313,37 @@ fn main() -> anyhow::Result<()> {
         ui.on_open_logs(move || act(&|_| Some(Cmd::OpenLogs)));
     }
 
+    // Kapatma: "Tepside kal" açıksa ve tepsi kurulabildiyse gizlen, değilse çık (açık oyun sürer)
+    {
+        let rt_handle = rt.handle().clone();
+        let weak = ui.as_weak();
+        ui.window().on_close_requested(move || {
+            let want = HOME.with(|h| h.borrow().settings.tray);
+            let ok = want
+                && TRAY.with(|t| {
+                    let mut t = t.borrow_mut();
+                    if t.is_none() {
+                        let w = weak.clone();
+                        let on_show: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(move || {
+                            let _ = w.upgrade_in_event_loop(|ui| {
+                                let _ = ui.show();
+                            });
+                        });
+                        let on_quit: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(|| {
+                            let _ = slint::invoke_from_event_loop(|| {
+                                let _ = slint::quit_event_loop();
+                            });
+                        });
+                        *t = tray::start(&rt_handle, on_show, on_quit);
+                    }
+                    t.is_some()
+                });
+            if tray::close_action(want, ok) == tray::CloseAction::Quit {
+                let _ = slint::quit_event_loop();
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
     startup_probe(&ui, started);
     // Devir: çekirdek hazır olunca (en az MIN_SPLASH, en geç MAX_SPLASH) açılış söner, ana pencere kayarak gelir
     let handoff = slint::Timer::default();
@@ -335,7 +378,9 @@ fn main() -> anyhow::Result<()> {
             });
         });
     }
-    slint::run_event_loop()?;
+    // pencere gizlenince (tepsi) döngü sürer; çıkış yalnız quit_event_loop ile
+    slint::run_event_loop_until_quit()?;
+    TRAY.with(|t| t.borrow_mut().take());
     drop(rt);
     Ok(())
 }
