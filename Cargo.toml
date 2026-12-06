@@ -14,7 +14,7 @@ vulu-launch = { path = "crates/vulu-launch" }
 # TLS: rustls + ring (aws-lc-rs Windows çapraz derlemesinde cmake/nasm ister)
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "json", "stream", "gzip", "charset"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
-tokio = { version = "1.54", features = ["rt-multi-thread", "time", "fs", "io-util", "macros", "net", "process", "sync"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "time", "fs", "io-util", "macros", "net", "process", "sync", "signal"] }
 futures-util = "0.3"
 bytes = "1"
 serde = { version = "1", features = ["derive"] }
@@ -24,6 +24,7 @@ sha2 = "0.11"
 tokio-util = "0.7"
 base64 = "0.22"
 unicode-normalization = "0.1"
+rpassword = "7"
 keyring = { version = "3", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust", "windows-native"] }
 vulu-auth = { path = "crates/vulu-auth" }
 hex = "0.4"

@@ -1,72 +1,71 @@
-//! vulu-cli — başlıksız araç: sürüm kurma, komut satırı yazdırma, oyunu açma (test ve geliştirme için).
+//! vulu-cli — başlıksız araç: vulu girişi, vulu Packs, instance açma; geliştirme için sürüm kurma ve komut satırı.
+
+mod commands;
+mod game;
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use tokio::io::{AsyncBufReadExt, BufReader};
-use vulu_launch::args::{self, LaunchContext};
+use commands::{Ctx, LaunchOpts};
+use vulu_core::Paths;
+use vulu_launch::args::LaunchContext;
 use vulu_launch::session::Session;
-use vulu_launch::{Env, install, launch};
 
 const USAGE: &str = "kullanım:
-  vulu-cli --version
-  vulu-cli install <sürüm> [--root R] [--verify]
-  vulu-cli argv    <sürüm> [--root R] [--java J] [--user U] [--ram MB] [--world W] [--loader L]
-  vulu-cli launch  <sürüm> [--root R] [--java J] [--user U] [--ram MB] [--world W] [--loader L] [--smoke]
+  vulu-cli login [kullanıcı]          vulu hesabıyla giriş (şifre sorulur, saklanmaz)
+  vulu-cli logout | whoami
+  vulu-cli pack list | install <ad|id> | update <ad|id>
+  vulu-cli instances                  kurulu instance'lar
+  vulu-cli legacy [--data DIR]        eski launcher verisini yalnız okuyup listeler
+  vulu-cli launch --instance <klasör> [--smoke] [--verify] [--world W]
 
-  --java   Java yolu (verilmezse Mojang'ın Java'sı <root>/minecraft_core/runtime altına kurulur)
-  --root   varsayılan ~/.local/share/vulu-rs-dev (oyun dosyaları <root>/minecraft_core, oyun klasörü <root>/instances/<sürüm>)
-  --loader fabric[:sürüm] | quilt[:sürüm] | forge:sürüm | neoforge:sürüm  mod yükleyici
-           (Fabric/Quilt'te sürüm verilmezse en yeni kararlı)
+  geliştirme:
+  vulu-cli install <sürüm> [--verify] [--loader L]
+  vulu-cli argv    <sürüm> [--java J] [--user U] [--ram MB] [--world W] [--loader L]
+  vulu-cli launch  <sürüm> [--java J] [--user U] [--ram MB] [--world W] [--loader L] [--smoke]
+
+  --root   varsayılan ~/.local/share/vulu-rs-dev
+  --loader fabric[:sürüm] | quilt[:sürüm] | forge:sürüm | neoforge:sürüm
   --verify var olan dosyaların sha1'ini de denetle (varsayılan: yalnız boyut, açılıştaki gibi)
-  --smoke  oyun penceresi açılınca (\"Backend library\" satırı) süreci kapatır; 180 sn içinde açılmazsa hata";
+  --smoke  oyun penceresi açılınca süreci kapatır; 180 sn içinde açılmazsa hata";
 
+#[derive(Default)]
 struct Opts {
-    cmd: String,
-    version: String,
-    root: PathBuf,
-    /// Verilmezse Mojang Java'sı kurulur (sürümün istediği bileşen).
+    pos: Vec<String>,
+    root: Option<PathBuf>,
+    data: Option<PathBuf>,
     java: Option<PathBuf>,
-    user: String,
-    ram: u32,
+    user: Option<String>,
+    ram: Option<u32>,
     world: Option<String>,
+    instance: Option<String>,
+    loader: Option<String>,
     smoke: bool,
     verify: bool,
-    /// `fabric:0.20.1`, `quilt` (en yeni kararlı) ...
-    loader: Option<String>,
-}
-
-fn default_root() -> PathBuf {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
-    home.join(".local/share/vulu-rs-dev")
 }
 
 fn parse() -> Result<Opts> {
+    let mut o = Opts::default();
     let mut it = std::env::args().skip(1);
-    let cmd = it.next().unwrap_or_default();
-    if cmd == "--version" || cmd == "-V" {
-        println!("vulu-cli {}", vulu_core::VERSION);
-        std::process::exit(0);
-    }
-    if !matches!(cmd.as_str(), "install" | "argv" | "launch") {
-        eprintln!("{USAGE}");
-        std::process::exit(2);
-    }
-    let version = it.next().context("sürüm verilmedi")?;
-    let mut o = Opts { cmd, version, root: default_root(), java: None, user: "vulu".into(), ram: 4096, world: None, smoke: false, verify: false, loader: None };
     while let Some(a) = it.next() {
         let mut val = || it.next().with_context(|| format!("{a} değeri eksik"));
         match a.as_str() {
-            "--root" => o.root = val()?.into(),
+            "--version" | "-V" => {
+                println!("vulu-cli {}", vulu_core::VERSION);
+                std::process::exit(0);
+            }
+            "--root" => o.root = Some(val()?.into()),
+            "--data" => o.data = Some(val()?.into()),
             "--java" => o.java = Some(val()?.into()),
-            "--user" => o.user = val()?,
-            "--ram" => o.ram = val()?.parse().context("--ram sayı olmalı")?,
+            "--user" => o.user = Some(val()?),
+            "--ram" => o.ram = Some(val()?.parse().context("--ram sayı olmalı")?),
             "--world" => o.world = Some(val()?),
+            "--instance" => o.instance = Some(val()?),
+            "--loader" => o.loader = Some(val()?),
             "--smoke" => o.smoke = true,
             "--verify" => o.verify = true,
-            "--loader" => o.loader = Some(val()?),
-            _ => bail!("bilinmeyen seçenek: {a}\n{USAGE}"),
+            s if s.starts_with("--") => bail!("bilinmeyen seçenek: {s}\n{USAGE}"),
+            _ => o.pos.push(a),
         }
     }
     Ok(o)
@@ -75,131 +74,67 @@ fn parse() -> Result<Opts> {
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() -> Result<()> {
     let o = parse()?;
-    let net = vulu_net::Net::new()?;
-    let core = o.root.join("minecraft_core");
-    let env = Env::current();
-
-    let started = std::time::Instant::now();
-    let mc = o.version.clone();
-    let existing = if o.verify { vulu_net::Existing::Hash } else { vulu_net::Existing::Size };
-    // Java önce: Forge/NeoForge kurucusu da onunla çalışır. Bileşen MC sürümünden gelir (yükleyiciler değiştirmez).
-    let java = match o.java.clone() {
-        Some(j) => j,
-        None => {
-            let base = install::resolve_version(&net, &core, &mc).await.with_context(|| format!("{mc} bulunamadı"))?;
-            let component = base.java_version.as_ref().map_or(vulu_launch::java::LEGACY_COMPONENT.to_string(), |j| j.component.clone());
-            let t = std::time::Instant::now();
-            let j = vulu_launch::java::ensure(&net, &core, &component, &env, existing).await?;
-            eprintln!("java: {component} → {} ({} ms)", j.display(), t.elapsed().as_millis());
-            j
-        }
+    let paths = match &o.root {
+        Some(r) => Paths::under(r),
+        None => Paths::dev().context("HOME bulunamadı")?,
     };
-    let version_id = match &o.loader {
-        None => mc.clone(),
-        Some(spec) => {
-            let (name, ver) = spec.split_once(':').map_or((spec.as_str(), None), |(n, v)| (n, Some(v.to_string())));
-            let loader = vulu_launch::loader::Loader::parse(name).with_context(|| format!("bilinmeyen yükleyici: {name}"))?;
-            let ver = match ver {
-                Some(v) => v,
-                None => vulu_launch::loader::latest_stable(&net, loader, &mc).await?,
+    let pos: Vec<&str> = o.pos.iter().map(String::as_str).collect();
+    match pos.as_slice() {
+        ["login"] => commands::login(&Ctx::new(paths)?, o.user.clone()).await,
+        ["login", user] => commands::login(&Ctx::new(paths)?, Some(user.to_string())).await,
+        ["logout"] => commands::logout(&Ctx::new(paths)?).await,
+        ["whoami"] => commands::whoami(&Ctx::new(paths)?).await,
+        ["pack", "list"] => commands::pack_list(&Ctx::new(paths)?).await,
+        ["pack", "install", key] => commands::pack_install(&Ctx::new(paths)?, key, false).await,
+        ["pack", "update", key] => commands::pack_install(&Ctx::new(paths)?, key, true).await,
+        ["instances"] => commands::instances(&paths),
+        ["legacy"] => {
+            let legacy = match &o.data {
+                Some(d) => Paths::under(d),
+                None => Paths::legacy().context("HOME bulunamadı")?,
             };
-            let t = std::time::Instant::now();
-            let id = vulu_launch::loader::install(&net, &core, loader, &mc, &ver, &java, &env, existing)
-                .await
-                .with_context(|| format!("{name} {ver} kurulamadı"))?;
-            eprintln!("yükleyici: {id} ({} ms)", t.elapsed().as_millis());
-            id
+            commands::legacy(&legacy)
         }
-    };
-    let last = std::sync::atomic::AtomicU64::new(u64::MAX);
-    let prepared = install::ensure(&net, &core, &version_id, &env, existing, |done, total| {
-        let pct = done.saturating_mul(100) / total.max(1);
-        if total > 0 && last.swap(pct, std::sync::atomic::Ordering::Relaxed) != pct {
-            eprint!("\rindiriliyor: %{pct:<3}");
+        ["launch"] if o.instance.is_some() => {
+            let opts = LaunchOpts { folder: o.instance.clone().unwrap(), smoke: o.smoke, verify: o.verify, world: o.world.clone() };
+            commands::launch_instance(&Ctx::new(paths)?, opts).await
         }
-    })
-    .await
-    .with_context(|| format!("{version_id} kurulamadı"))?;
-    eprintln!("\rhazır: {} ({} ms)            ", prepared.version.id, started.elapsed().as_millis());
-    if o.cmd == "install" {
+        [cmd @ ("install" | "argv" | "launch"), version] => dev(&o, &paths, cmd, version).await,
+        _ => {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// Geliştirme komutları: sürümü kur, komut satırını yazdır ya da çevrimdışı oturumla aç.
+async fn dev(o: &Opts, paths: &Paths, cmd: &str, version: &str) -> Result<()> {
+    let net = vulu_net::Net::new()?;
+    let existing = if o.verify { vulu_net::Existing::Hash } else { vulu_net::Existing::Size };
+    let ready = game::prepare(&net, &paths.core(), version, o.loader.as_deref(), o.java.clone(), existing).await?;
+    if cmd == "install" {
         return Ok(());
     }
-
+    let version_id = ready.prepared.version.id.clone();
     let ctx = LaunchContext {
-        core: core.clone(),
-        game_dir: o.root.join("instances").join(&version_id),
-        java,
-        max_ram_mb: o.ram,
+        core: paths.core(),
+        game_dir: paths.instances().join(&version_id),
+        java: ready.java,
+        max_ram_mb: o.ram.unwrap_or(4096),
         agent_jvm: vec![],
         user_jvm: vec![],
-        session: Session::offline(&o.user),
+        session: Session::offline(o.user.as_deref().unwrap_or("vulu")),
         launcher_name: "vulu".into(),
         launcher_version: vulu_core::VERSION.into(),
         quick_play_world: o.world.clone(),
     };
-    let cmd = args::build(&prepared.version, &prepared.libs, &ctx, &env)?;
-    if o.cmd == "argv" {
-        println!("{}", cmd.program.display());
-        for a in &cmd.args {
+    let built = vulu_launch::args::build(&ready.prepared.version, &ready.prepared.libs, &ctx, &vulu_launch::Env::current())?;
+    if cmd == "argv" {
+        println!("{}", built.program.display());
+        for a in &built.args {
             println!("{a}");
         }
         return Ok(());
     }
-
-    let mut child = launch::spawn(&cmd)?;
-    let stdout = BufReader::new(child.stdout.take().context("stdout yok")?);
-    let stderr = BufReader::new(child.stderr.take().context("stderr yok")?);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-    for mut lines in [Box::pin(stdout.lines()) as std::pin::Pin<Box<dyn LinesStream>>, Box::pin(stderr.lines())] {
-        let tx = tx.clone();
-        tokio::spawn(async move {
-            while let Ok(Some(l)) = lines.as_mut().next_line_boxed().await {
-                let _ = tx.send(l);
-            }
-        });
-    }
-    drop(tx);
-
-    let deadline = tokio::time::sleep(Duration::from_secs(180));
-    tokio::pin!(deadline);
-    loop {
-        tokio::select! {
-            line = rx.recv() => match line {
-                Some(l) => {
-                    println!("{l}");
-                    if o.smoke && l.contains("Backend library:") {
-                        eprintln!("duman testi: pencere açıldı ({} ms), kapatılıyor", started.elapsed().as_millis());
-                        tokio::time::sleep(Duration::from_secs(2)).await;
-                        let _ = child.kill().await;
-                        return Ok(());
-                    }
-                }
-                None => break,
-            },
-            _ = &mut deadline, if o.smoke => {
-                let _ = child.kill().await;
-                bail!("duman testi: 180 sn içinde pencere açılmadı");
-            }
-        }
-    }
-    let status = child.wait().await?;
-    if o.smoke {
-        bail!("duman testi: oyun pencere açılmadan kapandı ({status})");
-    }
-    if !status.success() {
-        bail!("oyun hata koduyla kapandı: {status}");
-    }
-    Ok(())
-}
-
-/// stdout ve stderr satır akışlarını tek türde toplamak için.
-trait LinesStream: Send {
-    fn next_line_boxed(self: std::pin::Pin<&mut Self>) -> std::pin::Pin<Box<dyn std::future::Future<Output = std::io::Result<Option<String>>> + Send + '_>>;
-}
-
-impl<R: tokio::io::AsyncBufRead + Unpin + Send> LinesStream for tokio::io::Lines<R> {
-    fn next_line_boxed(self: std::pin::Pin<&mut Self>) -> std::pin::Pin<Box<dyn std::future::Future<Output = std::io::Result<Option<String>>> + Send + '_>> {
-        let this = self.get_mut();
-        Box::pin(this.next_line())
-    }
+    game::run(&built, o.smoke, &[]).await
 }
