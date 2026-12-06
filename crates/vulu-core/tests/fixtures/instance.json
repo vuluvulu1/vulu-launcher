@@ -1,0 +1,66 @@
+{
+  "name": "vulu resmi",
+  "mcVersion": "26.3",
+  "loader": "fabric",
+  "loaderVersion": "0.20.1",
+  "ramGb": 4,
+  "iconUrl": null,
+  "modpackProjectId": null,
+  "modpackVersion": null,
+  "packFiles": null,
+  "sharedPackId": "6ade911fe4638251410ad81e",
+  "sharedPackRevision": 23,
+  "packLogoSynced": true,
+  "packBackgroundSynced": false,
+  "backgroundAsIcon": false,
+  "description": "Resmi vulu sunucusuna girmek için ihtiyacın olan paket.",
+  "createdAt": "2026-12-05T15:56:57.1237148Z",
+  "content": [
+    {
+      "source": "curseforge",
+      "projectId": "60089",
+      "versionId": "8887995",
+      "title": "Mouse Tweaks",
+      "versionNumber": "[26.3 Fabric] Mouse Tweaks 2.31",
+      "type": "mod",
+      "file": "mods/MouseTweaks-fabric-mc26.3-2.31.jar",
+      "iconUrl": "https://media.forgecdn.net/avatars/thumbnails/467/691/256/256/637749969243449870.png",
+      "fromPack": true
+    },
+    {
+      "source": "curseforge",
+      "projectId": "306612",
+      "versionId": "9295874",
+      "title": "Fabric API",
+      "versionNumber": "[26.3] Fabric API 0.165.0+26.3",
+      "type": "mod",
+      "file": "mods/fabric-api-0.165.0+26.3.jar",
+      "iconUrl": "https://media.forgecdn.net/avatars/thumbnails/185/822/256/256/636829723898798601.png",
+      "fromPack": true
+    }
+  ],
+  "pendingManual": [],
+  "updateHistory": [
+    {
+      "source": "curseforge",
+      "projectId": "1",
+      "title": "Örnek",
+      "from": "1.0",
+      "to": "1.1",
+      "date": "2026-12-01T10:00:00Z",
+      "oldContent": null,
+      "backups": [
+        {
+          "file": "mods/a.jar",
+          "backup": "mod-yedekleri/a.jar"
+        }
+      ]
+    }
+  ],
+  "futureField": {
+    "x": [
+      1,
+      2
+    ]
+  }
+}

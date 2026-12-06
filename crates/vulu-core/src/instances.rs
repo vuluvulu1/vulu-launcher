@@ -1,0 +1,329 @@
+//! Instance deposu: `instances/<klasör>/instance.json` (C# `InstanceStore`, camelCase). Kullandığımız alanlar tipli;
+//! bilinmeyenler (`updateHistory` ayrıntıları, ileride eklenenler) olduğu gibi korunur.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Error, Result};
+
+pub const META_FILE: &str = "instance.json";
+pub const LOADERS: [&str; 5] = ["vanilla", "fabric", "quilt", "forge", "neoforge"];
+/// Launcher'la gelen hazır paketlerin klasörleri; kullanıcı instance'ı bunları kullanamaz.
+const RESERVED: [&str; 1] = ["Vanilla"];
+
+type Extra = serde_json::Map<String, serde_json::Value>;
+
+/// Instance'a kurulmuş içerik (mod, kaynak paketi, shader).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledContent {
+    /// "curseforge"; boş/None Modrinth.
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub version_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub version_number: String,
+    #[serde(default = "mod_type")]
+    pub r#type: String,
+    /// Instance klasörüne göre yol: "mods/sodium.jar".
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub from_pack: bool,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+fn mod_type() -> String {
+    "mod".into()
+}
+
+/// CurseForge'un elle indirilmesini istediği dosya (C# `ManualDownload`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualDownload {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default)]
+    pub file_name: String,
+    #[serde(default)]
+    pub sha1: Option<String>,
+    #[serde(default)]
+    pub length: u64,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub file_id: Option<String>,
+    #[serde(default = "mod_type")]
+    pub r#type: String,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceMeta {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub mc_version: String,
+    #[serde(default = "vanilla")]
+    pub loader: String,
+    #[serde(default)]
+    pub loader_version: Option<String>,
+    /// 0 = ayarlardaki varsayılan.
+    #[serde(default)]
+    pub ram_gb: u32,
+    #[serde(default)]
+    pub shared_pack_id: Option<String>,
+    #[serde(default)]
+    pub shared_pack_revision: u32,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// C# `DateTime` metni; olduğu gibi saklanır.
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub content: Vec<InstalledContent>,
+    #[serde(default)]
+    pub pending_manual: Vec<ManualDownload>,
+    #[serde(flatten)]
+    pub extra: Extra,
+    /// Klasör adı; dosyaya yazılmaz.
+    #[serde(skip)]
+    pub folder: String,
+}
+
+fn vanilla() -> String {
+    "vanilla".into()
+}
+
+pub struct InstanceStore {
+    root: PathBuf,
+}
+
+impl InstanceStore {
+    pub fn new(instances_dir: &Path) -> Self {
+        Self { root: instances_dir.to_path_buf() }
+    }
+
+    pub fn path_of(&self, folder: &str) -> PathBuf {
+        self.root.join(folder)
+    }
+
+    /// Okunabilen bütün instance'lar, oluşturulma sırasıyla.
+    pub fn list(&self) -> Vec<InstanceMeta> {
+        let Ok(rd) = std::fs::read_dir(&self.root) else { return vec![] };
+        let mut out: Vec<InstanceMeta> =
+            rd.flatten().filter_map(|e| e.file_name().to_str().and_then(|n| self.try_load(n))).collect();
+        out.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        out
+    }
+
+    pub fn try_load(&self, folder: &str) -> Option<InstanceMeta> {
+        if !valid_folder(folder) || is_reserved(folder) {
+            return None;
+        }
+        let bytes = std::fs::read(self.path_of(folder).join(META_FILE)).ok()?;
+        let mut meta: InstanceMeta = serde_json::from_slice(&bytes).ok()?;
+        meta.folder = folder.to_string();
+        Some(meta)
+    }
+
+    pub fn get(&self, folder: &str) -> Result<InstanceMeta> {
+        self.try_load(folder).ok_or_else(|| Error::Invalid(format!("Instance bulunamadı: {folder}")))
+    }
+
+    pub fn find_by_pack(&self, pack_id: &str) -> Option<InstanceMeta> {
+        self.list().into_iter().find(|m| m.shared_pack_id.as_deref() == Some(pack_id))
+    }
+
+    pub fn save(&self, meta: &InstanceMeta) -> Result<()> {
+        if !valid_folder(&meta.folder) || is_reserved(&meta.folder) {
+            return Err(Error::Invalid("Geçersiz instance klasörü.".into()));
+        }
+        let json = serde_json::to_vec_pretty(meta).expect("instance.json");
+        crate::fsutil::write_atomic(&self.path_of(&meta.folder).join(META_FILE), &json)
+    }
+
+    /// Yeni instance: klasörü açar, bilgiyi kaydeder.
+    pub fn create(&self, name: &str, mc_version: &str, loader: &str, loader_version: Option<&str>) -> Result<InstanceMeta> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 40 {
+            return Err(Error::Invalid("Instance adı 1-40 karakter olmalı.".into()));
+        }
+        if !LOADERS.contains(&loader) {
+            return Err(Error::Invalid(format!("Bilinmeyen mod yükleyici: {loader}")));
+        }
+        let lv = loader_version.map(str::trim).filter(|v| !v.is_empty());
+        if loader != "vanilla" && lv.is_none() {
+            return Err(Error::Invalid("Mod yükleyici sürümü seçilmedi.".into()));
+        }
+        let meta = InstanceMeta {
+            name: name.to_string(),
+            mc_version: mc_version.trim().to_string(),
+            loader: loader.to_string(),
+            loader_version: if loader == "vanilla" { None } else { lv.map(str::to_string) },
+            created_at: now_iso(),
+            folder: self.unique_folder(name),
+            ..Default::default()
+        };
+        self.save(&meta)?;
+        Ok(meta)
+    }
+
+    /// Yalnız instance.json'u olan klasör silinir.
+    pub fn delete(&self, folder: &str) -> Result<()> {
+        self.get(folder)?;
+        let p = self.path_of(folder);
+        std::fs::remove_dir_all(&p).map_err(|e| Error::io(&p, e))
+    }
+
+    fn unique_folder(&self, name: &str) -> String {
+        let base = slug(name);
+        let mut folder = base.clone();
+        let mut i = 2;
+        while is_reserved(&folder) || self.path_of(&folder).exists() {
+            folder = format!("{base}-{i}");
+            i += 1;
+        }
+        folder
+    }
+}
+
+/// C# `UniqueFolder` kuralı: NFD, yalnız ASCII harf/rakam; boşluk, `-`, `_` tek tire; en çok 32 karakter.
+pub fn slug(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let mut s = String::new();
+    for c in name.nfd() {
+        if c.is_ascii_alphanumeric() {
+            s.push(c);
+        } else if matches!(c, ' ' | '-' | '_') && !s.is_empty() && !s.ends_with('-') {
+            s.push('-');
+        }
+    }
+    let mut out = s.trim_matches('-').to_string();
+    if out.is_empty() {
+        out = "instance".into();
+    }
+    if out.len() > 32 {
+        out = out[..32].trim_matches('-').to_string();
+    }
+    out
+}
+
+fn is_reserved(folder: &str) -> bool {
+    RESERVED.iter().any(|r| r.eq_ignore_ascii_case(folder))
+}
+
+fn valid_folder(folder: &str) -> bool {
+    const BAD: &[char] = &['/', '\\', ':', '*', '?', '"', '<', '>', '|', '\0'];
+    !folder.trim().is_empty() && !folder.contains(BAD) && !folder.trim_matches('.').is_empty()
+}
+
+/// UTC şimdi, C#'ın yazdığı biçimde: `2026-12-05T15:56:57.1237148Z`.
+pub fn now_iso() -> String {
+    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let secs = d.as_secs() as i64;
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Howard Hinnant'ın civil_from_days algoritması
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:07}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60,
+        d.subsec_nanos() / 100
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slug_matches_csharp_rule() {
+        assert_eq!(slug("vulu resmi"), "vulu-resmi");
+        assert_eq!(slug("Fabulously Optimized"), "Fabulously-Optimized");
+        assert_eq!(slug("Şeker  Çiçek_Gölü"), "Seker-Cicek-Golu");
+        assert_eq!(slug("Kılıç İnşa"), "Klc-Insa", "ı ayrışmaz, düşer; İ → I");
+        assert_eq!(slug("--- !!! ---"), "instance");
+        assert_eq!(slug(&format!("{}-bbb", "a".repeat(31))), "a".repeat(31));
+    }
+
+    #[test]
+    fn create_uses_unique_folders_and_reserved_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(dir.path());
+        let a = store.create("Paket", "1.21.1", "fabric", Some("0.16.0")).unwrap();
+        let b = store.create("Paket", "1.21.1", "vanilla", Some("yok sayılır")).unwrap();
+        let v = store.create("vanilla", "1.21.1", "vanilla", None).unwrap();
+        assert_eq!((a.folder.as_str(), b.folder.as_str(), v.folder.as_str()), ("Paket", "Paket-2", "vanilla-2"));
+        assert_eq!(b.loader_version, None);
+        assert!(store.create("x", "1.21.1", "forge", None).is_err());
+        assert!(store.create("x", "1.21.1", "rift", Some("1")).is_err());
+        assert_eq!(store.list().len(), 3);
+        assert!(a.created_at.ends_with('Z') && a.created_at.len() == 28, "{}", a.created_at);
+    }
+
+    #[test]
+    fn real_instance_json_roundtrips_with_unknown_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(dir.path());
+        let inst = dir.path().join("vulu-resmi");
+        std::fs::create_dir_all(&inst).unwrap();
+        std::fs::write(inst.join(META_FILE), include_str!("../tests/fixtures/instance.json")).unwrap();
+
+        let mut meta = store.get("vulu-resmi").unwrap();
+        assert_eq!(meta.shared_pack_id.as_deref(), Some("6ade911fe4638251410ad81e"));
+        assert_eq!(meta.content[0].source.as_deref(), Some("curseforge"));
+        assert!(meta.content[0].from_pack);
+        meta.shared_pack_revision += 1;
+        store.save(&meta).unwrap();
+
+        let before: serde_json::Value = serde_json::from_str(include_str!("../tests/fixtures/instance.json")).unwrap();
+        let after: serde_json::Value = serde_json::from_slice(&std::fs::read(inst.join(META_FILE)).unwrap()).unwrap();
+        let mut expected = before.clone();
+        expected["sharedPackRevision"] = (before["sharedPackRevision"].as_u64().unwrap() + 1).into();
+        assert_eq!(after, expected, "bilinmeyen alanlar ve değerler korunmalı");
+    }
+
+    #[test]
+    fn bad_folders_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(dir.path());
+        assert!(store.try_load("..").is_none());
+        assert!(store.try_load("a/b").is_none());
+        assert!(store.try_load("Vanilla").is_none());
+        let mut m = InstanceMeta { folder: "../kacis".into(), ..Default::default() };
+        assert!(store.save(&m).is_err());
+        m.folder = "ok".into();
+        store.save(&m).unwrap();
+        // Bozuk JSON listeyi düşürmez
+        std::fs::create_dir_all(dir.path().join("bozuk")).unwrap();
+        std::fs::write(dir.path().join("bozuk").join(META_FILE), "{").unwrap();
+        assert_eq!(store.list().len(), 1);
+    }
+}
