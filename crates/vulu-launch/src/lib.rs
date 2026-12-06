@@ -2,7 +2,10 @@
 //! Yalnız modern sürümler (1.13+); eski biçimler `Error::LegacyUnsupported`.
 
 mod error;
+pub mod assets;
+pub mod library;
 pub mod manifest;
+pub mod natives;
 pub mod rules;
 pub mod version;
 
