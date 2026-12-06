@@ -10,6 +10,7 @@ vulu-core.workspace = true
 vulu-net.workspace = true
 vulu-launch.workspace = true
 vulu-auth.workspace = true
+vulu-play.workspace = true
 rpassword.workspace = true
 tokio.workspace = true
 anyhow.workspace = true

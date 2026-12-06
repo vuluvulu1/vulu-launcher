@@ -1,0 +1,18 @@
+[package]
+name = "vulu-play"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+vulu-core.workspace = true
+vulu-net.workspace = true
+vulu-launch.workspace = true
+vulu-auth.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+vulu-net = { workspace = true, features = ["test-server"] }
+tempfile.workspace = true

@@ -34,7 +34,7 @@ pub async fn game_session(net: &Net, fallback_name: &str) -> Result<SkinState> {
     }
     let v: serde_json::Value = match net.api_post("/users/me/game-session", &serde_json::json!({})).await {
         Ok(v) => v,
-        Err(vulu_net::Error::Api { status: 403, message, .. }) => return Err(Error::Forbidden(message)),
+        Err(vulu_net::Error::Api { status: 403, message, code }) => return Err(Error::Forbidden { message, code }),
         Err(e) => return Ok(SkinState::Skinless(e.to_string())),
     };
     let access_token = v["accessToken"].as_str().unwrap_or_default().to_string();
@@ -130,7 +130,10 @@ mod tests {
         })
         .await;
         let err = game_session(&local_net(srv.port), "ali").await.unwrap_err();
-        assert!(matches!(&err, Error::Forbidden(m) if m.contains("Microsoft")), "{err}");
+        assert!(
+            matches!(&err, Error::Forbidden { message, code } if message.contains("Microsoft") && code.as_deref() == Some("ownership-required")),
+            "{err}"
+        );
     }
 
     #[tokio::test]

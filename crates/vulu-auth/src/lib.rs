@@ -26,8 +26,8 @@ pub enum Error {
     #[error("hesap devre dışı")]
     Disabled,
     /// Sunucu bu hesabın oynamasına izin vermiyor (ör. Minecraft sahipliği gerekli).
-    #[error("{0}")]
-    Forbidden(String),
+    #[error("{message}")]
+    Forbidden { message: String, code: Option<String> },
     #[error("sunucu geçersiz cevap verdi: {0}")]
     Invalid(String),
 }

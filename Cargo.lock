@@ -5726,6 +5726,7 @@ dependencies = [
  "vulu-core",
  "vulu-launch",
  "vulu-net",
+ "vulu-play",
 ]
 
 [[package]]
@@ -5779,6 +5780,19 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "vulu-play"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "tempfile",
+ "tokio",
+ "vulu-auth",
+ "vulu-core",
+ "vulu-launch",
+ "vulu-net",
 ]
 
 [[package]]

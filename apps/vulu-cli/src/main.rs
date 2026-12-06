@@ -1,7 +1,6 @@
 //! vulu-cli — başlıksız araç: vulu girişi, vulu Packs, instance açma; geliştirme için sürüm kurma ve komut satırı.
 
 mod commands;
-mod game;
 
 use std::path::PathBuf;
 
@@ -107,15 +106,33 @@ async fn main() -> Result<()> {
     }
 }
 
+/// Olayları terminale yazar (oyun çıktısı stdout, launcher satırları stderr).
+pub(crate) fn print_events() -> vulu_play::Events {
+    let last = std::sync::atomic::AtomicU64::new(u64::MAX);
+    std::sync::Arc::new(move |e| match e {
+        vulu_play::Event::GameLine(l) => println!("{l}"),
+        vulu_play::Event::Log(l) if !l.is_empty() => eprintln!("\r{l:<40}"),
+        vulu_play::Event::Progress { done, total } if total > 0 => {
+            let pct = done.saturating_mul(100) / total;
+            if last.swap(pct, std::sync::atomic::Ordering::Relaxed) != pct {
+                eprint!("\rindiriliyor: %{pct:<3}");
+            }
+        }
+        _ => {}
+    })
+}
+
 /// Geliştirme komutları: sürümü kur, komut satırını yazdır ya da çevrimdışı oturumla aç.
 async fn dev(o: &Opts, paths: &Paths, cmd: &str, version: &str) -> Result<()> {
     let net = vulu_net::Net::new()?;
     let existing = if o.verify { vulu_net::Existing::Hash } else { vulu_net::Existing::Size };
-    let ready = game::prepare(&net, &paths.core(), version, o.loader.as_deref(), o.java.clone(), existing).await?;
+    let events = print_events();
+    let ready = vulu_play::prepare(&net, &paths.core(), version, o.loader.as_deref(), o.java.clone(), existing, &events).await?;
     if cmd == "install" {
         return Ok(());
     }
     let version_id = ready.prepared.version.id.clone();
+    let session = Session::offline(o.user.as_deref().unwrap_or("vulu"));
     let ctx = LaunchContext {
         core: paths.core(),
         game_dir: paths.instances().join(&version_id),
@@ -123,7 +140,7 @@ async fn dev(o: &Opts, paths: &Paths, cmd: &str, version: &str) -> Result<()> {
         max_ram_mb: o.ram.unwrap_or(4096),
         agent_jvm: vec![],
         user_jvm: vec![],
-        session: Session::offline(o.user.as_deref().unwrap_or("vulu")),
+        session: session.clone(),
         launcher_name: "vulu".into(),
         launcher_version: vulu_core::VERSION.into(),
         quick_play_world: o.world.clone(),
@@ -137,5 +154,10 @@ async fn dev(o: &Opts, paths: &Paths, cmd: &str, version: &str) -> Result<()> {
         }
         return Ok(());
     }
-    game::run(&built, o.smoke, &[]).await
+    let running = vulu_play::Running::spawn(&built, session.name, events)?;
+    let info = running.wait_opts(&vulu_play::RunOpts { smoke: o.smoke, expect: vec![] }).await?;
+    if info.crashed && !o.smoke {
+        bail!("oyun hata koduyla kapandı: {:?}", info.code);
+    }
+    Ok(())
 }

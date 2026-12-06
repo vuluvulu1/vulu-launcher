@@ -1,18 +1,13 @@
 //! Hesap, paket ve instance komutları.
 
 use std::io::Write;
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use vulu_auth::{Auth, KeyringStore, SkinState, authlib};
+use vulu_auth::{Auth, KeyringStore};
 use vulu_core::pack_apply::{self, Job};
-use vulu_core::settings::{Settings, fit_ram};
+use vulu_core::settings::Settings;
 use vulu_core::{InstanceStore, Paths, packs};
-use vulu_launch::args::LaunchContext;
-use vulu_launch::session::Session;
 use vulu_net::{CancellationToken, Existing, Net, ServerConfig};
-
-use crate::game;
 
 pub struct Ctx {
     pub paths: Paths,
@@ -161,92 +156,24 @@ pub struct LaunchOpts {
     pub world: Option<String>,
 }
 
-/// Instance'ı vulu oturumu ve skinlerle açar (C# `LaunchAsync` + `PrepareSkinsAsync`).
+/// Instance'ı vulu oturumu ve skinlerle açar (akış `vulu_play::launch`'ta).
 pub async fn launch_instance(ctx: &Ctx, o: LaunchOpts) -> Result<()> {
     let acc = ctx.require_login().await?;
-    let store = ctx.store();
-    let mut meta = store.get(&o.folder)?;
-    // Elle indirilip yerine konmuş (sha1'i tutan) dosyalar listeden düşer
-    let before = meta.pending_manual.len();
-    let dir = store.path_of(&meta.folder);
-    meta.pending_manual.retain(|m| !vulu_core::pack_apply::manual_in_place(&dir, m));
-    if meta.pending_manual.len() != before {
-        store.save(&meta)?;
-    }
-    if !meta.pending_manual.is_empty() {
-        let names: Vec<&str> = meta.pending_manual.iter().map(|m| m.title.as_str()).collect();
-        bail!("önce elle indirilecek dosyalar yerine konmalı: {}", names.join(", "));
-    }
-    // Skin oturumu dosya hazırlığıyla eşzamanlı; sunucu yavaşsa en fazla 6 sn beklenir (C# gibi)
-    let net = ctx.net.clone();
-    let authlib_dir = ctx.paths.authlib();
-    let name = acc.username.clone();
-    let skins = tokio::spawn(async move {
-        let state = vulu_auth::game_session(&net, &name).await?;
-        let SkinState::Skins(gs) = state else { return Ok::<_, vulu_auth::Error>((state, None)) };
-        let jar = authlib::ensure(&net, &authlib_dir, authlib::LATEST_URL, |s| eprintln!("{s}")).await;
-        Ok((SkinState::Skins(gs), jar))
-    });
-
-    let loader = (meta.loader != "vanilla").then(|| format!("{}:{}", meta.loader, meta.loader_version.clone().unwrap_or_default()));
-    let existing = if o.verify { Existing::Hash } else { Existing::Size };
-    let ready = game::prepare(&ctx.net, &ctx.paths.core(), &meta.mc_version, loader.as_deref(), None, existing).await?;
-
-    let skins = match tokio::time::timeout(Duration::from_secs(6), skins).await {
-        Ok(Ok(Ok(s))) => Some(s),
-        Ok(Ok(Err(vulu_auth::Error::Forbidden(m)))) => bail!("{m}"),
-        Ok(Ok(Err(e))) => {
-            eprintln!("skin oturumu alınamadı: {e}");
-            None
-        }
-        Ok(Err(e)) => bail!("skin görevi çöktü: {e}"),
-        Err(_) => {
-            eprintln!("Skin sunucusu yanıt vermedi; oyun varsayılan skinlerle açılıyor.");
-            None
-        }
-    };
-    let (session, agent_jvm) = match skins {
-        Some((SkinState::Skins(gs), Some(jar))) => {
-            eprintln!("Skinler etkin.");
-            let agent = vulu_auth::agent_args(&jar, &gs);
-            let s = Session {
-                name: gs.name.clone(),
-                uuid: gs.profile_id.clone(),
-                access_token: gs.access_token.clone(),
-                user_type: "mojang".into(),
-                xuid: None,
-                client_id: None,
-            };
-            (s, agent)
-        }
-        Some((SkinState::Skins(_), None)) => {
-            eprintln!("authlib-injector yok; oyun varsayılan skinlerle açılıyor.");
-            (Session::offline(&acc.username), vec![])
-        }
-        Some((SkinState::Skinless(why), _)) => {
-            eprintln!("skinsiz açılıyor: {why}");
-            (Session::offline(&acc.username), vec![])
-        }
-        None => (Session::offline(&acc.username), vec![]),
-    };
-
     let settings = Settings::load(&ctx.paths.settings()).unwrap_or_default();
-    let ram_gb = if meta.ram_gb > 0 { meta.ram_gb } else if settings.default_ram_gb > 0 { settings.default_ram_gb } else { 4 };
-    let user_jvm: Vec<String> = settings.jvm_args.as_deref().unwrap_or("").split_whitespace().map(str::to_string).collect();
-    let ctx_l = LaunchContext {
-        core: ctx.paths.core(),
-        game_dir: store.path_of(&meta.folder),
-        java: ready.java,
-        max_ram_mb: fit_ram(ram_gb) * 1024,
-        agent_jvm: agent_jvm.clone(),
-        user_jvm,
-        session: session.clone(),
-        launcher_name: "vulu".into(),
-        launcher_version: vulu_core::VERSION.into(),
+    let play = vulu_play::Play {
+        net: &ctx.net,
+        paths: &ctx.paths,
+        settings: &settings,
+        account: &acc.username,
+        offline: false,
+        existing: if o.verify { Existing::Hash } else { Existing::Size },
         quick_play_world: o.world,
-        window: None,
+        events: crate::print_events(),
     };
-    let cmd = vulu_launch::args::build(&ready.prepared.version, &ready.prepared.libs, &ctx_l, &vulu_launch::Env::current())?;
-    let expect = vec![format!("Setting user: {}", session.name)];
-    game::run(&cmd, o.smoke, &expect).await
+    let running = vulu_play::launch(&play, &o.folder).await?;
+    let info = running.wait_opts(&vulu_play::RunOpts { smoke: o.smoke, expect: vec![] }).await?;
+    if info.crashed && !o.smoke {
+        bail!("oyun hata koduyla kapandı: {:?}", info.code);
+    }
+    Ok(())
 }

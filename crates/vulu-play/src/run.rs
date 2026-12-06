@@ -1,0 +1,105 @@
+//! Oyun süreci: çıktı satırları olay olarak iletilir; pencere açılınca `Started`, kapanınca `Exited`.
+
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::mpsc;
+
+use crate::{Event, Events, ExitInfo};
+
+/// Oyun penceresinin açıldığını gösteren satır.
+const WINDOW_OPENED: &str = "Backend library:";
+
+/// CLI duman testi: pencere açılınca kapat, beklenen satırları denetle (180 sn sınırı).
+#[derive(Debug, Clone, Default)]
+pub struct RunOpts {
+    pub smoke: bool,
+    pub expect: Vec<String>,
+}
+
+pub struct Running {
+    child: tokio::process::Child,
+    lines: mpsc::UnboundedReceiver<String>,
+    events: Events,
+    user: String,
+}
+
+impl Running {
+    pub fn spawn(cmd: &vulu_launch::args::Command, user: String, events: Events) -> Result<Self> {
+        let mut child = vulu_launch::launch::spawn(cmd)?;
+        let stdout = BufReader::new(child.stdout.take().context("stdout yok")?);
+        let stderr = BufReader::new(child.stderr.take().context("stderr yok")?);
+        let (tx, lines) = mpsc::unbounded_channel::<String>();
+        let tx2 = tx.clone();
+        tokio::spawn(async move {
+            let mut l = stdout.lines();
+            while let Ok(Some(s)) = l.next_line().await {
+                let _ = tx2.send(s);
+            }
+        });
+        tokio::spawn(async move {
+            let mut l = stderr.lines();
+            while let Ok(Some(s)) = l.next_line().await {
+                let _ = tx.send(s);
+            }
+        });
+        Ok(Self { child, lines, events, user })
+    }
+
+    /// Oyun kapanana kadar bekler; satırları ve sonunda `Exited`'ı bildirir.
+    pub async fn wait(self) -> Result<ExitInfo> {
+        self.wait_opts(&RunOpts::default()).await
+    }
+
+    pub async fn wait_opts(mut self, o: &RunOpts) -> Result<ExitInfo> {
+        let started_at = Instant::now();
+        let mut started = false;
+        let mut expect: Vec<String> = o.expect.clone();
+        if o.smoke && expect.is_empty() {
+            expect.push(format!("Setting user: {}", self.user));
+        }
+        let mut seen = vec![false; expect.len()];
+        let deadline = tokio::time::sleep(Duration::from_secs(180));
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                line = self.lines.recv() => match line {
+                    Some(l) => {
+                        for (i, e) in expect.iter().enumerate() {
+                            seen[i] |= l.contains(e.as_str());
+                        }
+                        let opened = !started && l.contains(WINDOW_OPENED);
+                        (self.events)(Event::GameLine(l));
+                        if opened {
+                            started = true;
+                            (self.events)(Event::Started);
+                            if o.smoke {
+                                (self.events)(Event::Log(format!("duman testi: pencere açıldı ({} ms), kapatılıyor", started_at.elapsed().as_millis())));
+                                tokio::time::sleep(Duration::from_secs(2)).await;
+                                let _ = self.child.kill().await;
+                                let missing: Vec<&String> = expect.iter().zip(&seen).filter(|(_, s)| !**s).map(|(e, _)| e).collect();
+                                if !missing.is_empty() {
+                                    bail!("duman testi: beklenen satırlar görülmedi: {missing:?}");
+                                }
+                                return Ok(ExitInfo { code: None, crashed: false });
+                            }
+                        }
+                    }
+                    None => break,
+                },
+                _ = &mut deadline, if o.smoke => {
+                    let _ = self.child.kill().await;
+                    bail!("duman testi: 180 sn içinde pencere açılmadı");
+                }
+            }
+        }
+        let status = self.child.wait().await?;
+        if o.smoke {
+            bail!("duman testi: oyun pencere açılmadan kapandı ({status})");
+        }
+        let info = ExitInfo::from_exit(status.code(), started);
+        (self.events)(Event::Exited(info));
+        Ok(info)
+    }
+}
