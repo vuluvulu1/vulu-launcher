@@ -15,6 +15,7 @@ const USAGE: &str = "kullanım:
   vulu-cli argv    <sürüm> [--root R] [--java J] [--user U] [--ram MB] [--world W] [--loader L]
   vulu-cli launch  <sürüm> [--root R] [--java J] [--user U] [--ram MB] [--world W] [--loader L] [--smoke]
 
+  --java   Java yolu (verilmezse Mojang'ın Java'sı <root>/minecraft_core/runtime altına kurulur)
   --root   varsayılan ~/.local/share/vulu-rs-dev (oyun dosyaları <root>/minecraft_core, oyun klasörü <root>/instances/<sürüm>)
   --loader fabric[:sürüm] | quilt[:sürüm]  mod yükleyici (sürüm verilmezse en yeni kararlı)
   --verify var olan dosyaların sha1'ini de denetle (varsayılan: yalnız boyut, açılıştaki gibi)
@@ -24,7 +25,8 @@ struct Opts {
     cmd: String,
     version: String,
     root: PathBuf,
-    java: PathBuf,
+    /// Verilmezse Mojang Java'sı kurulur (sürümün istediği bileşen).
+    java: Option<PathBuf>,
     user: String,
     ram: u32,
     world: Option<String>,
@@ -39,11 +41,6 @@ fn default_root() -> PathBuf {
     home.join(".local/share/vulu-rs-dev")
 }
 
-fn default_java() -> PathBuf {
-    let p = PathBuf::from("/usr/lib/jvm/jre/bin/java");
-    if p.exists() { p } else { PathBuf::from("java") }
-}
-
 fn parse() -> Result<Opts> {
     let mut it = std::env::args().skip(1);
     let cmd = it.next().unwrap_or_default();
@@ -56,12 +53,12 @@ fn parse() -> Result<Opts> {
         std::process::exit(2);
     }
     let version = it.next().context("sürüm verilmedi")?;
-    let mut o = Opts { cmd, version, root: default_root(), java: default_java(), user: "vulu".into(), ram: 4096, world: None, smoke: false, verify: false, loader: None };
+    let mut o = Opts { cmd, version, root: default_root(), java: None, user: "vulu".into(), ram: 4096, world: None, smoke: false, verify: false, loader: None };
     while let Some(a) = it.next() {
         let mut val = || it.next().with_context(|| format!("{a} değeri eksik"));
         match a.as_str() {
             "--root" => o.root = val()?.into(),
-            "--java" => o.java = val()?.into(),
+            "--java" => o.java = Some(val()?.into()),
             "--user" => o.user = val()?,
             "--ram" => o.ram = val()?.parse().context("--ram sayı olmalı")?,
             "--world" => o.world = Some(val()?),
@@ -106,6 +103,20 @@ async fn main() -> Result<()> {
     .await
     .with_context(|| format!("{version_id} kurulamadı"))?;
     eprintln!("\rhazır: {} ({} ms)            ", prepared.version.id, started.elapsed().as_millis());
+    let java = match o.java.clone() {
+        Some(j) => j,
+        None => {
+            let component = prepared
+                .version
+                .java_version
+                .as_ref()
+                .map_or(vulu_launch::java::LEGACY_COMPONENT.to_string(), |j| j.component.clone());
+            let t = std::time::Instant::now();
+            let j = vulu_launch::java::ensure(&net, &core, &component, &env, existing).await?;
+            eprintln!("java: {component} → {} ({} ms)", j.display(), t.elapsed().as_millis());
+            j
+        }
+    };
     if o.cmd == "install" {
         return Ok(());
     }
@@ -113,7 +124,7 @@ async fn main() -> Result<()> {
     let ctx = LaunchContext {
         core: core.clone(),
         game_dir: o.root.join("instances").join(&version_id),
-        java: o.java.clone(),
+        java,
         max_ram_mb: o.ram,
         agent_jvm: vec![],
         user_jvm: vec![],

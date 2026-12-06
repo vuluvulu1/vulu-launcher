@@ -5,6 +5,7 @@ mod error;
 pub mod args;
 pub mod assets;
 pub mod install;
+pub mod java;
 pub mod launch;
 pub mod library;
 pub mod loader;

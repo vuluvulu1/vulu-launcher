@@ -25,6 +25,7 @@ thiserror = "2"
 anyhow = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tempfile = "3"
+lzma-rs = "0.3"
 
 [profile.release]
 lto = "fat"
