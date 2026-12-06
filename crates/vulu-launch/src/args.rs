@@ -55,9 +55,16 @@ pub fn natives_dir(core: &Path, version_id: &str) -> PathBuf {
     core.join("versions").join(version_id).join("natives")
 }
 
+/// İndirilen istemci jar'ı (mod yükleyicide ebeveynin jar'ı).
 pub fn client_jar(core: &Path, v: &Version) -> PathBuf {
     let id = v.jar_id();
     core.join("versions").join(id).join(format!("{id}.jar"))
+}
+
+/// Classpath'e giren jar: her zaman `versions/<id>/<id>.jar` (mod yükleyicide ebeveynin kopyası; resmi launcher ve CmlLib
+/// gibi). Forge/NeoForge `-DignoreList=...${version_name}.jar` ile bu adı bekler, ebeveyn adıyla girerse modül çakışır.
+pub fn launch_jar(core: &Path, v: &Version) -> PathBuf {
+    core.join("versions").join(&v.id).join(format!("{}.jar", v.id))
 }
 
 fn sep() -> &'static str {
@@ -111,7 +118,7 @@ pub fn build(v: &Version, libs: &[LibFile], ctx: &LaunchContext, env: &Env) -> c
 
     let lib_dir = ctx.core.join("libraries");
     let mut cp: Vec<String> = libs.iter().filter(|l| l.classpath).map(|l| lib_dir.join(&l.path).display().to_string()).collect();
-    cp.push(client_jar(&ctx.core, v).display().to_string());
+    cp.push(launch_jar(&ctx.core, v).display().to_string());
 
     let s = &ctx.session;
     let assets = ctx.core.join("assets");

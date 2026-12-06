@@ -1,5 +1,5 @@
 //! Mod yükleyiciler. Fabric/Quilt: meta sunucusundaki profil JSON'u `versions/<id>/<id>.json` olarak yazılır, gerisi
-//! `inheritsFrom` ile vanilla yolundan gelir. Forge/NeoForge F1c'de.
+//! `inheritsFrom` ile vanilla yolundan gelir. Forge/NeoForge: `forge` modülü (kurucu + processor'lar).
 
 use std::path::Path;
 
@@ -47,8 +47,8 @@ pub fn version_id(loader: Loader, mc: &str, loader_version: &str) -> String {
         Loader::Vanilla => mc.to_string(),
         Loader::Fabric => format!("fabric-loader-{loader_version}-{mc}"),
         Loader::Quilt => format!("quilt-loader-{loader_version}-{mc}"),
-        Loader::Forge => format!("{mc}-forge-{loader_version}"),
-        Loader::NeoForge => format!("neoforge-{loader_version}"),
+        Loader::Forge => crate::forge::version_id(crate::forge::Flavor::Forge, mc, loader_version),
+        Loader::NeoForge => crate::forge::version_id(crate::forge::Flavor::NeoForge, mc, loader_version),
     }
 }
 
@@ -88,7 +88,8 @@ fn pick_latest_stable(list: Vec<LoaderInfo>) -> Option<String> {
 }
 
 /// Yükleyici profilini kurar (varsa ağa çıkmaz) ve başlatılacak sürüm kimliğini döner.
-pub async fn install(net: &Net, core: &Path, loader: Loader, mc: &str, loader_version: &str) -> Result<String> {
+/// `java` yalnız Forge/NeoForge kurucusunun adımları için kullanılır.
+pub async fn install(net: &Net, core: &Path, loader: Loader, mc: &str, loader_version: &str, java: &Path, env: &crate::Env) -> Result<String> {
     match loader {
         Loader::Vanilla => Ok(mc.to_string()),
         Loader::Fabric | Loader::Quilt => {
@@ -108,7 +109,8 @@ pub async fn install(net: &Net, core: &Path, loader: Loader, mc: &str, loader_ve
             std::fs::write(&path, &bytes).map_err(|e| io(&path, e))?;
             Ok(id)
         }
-        Loader::Forge | Loader::NeoForge => Err(Error::Other("Forge/NeoForge kurulumu henüz yok (F1c)".into())),
+        Loader::Forge => crate::forge::install(net, core, crate::forge::Flavor::Forge, mc, loader_version, java, env).await,
+        Loader::NeoForge => crate::forge::install(net, core, crate::forge::Flavor::NeoForge, mc, loader_version, java, env).await,
     }
 }
 

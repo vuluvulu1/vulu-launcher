@@ -123,14 +123,23 @@ fn files_of(lib: &Library, env: &Env) -> Vec<LibFile> {
 /// İzin verilen kütüphaneler, yinelenenler ayıklanmış. Aynı anahtar ikinci kez gelirse ilk görülen kalır
 /// (birleştirmede çocuk önce geldiği için mod yükleyicinin sürümü kazanır).
 pub fn resolve(version: &Version, env: &Env) -> Vec<LibFile> {
+    resolve_libs(&version.libraries, env)
+}
+
+/// `resolve`'un kütüphane listesi üzerinde çalışanı (Forge kurucu profili gibi sürüm olmayan listeler için).
+pub fn resolve_libs(libs: &[crate::version::Library], env: &Env) -> Vec<LibFile> {
     let mut seen = std::collections::HashSet::new();
-    version
-        .libraries
+    libs
         .iter()
         .filter(|l| allowed(&l.rules, env))
         .flat_map(|l| files_of(l, env))
         .filter(|f| seen.insert(f.key.clone()))
         .collect()
+}
+
+/// İzin verilen bütün dosyalar, ayıklamasız (aynı kütüphanenin her sürümü kalır).
+pub fn all_files(libs: &[crate::version::Library], env: &Env) -> Vec<LibFile> {
+    libs.iter().filter(|l| allowed(&l.rules, env)).flat_map(|l| files_of(l, env)).collect()
 }
 
 #[cfg(test)]

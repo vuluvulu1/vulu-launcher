@@ -167,7 +167,7 @@ impl Version {
     /// - `id`, `mainClass`, `type` çocuktan (yoksa ebeveynden).
     /// - Argümanlar: ebeveynin ardından çocuğunki.
     /// - Kütüphaneler: önce çocuğunkiler, sonra ebeveyninkiler (yinelenenler `library::resolve`'da ayıklanır; ilk görülen = çocuk kazanır).
-    /// - `assetIndex`, `assets`, `downloads`, `javaVersion`, `logging` çocukta yoksa ebeveynden.
+    /// - `assetIndex`, `assets`, `downloads`, `javaVersion`, `logging` çocukta yoksa ebeveynden (boş `logging: {}` yok sayılır).
     /// - İstemci jar'ı: çocuğun `jar`'ı, yoksa ebeveynin kimliği.
     pub fn merge(child: Version, parent: Version) -> Version {
         let arguments = match (parent.arguments, child.arguments) {
@@ -192,7 +192,7 @@ impl Version {
             assets: child.assets.or(parent.assets),
             downloads: if child.downloads.is_empty() { parent.downloads } else { child.downloads },
             java_version: child.java_version.or(parent.java_version),
-            logging: child.logging.or(parent.logging),
+            logging: child.logging.filter(|l| l.client.is_some()).or(parent.logging),
             kind: child.kind.or(parent.kind),
             jar,
         }
@@ -231,6 +231,13 @@ mod tests {
         assert!(v.downloads.contains_key("client"));
         assert!(v.logging.as_ref().unwrap().client.is_some());
         assert!(v.supports_quick_play());
+    }
+
+    #[test]
+    fn empty_child_logging_keeps_parent_log_config() {
+        // Forge 1.20.1 sürüm JSON'unda "logging": {} var; CmlLib boşu yok sayar
+        let v = Version::merge(fixture("1.20.1-forge-47.4.28.json"), fixture("1.20.1.json"));
+        assert_eq!(v.logging.and_then(|l| l.client).map(|c| c.file.id).as_deref(), Some("client-1.12.xml"));
     }
 
     #[test]

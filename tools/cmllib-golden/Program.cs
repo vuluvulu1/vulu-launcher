@@ -1,6 +1,10 @@
-// Kullanım: dotnet run -- <kök> <sürüm> <kullanıcı> <java> <ramMb>
+// Kullanım: dotnet run -- <kök> <sürüm> <kullanıcı> <java> <ramMb> [forge:<v>|neoforge:<v>]
 // <kök>/minecraft_core altında CmlLib ile kurar (C# launcher'daki gibi yalnız boyut denetimi) ve argv'yi satır satır yazar.
+// Yükleyici verilirse <sürüm> MC sürümüdür; Forge/NeoForge CmlLib.Core.Installer.Forge 2.0.0 ile (C# launcher'daki gibi) kurulur.
 using CmlLib.Core;
+using CmlLib.Core.Installer.Forge;
+using CmlLib.Core.Installer.Forge.Versions;
+using CmlLib.Core.Installer.NeoForge;
 using CmlLib.Core.Auth;
 using CmlLib.Core.FileExtractors;
 using CmlLib.Core.ProcessBuilder;
@@ -36,6 +40,26 @@ var option = new MLaunchOption
         .Append(MArgument.FromCommandLine("-Duser.language=en -Duser.country=US"))
         .Append(MArgument.FromCommandLine("-Doshi.os.windows.hkeyperfdata=false -Doshi.os.windows.perfproc.disabled=true")),
 };
+if (args.Length >= 6)
+{
+    var (loader, lv) = (args[5].Split(':')[0], args[5].Split(':')[1]);
+    var opts = new ForgeInstallOptions { JavaPath = java };
+    if (loader == "forge")
+        version = await new ForgeInstaller(launcher).Install(version, lv, opts);
+    else if (loader == "neoforge" && version == "1.20.1")
+    {
+        // C# launcher'daki LegacyNeoForge.CreateVersion ile aynı
+        string full = $"{version}-{lv}";
+        var fv = new ForgeVersion(version, lv)
+        {
+            Files = new[] { new ForgeVersionFile { Type = "installer", DirectUrl = $"https://maven.neoforged.net/releases/net/neoforged/forge/{full}/forge-{full}-installer.jar" } }
+        };
+        version = await new ForgeInstaller(launcher).Install(fv, opts);
+    }
+    else if (loader == "neoforge")
+        version = await new NeoForgeInstaller(launcher).Install(version, lv, opts);
+    else { Console.Error.WriteLine($"bilinmeyen yükleyici: {loader}"); return 2; }
+}
 var process = await launcher.InstallAndBuildProcessAsync(version, option);
 var si = process.StartInfo;
 Console.WriteLine(si.FileName);

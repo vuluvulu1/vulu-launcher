@@ -17,7 +17,8 @@ const USAGE: &str = "kullanım:
 
   --java   Java yolu (verilmezse Mojang'ın Java'sı <root>/minecraft_core/runtime altına kurulur)
   --root   varsayılan ~/.local/share/vulu-rs-dev (oyun dosyaları <root>/minecraft_core, oyun klasörü <root>/instances/<sürüm>)
-  --loader fabric[:sürüm] | quilt[:sürüm]  mod yükleyici (sürüm verilmezse en yeni kararlı)
+  --loader fabric[:sürüm] | quilt[:sürüm] | forge:sürüm | neoforge:sürüm  mod yükleyici
+           (Fabric/Quilt'te sürüm verilmezse en yeni kararlı)
   --verify var olan dosyaların sha1'ini de denetle (varsayılan: yalnız boyut, açılıştaki gibi)
   --smoke  oyun penceresi açılınca (\"Backend library\" satırı) süreci kapatır; 180 sn içinde açılmazsa hata";
 
@@ -80,6 +81,19 @@ async fn main() -> Result<()> {
 
     let started = std::time::Instant::now();
     let mc = o.version.clone();
+    let existing = if o.verify { vulu_net::Existing::Hash } else { vulu_net::Existing::Size };
+    // Java önce: Forge/NeoForge kurucusu da onunla çalışır. Bileşen MC sürümünden gelir (yükleyiciler değiştirmez).
+    let java = match o.java.clone() {
+        Some(j) => j,
+        None => {
+            let base = install::resolve_version(&net, &core, &mc).await.with_context(|| format!("{mc} bulunamadı"))?;
+            let component = base.java_version.as_ref().map_or(vulu_launch::java::LEGACY_COMPONENT.to_string(), |j| j.component.clone());
+            let t = std::time::Instant::now();
+            let j = vulu_launch::java::ensure(&net, &core, &component, &env, existing).await?;
+            eprintln!("java: {component} → {} ({} ms)", j.display(), t.elapsed().as_millis());
+            j
+        }
+    };
     let version_id = match &o.loader {
         None => mc.clone(),
         Some(spec) => {
@@ -89,11 +103,15 @@ async fn main() -> Result<()> {
                 Some(v) => v,
                 None => vulu_launch::loader::latest_stable(&net, loader, &mc).await?,
             };
-            vulu_launch::loader::install(&net, &core, loader, &mc, &ver).await?
+            let t = std::time::Instant::now();
+            let id = vulu_launch::loader::install(&net, &core, loader, &mc, &ver, &java, &env)
+                .await
+                .with_context(|| format!("{name} {ver} kurulamadı"))?;
+            eprintln!("yükleyici: {id} ({} ms)", t.elapsed().as_millis());
+            id
         }
     };
     let last = std::sync::atomic::AtomicU64::new(u64::MAX);
-    let existing = if o.verify { vulu_net::Existing::Hash } else { vulu_net::Existing::Size };
     let prepared = install::ensure(&net, &core, &version_id, &env, existing, |done, total| {
         let pct = done.saturating_mul(100) / total.max(1);
         if total > 0 && last.swap(pct, std::sync::atomic::Ordering::Relaxed) != pct {
@@ -103,20 +121,6 @@ async fn main() -> Result<()> {
     .await
     .with_context(|| format!("{version_id} kurulamadı"))?;
     eprintln!("\rhazır: {} ({} ms)            ", prepared.version.id, started.elapsed().as_millis());
-    let java = match o.java.clone() {
-        Some(j) => j,
-        None => {
-            let component = prepared
-                .version
-                .java_version
-                .as_ref()
-                .map_or(vulu_launch::java::LEGACY_COMPONENT.to_string(), |j| j.component.clone());
-            let t = std::time::Instant::now();
-            let j = vulu_launch::java::ensure(&net, &core, &component, &env, existing).await?;
-            eprintln!("java: {component} → {} ({} ms)", j.display(), t.elapsed().as_millis());
-            j
-        }
-    };
     if o.cmd == "install" {
         return Ok(());
     }

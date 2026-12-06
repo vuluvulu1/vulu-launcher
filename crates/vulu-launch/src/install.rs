@@ -152,12 +152,31 @@ pub async fn ensure(
     }
 
     net.download_all_with(items, 16, existing, progress).await?;
+    copy_launch_jar(core, &v)?;
 
     let natives = natives_extract_dir(core, &v);
     for l in libs.iter().filter(|l| l.native) {
         crate::natives::extract(&lib_dir.join(&l.path), &natives, &l.exclude)?;
     }
     Ok(Prepared { version: v, libs })
+}
+
+/// Mod yükleyicide ebeveynin jar'ı `versions/<id>/<id>.jar` olarak kopyalanır (boyutu tutuyorsa dokunulmaz).
+fn copy_launch_jar(core: &Path, v: &Version) -> Result<()> {
+    let (src, dst) = (crate::args::client_jar(core, v), crate::args::launch_jar(core, v));
+    if src == dst {
+        return Ok(());
+    }
+    let src_len = std::fs::metadata(&src).map_err(|e| io(&src, e))?.len();
+    if std::fs::metadata(&dst).is_ok_and(|m| m.len() == src_len) {
+        return Ok(());
+    }
+    if let Some(dir) = dst.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
+    }
+    let tmp = dst.with_extension("jar.part");
+    std::fs::copy(&src, &tmp).map_err(|e| io(&tmp, e))?;
+    std::fs::rename(&tmp, &dst).map_err(|e| io(&dst, e))
 }
 
 /// Zip'in sonundaki "end of central directory" kaydı var mı (yarım inmiş jar'ı yakalar; C# `IsCompleteZip`).
