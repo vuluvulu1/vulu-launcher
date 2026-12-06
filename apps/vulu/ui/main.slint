@@ -2,7 +2,8 @@ import { Theme } from "theme.slint";
 import { LoginCard } from "login.slint";
 import { HomeScreen, InstanceRow } from "home.slint";
 import { Modal } from "modal.slint";
-export { Theme, InstanceRow }
+import { SplashWindow } from "splash.slint";
+export { Theme, InstanceRow, SplashWindow }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -27,6 +28,10 @@ export component MainWindow inherits Window {
     in property <float> play-progress: -1;
     /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu
     in-out property <int> modal;
+    /// pencere gösterilince true: içerik aşağıdan kayarak belirir
+    in property <bool> entered: true;
+    /// kurulum bitti: parçacık patlaması (Rust bir süre sonra sıfırlar)
+    in property <bool> celebrate;
 
     callback login(string, string);
     callback register();
@@ -45,7 +50,10 @@ export component MainWindow inherits Window {
         Text { text: "Bağlanıyor…"; color: Theme.muted; font-size: 14px; }
     }
     login := LoginCard {
-        opacity: root.screen == 1 ? 1 : 0;
+        opacity: root.screen == 1 && root.entered ? 1 : 0;
+        // girişten ana ekrana geçerken kart küçülüp söner
+        transform-scale: root.screen == 1 ? 1 : 0.92;
+        animate transform-scale { duration: Theme.slow; easing: ease-in; }
         visible: self.opacity > 0.01;
         animate opacity { duration: Theme.slow; }
         error: root.login-error; busy: root.login-busy;
@@ -53,8 +61,8 @@ export component MainWindow inherits Window {
         register => { root.register(); }
     }
     home := HomeScreen {
-        y: root.screen == 2 ? 0 : 24px;
-        opacity: root.screen == 2 ? 1 : 0;
+        y: root.screen == 2 && root.entered ? 0 : 24px;
+        opacity: root.screen == 2 && root.entered ? 1 : 0;
         visible: self.opacity > 0.01;
         animate opacity { duration: Theme.slow; }
         animate y { duration: Theme.slow; easing: ease-out; }
@@ -64,6 +72,24 @@ export component MainWindow inherits Window {
         play => { root.play(); }
         select(i) => { root.select(i); }
         open-modal(m) => { root.open-modal(m); }
+    }
+
+    // kutlama: merkezden dağılan kiremit/mürekkep parçacıkları
+    for i in 18: Rectangle {
+        property <angle> dir: i * 20deg + 7deg;
+        property <length> dist: root.celebrate ? (90px + Math.mod(i * 37, 70) * 1px) : 0px;
+        width: Math.mod(i, 3) == 0 ? 10px : 7px; height: self.width;
+        border-radius: Math.mod(i, 2) == 0 ? self.width / 2 : 1px;
+        background: Math.mod(i, 3) == 0 ? Theme.accent : Math.mod(i, 3) == 1 ? Theme.ink : #c98b3a;
+        x: root.width / 2 + self.dist * cos(self.dir) - self.width / 2;
+        y: root.height / 2 - 10px + self.dist * sin(self.dir) - self.height / 2 + (root.celebrate ? 30px : 0px);
+        transform-rotation: root.celebrate ? 260deg : 0deg;
+        // görünür başlar, dağılırken söner
+        opacity: root.celebrate ? 0 : 1;
+        animate opacity { duration: 500ms; delay: 450ms; }
+        animate x, y { duration: 900ms; easing: cubic-bezier(0.1, 0.9, 0.3, 1); }
+        animate transform-rotation { duration: 900ms; }
+        visible: root.celebrate;
     }
 
     keys := FocusScope {

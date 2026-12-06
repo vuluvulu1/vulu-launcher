@@ -6,6 +6,7 @@
 mod controller;
 mod logging;
 mod single;
+mod splash;
 #[allow(dead_code)]
 mod state;
 mod ui;
@@ -26,6 +27,8 @@ slint::include_modules!();
 thread_local! {
     /// Arayüz durumu; yalnız olay döngüsü iş parçacığında.
     static HOME: RefCell<Home> = RefCell::new(Home::default());
+    /// Çekirdeğin ilk cevabı (açılış penceresinin devri için).
+    static READY: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
 fn main() -> anyhow::Result<()> {
@@ -54,6 +57,21 @@ fn main() -> anyhow::Result<()> {
 
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
 
+    // Açılış penceresi önce: harfler düşerken çekirdek hazırlanır
+    let splash = SplashWindow::new()?;
+    if cfg!(windows) {
+        splash.global::<Theme>().set_serif("Georgia".into());
+    }
+    splash.show()?;
+    {
+        let sw = splash.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(16), move || {
+            if let Some(s) = sw.upgrade() {
+                s.set_started(true);
+            }
+        });
+    }
+
     let ui = MainWindow::new()?;
     *shown.lock().unwrap() = Some(ui.as_weak());
     ui.set_version(vulu_core::VERSION.into());
@@ -72,6 +90,11 @@ fn main() -> anyhow::Result<()> {
         let autoplay = autoplay.clone();
         let tx = tx_for_sink.clone();
         let _ = slint::invoke_from_event_loop(move || {
+            READY.with(|r| {
+                if r.get().is_none() {
+                    r.set(Some(started.elapsed()));
+                }
+            });
             HOME.with(|h| {
                 h.borrow_mut().apply(u);
                 if !h.borrow().instances.is_empty() && autoplay.swap(false, std::sync::atomic::Ordering::SeqCst) {
@@ -83,6 +106,15 @@ fn main() -> anyhow::Result<()> {
                 if let Some(ui) = w.upgrade() {
                     ui.set_login_busy(false);
                     ui::render(&ui, &h.borrow());
+                    if std::mem::take(&mut h.borrow_mut().celebrate) {
+                        ui.set_celebrate(true);
+                        let w2 = w.clone();
+                        slint::Timer::single_shot(Duration::from_millis(1400), move || {
+                            if let Some(ui) = w2.upgrade() {
+                                ui.set_celebrate(false);
+                            }
+                        });
+                    }
                 }
             });
         });
@@ -147,7 +179,40 @@ fn main() -> anyhow::Result<()> {
     });
 
     startup_probe(&ui, started);
-    ui.run()?;
+    // Devir: çekirdek hazır olunca (en az MIN_SPLASH, en geç MAX_SPLASH) açılış söner, ana pencere kayarak gelir
+    let handoff = slint::Timer::default();
+    {
+        let sw = splash.as_weak();
+        let uw = ui.as_weak();
+        let mut leaving = false;
+        handoff.start(slint::TimerMode::Repeated, Duration::from_millis(40), move || {
+            if leaving || !splash::should_leave(started.elapsed(), READY.with(|r| r.get())) {
+                return;
+            }
+            leaving = true;
+            if let Some(s) = sw.upgrade() {
+                s.set_leaving(true);
+            }
+            let (sw, uw) = (sw.clone(), uw.clone());
+            slint::Timer::single_shot(splash::EXIT_ANIM, move || {
+                if let Some(ui) = uw.upgrade() {
+                    ui.set_entered(false);
+                    let _ = ui.show();
+                    let uw2 = uw.clone();
+                    slint::Timer::single_shot(Duration::from_millis(30), move || {
+                        if let Some(ui) = uw2.upgrade() {
+                            ui.set_entered(true);
+                        }
+                    });
+                }
+                // ana pencere görünür olduktan sonra gizlenir (olay döngüsü pencere kalmayınca kapanır)
+                if let Some(s) = sw.upgrade() {
+                    let _ = s.hide();
+                }
+            });
+        });
+    }
+    slint::run_event_loop()?;
     drop(rt);
     Ok(())
 }

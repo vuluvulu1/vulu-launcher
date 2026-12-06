@@ -1,0 +1,76 @@
+import { Theme } from "theme.slint";
+
+/// Tek harf: yukarıdan düşer, zıplar, hafifçe döner.
+component Letter inherits Text {
+    in property <bool> go;
+    in property <int> index;
+    font-family: Theme.serif;
+    font-size: 84px;
+    color: Theme.ink;
+    y: root.go ? 0px : -260px;
+    opacity: root.go ? 1 : 0;
+    transform-rotation: root.go ? 0deg : (Math.mod(root.index, 2) == 0 ? -40deg : 35deg);
+    animate y { duration: 720ms; delay: root.index * 110ms; easing: ease-out-bounce; }
+    animate opacity { duration: 200ms; delay: root.index * 110ms; }
+    animate transform-rotation { duration: 820ms; delay: root.index * 110ms; easing: cubic-bezier(0.2, 1.6, 0.4, 1); }
+}
+
+export component SplashWindow inherits Window {
+    title: "vulu";
+    no-frame: true;
+    width: 360px; height: 360px;
+    background: transparent;
+    /// gösterildikten hemen sonra true: harfler düşer
+    in property <bool> started;
+    /// çıkış: büyüyüp söner
+    in property <bool> leaving;
+
+    disc := Rectangle {
+        width: root.leaving ? 520px : root.started ? 300px : 40px;
+        height: self.width;
+        x: (root.width - self.width) / 2; y: (root.height - self.height) / 2;
+        border-radius: self.width / 2;
+        background: Theme.paper;
+        opacity: root.leaving ? 0 : 1;
+        drop-shadow-blur: 30px; drop-shadow-color: #00000055;
+        animate width { duration: root.leaving ? 380ms : 520ms; easing: root.leaving ? ease-in : cubic-bezier(0.2, 1.5, 0.4, 1); }
+        animate opacity { duration: 380ms; easing: ease-in; }
+    }
+    // dönen parıltı halkası
+    ring := Rectangle {
+        width: 236px; height: 236px;
+        x: (root.width - self.width) / 2; y: (root.height - self.height) / 2;
+        border-radius: 118px;
+        border-width: 3px;
+        border-color: Theme.accent.with-alpha(root.started && !root.leaving ? 0.85 : 0);
+        animate border-color { duration: 600ms; delay: 450ms; }
+    }
+    sweep := Rectangle {
+        property <angle> spin: root.started ? 720deg : 0deg;
+        animate spin { duration: 2400ms; easing: ease-in-out; }
+        width: 14px; height: 14px; border-radius: 7px;
+        background: Theme.accent;
+        opacity: root.started && !root.leaving ? 1 : 0;
+        animate opacity { duration: 300ms; delay: 450ms; }
+        x: root.width / 2 + 118px * cos(self.spin - 90deg) - 7px;
+        y: root.height / 2 + 118px * sin(self.spin - 90deg) - 7px;
+    }
+    word := HorizontalLayout {
+        alignment: center;
+        y: (root.height - 110px) / 2;
+        height: 110px;
+        opacity: root.leaving ? 0 : 1;
+        animate opacity { duration: 250ms; }
+        Letter { text: "v"; index: 0; go: root.started; }
+        Letter { text: "u"; index: 1; go: root.started; }
+        Letter { text: "l"; index: 2; go: root.started; }
+        Letter { text: "u"; index: 3; go: root.started; }
+    }
+    Text {
+        y: root.height / 2 + 62px; width: root.width; horizontal-alignment: center;
+        text: "oyuna hazırlanıyor";
+        color: Theme.muted; font-size: 12px; letter-spacing: 2px;
+        opacity: root.started && !root.leaving ? 1 : 0;
+        animate opacity { duration: 500ms; delay: 700ms; }
+    }
+}
