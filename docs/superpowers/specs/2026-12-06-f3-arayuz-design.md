@@ -63,8 +63,15 @@ sunucudan gelen Türkçe mesaj. Başarıda kart ana ekrana animasyonla dönüş�
   "Güncelle ve oyna" / "Şimdilik oyna".
 - Elle indirilecek dosya varsa (`pendingManual`) Oyna önce bir katman açar: her dosya için ad, "Tarayıcıda aç", hepsi
   için "Yerine koydum, denetle" (sha1 ile; F2 `manual_in_place`). Hepsi tamamsa oyun açılır.
-- Çevrimdışı: ağ yok ama keyring'de hesap varsa üstte ince "Çevrimdışı" şeridi; Oyna skinsiz çevrimdışı oturumla açar.
-  Paket ekleme/güncelleme kapalı.
+- Çevrimdışı: ağ yok ama keyring'de hesap varsa üstte ince "Çevrimdışı" şeridi; paket ekleme/güncelleme kapalı.
+  **Yalnız Minecraft sahipliği doğrulanmış hesap çevrimdışı oynar** (kullanıcı kararı 2026-12-06, C# kuralı:
+  Minecraft'a sahip olmayan biri çevrimdışı oynayamasın). Her çevrimiçi açılışta `GET /users/me` okunur;
+  `minecraft.uuid` varsa bu bilgi hesap adıyla `ui-state.json`'a yazılır, yoksa silinir. Ağ yokken bilgi varsa Oyna
+  skinsiz çevrimdışı oturumla açar; yoksa düğme kapalı, altında "Çevrimdışı oynamak için Minecraft sahipliği doğrulanmış
+  olmalı. İnternete bağlanınca tekrar dene." Hiç çevrimiçi açılış olmadıysa bilgi yoktur (kapalı).
+- Sunucu oyun oturumunda `ownership-required` (403) dönerse oyun açılmaz; sunucunun "Ayarlar → Hesap" diyen metni yerine
+  launcher kendi metnini gösterir: "Bu sunucuda oynamak için Minecraft hesabının vulu hesabına bağlı olması gerekiyor."
+  (Rust launcher'da Microsoft bağlama yok; bağlama eski launcher'dan yapılmış hesaplar geçer.)
 
 ### Katmanlar (aynı pencerede; arka plan kararır, kart büyüyerek belirir; Esc ve dışa tıklama kapatır)
 - **Paket ekle:** üç kart: vulu Packs (liste: ad, sürüm, yükleyici, içerik sayısı, kurulu/güncel durumu; Kur düğmesi,
