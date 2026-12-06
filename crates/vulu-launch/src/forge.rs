@@ -120,19 +120,57 @@ fn lib_path(coord: &str, lib_dir: &Path) -> Result<String> {
     Ok(lib_dir.join(rel).to_string_lossy().into_owned())
 }
 
-/// Kurucuyu kurar (işaret varsa hiçbir şey yapmaz) ve sürüm kimliğini döner. `java`: processor'ları çalıştıracak Java.
-pub async fn install(net: &Net, core: &Path, flavor: Flavor, mc: &str, v: &str, java: &Path, env: &Env) -> Result<String> {
+/// İşaret: ilk satır yükleyici adı, sonrakiler processor çıktıları (kütüphane klasörüne göre). Çıktılar sürüm JSON'unun
+/// kütüphane listesinde olmadığı için `install::ensure` onları denetlemez; işaret denetler.
+fn marker_text(flavor: Flavor, outputs: &[String]) -> String {
+    let mut t = flavor.name().to_string();
+    for o in outputs {
+        t.push('\n');
+        t.push_str(o);
+    }
+    t
+}
+
+/// İşaret bu yükleyiciye ait mi ve kaydedilen bütün çıktılar yerinde mi (jar/zip ise sağlam mı).
+fn marker_ok(text: &str, flavor: Flavor, lib_dir: &Path) -> bool {
+    let mut lines = text.lines();
+    if lines.next().map(str::trim) != Some(flavor.name()) {
+        return false;
+    }
+    lines.filter(|l| !l.trim().is_empty()).all(|rel| {
+        let p = lib_dir.join(rel.trim());
+        let is_zip = p.extension().is_some_and(|e| e == "jar" || e == "zip");
+        if is_zip { crate::install::is_complete_zip(&p) } else { p.is_file() }
+    })
+}
+
+/// Kurucuyu kurar ve sürüm kimliğini döner. `java`: processor'ları çalıştıracak Java.
+/// `Existing::Size` (açılış): işaret tutuyorsa hiçbir şey yapılmaz. `Existing::Hash` ("Dosyaları doğrula"): kurucu baştan çalışır.
+#[allow(clippy::too_many_arguments)]
+pub async fn install(net: &Net, core: &Path, flavor: Flavor, mc: &str, v: &str, java: &Path, env: &Env, existing: Existing) -> Result<String> {
     let id = version_id(flavor, mc, v);
     let ver_dir = core.join("versions").join(&id);
     let json_path = ver_dir.join(format!("{id}.json"));
     let marker = ver_dir.join(INSTALLED_MARKER);
+    let lib_dir = core.join("libraries");
     // İşaret yükleyici adını tutar: 1.20.1'de Forge ve NeoForge aynı kimliği kullanabilir
-    if json_path.exists() && std::fs::read_to_string(&marker).is_ok_and(|m| m.trim() == flavor.name()) {
+    if existing == Existing::Size
+        && json_path.exists()
+        && std::fs::read_to_string(&marker).is_ok_and(|m| marker_ok(&m, flavor, &lib_dir))
+    {
         return Ok(id);
     }
 
-    // Vanilla ebeveyn (MINECRAFT_JAR processor'lara girdi)
-    crate::install::ensure(net, core, mc, env, Existing::Size, |_, _| {}).await?;
+    // Vanilla ebeveyn (MINECRAFT_JAR processor'lara girdi). Çıktı sha1'i bozuk girdiyi yakalayamadığı için (zlib-ng, aşağıda)
+    // istemci jar'ının sha1'i burada denetlenir; tutmazsa silinip yeniden indirilir.
+    let base = crate::install::ensure(net, core, mc, env, existing, |_, _| {}).await?;
+    let mc_jar = core.join("versions").join(mc).join(format!("{mc}.jar"));
+    if let Some(want) = base.version.downloads.get("client").and_then(|c| c.sha1.clone())
+        && !sha1_of(&mc_jar).is_some_and(|a| a.eq_ignore_ascii_case(&want))
+    {
+        let _ = std::fs::remove_file(&mc_jar);
+        crate::install::ensure(net, core, mc, env, Existing::Hash, |_, _| {}).await?;
+    }
 
     // Geçici dosyalar oyun klasörünün yanında (sistem geçici klasörü dolu ya da tmpfs olabilir)
     std::fs::create_dir_all(core).map_err(|e| io(core, e))?;
@@ -152,7 +190,6 @@ pub async fn install(net: &Net, core: &Path, flavor: Flavor, mc: &str, v: &str, 
         return Err(Error::Other(format!("beklenmeyen sürüm kimliği: {} (beklenen {id})", version.id)));
     }
 
-    let lib_dir = core.join("libraries");
     extract_maven(&mut zip, &lib_dir, &installer)?;
 
     net.download_all(downloads(&profile.libraries, &version.libraries, env, &lib_dir), 16, |_, _| {}).await?;
@@ -164,10 +201,15 @@ pub async fn install(net: &Net, core: &Path, flavor: Flavor, mc: &str, v: &str, 
     vars.insert("ROOT".to_string(), core.to_string_lossy().into_owned());
     vars.insert("INSTALLER".to_string(), installer.to_string_lossy().into_owned());
     vars.insert("LIBRARY_DIR".to_string(), lib_dir.to_string_lossy().into_owned());
-    let mc_jar = core.join("versions").join(mc).join(format!("{mc}.jar"));
     vars.insert("MINECRAFT_JAR".to_string(), mc_jar.to_string_lossy().into_owned());
+    let mut artifacts = Vec::new();
     for (key, val) in &profile.data {
         let c = &val.client;
+        if let Some(coord) = c.strip_prefix('[').and_then(|a| a.strip_suffix(']'))
+            && let Some(rel) = maven_path(coord)
+        {
+            artifacts.push(rel);
+        }
         let resolved = if let Some(entry) = c.strip_prefix('/') {
             // Kurucunun içindeki dosya (ör. /data/client.lzma) geçici klasöre açılır
             let out = tmp.path().join(entry);
@@ -189,7 +231,9 @@ pub async fn install(net: &Net, core: &Path, flavor: Flavor, mc: &str, v: &str, 
 
     std::fs::create_dir_all(&ver_dir).map_err(|e| io(&ver_dir, e))?;
     std::fs::write(&json_path, &version_bytes).map_err(|e| io(&json_path, e))?;
-    std::fs::write(&marker, flavor.name()).map_err(|e| io(&marker, e))?;
+    // İstemcide üretilen çıktılar (sunucu tarafı olanlar hiç oluşmaz, kaydedilmez)
+    let outputs: Vec<String> = artifacts.into_iter().filter(|rel| lib_dir.join(rel).is_file()).collect();
+    std::fs::write(&marker, marker_text(flavor, &outputs)).map_err(|e| io(&marker, e))?;
     Ok(id)
 }
 
@@ -380,6 +424,25 @@ mod tests {
         let half = dir.path().join("half.jar");
         std::fs::write(&half, &std::fs::read(&jar).unwrap()[..10]).unwrap();
         assert!(check_outputs(&[(half, "x".into())]).is_err());
+    }
+
+    #[test]
+    fn marker_requires_flavor_and_every_recorded_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path();
+        std::fs::create_dir_all(lib.join("net/x")).unwrap();
+        std::fs::write(lib.join("net/x/mappings.txt"), b"m").unwrap();
+        let text = marker_text(Flavor::Forge, &["net/x/mappings.txt".to_string()]);
+        assert!(marker_ok(&text, Flavor::Forge, lib));
+        // 1.20.1'de aynı kimlik: NeoForge işareti Forge'u karşılamaz
+        assert!(!marker_ok(&text, Flavor::NeoForge, lib));
+        // çıktı silinmişse (antivirüs, temizlik) yeniden kurulmalı
+        std::fs::remove_file(lib.join("net/x/mappings.txt")).unwrap();
+        assert!(!marker_ok(&text, Flavor::Forge, lib));
+        // yarım jar da kabul edilmez
+        let t2 = marker_text(Flavor::Forge, &["net/x/client.jar".to_string()]);
+        std::fs::write(lib.join("net/x/client.jar"), b"PK").unwrap();
+        assert!(!marker_ok(&t2, Flavor::Forge, lib));
     }
 
     #[test]

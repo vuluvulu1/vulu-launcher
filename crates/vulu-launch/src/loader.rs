@@ -68,6 +68,11 @@ struct LoaderInfo {
     stable: Option<bool>,
 }
 
+/// Kurulu profil okunabiliyor ve kimliği doğru mu (yarım yazılmış dosya yeniden indirilir).
+fn profile_ok(path: &Path, id: &str) -> bool {
+    std::fs::read_to_string(path).ok().and_then(|t| crate::Version::from_json(&t).ok()).is_some_and(|v| v.id == id)
+}
+
 /// Bu MC sürümü için en yeni kararlı yükleyici (Fabric: `stable`, Quilt: sürüm adında `-` yok).
 pub async fn latest_stable(net: &Net, loader: Loader, mc: &str) -> Result<String> {
     let meta = loader.meta().ok_or_else(|| Error::Other(format!("{loader:?}: liste yok")))?;
@@ -89,13 +94,23 @@ fn pick_latest_stable(list: Vec<LoaderInfo>) -> Option<String> {
 
 /// Yükleyici profilini kurar (varsa ağa çıkmaz) ve başlatılacak sürüm kimliğini döner.
 /// `java` yalnız Forge/NeoForge kurucusunun adımları için kullanılır.
-pub async fn install(net: &Net, core: &Path, loader: Loader, mc: &str, loader_version: &str, java: &Path, env: &crate::Env) -> Result<String> {
+#[allow(clippy::too_many_arguments)]
+pub async fn install(
+    net: &Net,
+    core: &Path,
+    loader: Loader,
+    mc: &str,
+    loader_version: &str,
+    java: &Path,
+    env: &crate::Env,
+    existing: vulu_net::Existing,
+) -> Result<String> {
     match loader {
         Loader::Vanilla => Ok(mc.to_string()),
         Loader::Fabric | Loader::Quilt => {
             let id = version_id(loader, mc, loader_version);
             let path = core.join("versions").join(&id).join(format!("{id}.json"));
-            if path.exists() {
+            if profile_ok(&path, &id) {
                 return Ok(id);
             }
             let url = profile_url(loader, mc, loader_version).expect("fabric/quilt meta");
@@ -106,11 +121,14 @@ pub async fn install(net: &Net, core: &Path, loader: Loader, mc: &str, loader_ve
             }
             let dir = path.parent().expect("sürüm klasörü");
             std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
-            std::fs::write(&path, &bytes).map_err(|e| io(&path, e))?;
+            // .part → yeniden adlandırma: yarıda kesilen yazma bozuk profil bırakmaz
+            let tmp = path.with_extension("json.part");
+            std::fs::write(&tmp, &bytes).map_err(|e| io(&tmp, e))?;
+            std::fs::rename(&tmp, &path).map_err(|e| io(&path, e))?;
             Ok(id)
         }
-        Loader::Forge => crate::forge::install(net, core, crate::forge::Flavor::Forge, mc, loader_version, java, env).await,
-        Loader::NeoForge => crate::forge::install(net, core, crate::forge::Flavor::NeoForge, mc, loader_version, java, env).await,
+        Loader::Forge => crate::forge::install(net, core, crate::forge::Flavor::Forge, mc, loader_version, java, env, existing).await,
+        Loader::NeoForge => crate::forge::install(net, core, crate::forge::Flavor::NeoForge, mc, loader_version, java, env, existing).await,
     }
 }
 
@@ -144,6 +162,18 @@ mod tests {
         // Fabric: stable bayrağına uyulur
         let f = list(&[("0.21.0", Some(false)), ("0.20.1", Some(true)), ("0.20.0", Some(true))]);
         assert_eq!(pick_latest_stable(f).as_deref(), Some("0.20.1"));
+    }
+
+    #[test]
+    fn truncated_profile_is_not_trusted() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("fabric-loader-0.20.1-26.3.json");
+        assert!(!profile_ok(&p, "fabric-loader-0.20.1-26.3"));
+        let full = std::fs::read_to_string(format!("{}/tests/fixtures/fabric-loader-0.20.1-26.3.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        std::fs::write(&p, &full[..full.len() / 2]).unwrap();
+        assert!(!profile_ok(&p, "fabric-loader-0.20.1-26.3"));
+        std::fs::write(&p, &full).unwrap();
+        assert!(profile_ok(&p, "fabric-loader-0.20.1-26.3"));
     }
 
     #[test]

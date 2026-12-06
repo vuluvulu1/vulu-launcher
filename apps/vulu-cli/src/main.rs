@@ -104,7 +104,7 @@ async fn main() -> Result<()> {
                 None => vulu_launch::loader::latest_stable(&net, loader, &mc).await?,
             };
             let t = std::time::Instant::now();
-            let id = vulu_launch::loader::install(&net, &core, loader, &mc, &ver, &java, &env)
+            let id = vulu_launch::loader::install(&net, &core, loader, &mc, &ver, &java, &env, existing)
                 .await
                 .with_context(|| format!("{name} {ver} kurulamadı"))?;
             eprintln!("yükleyici: {id} ({} ms)", t.elapsed().as_millis());
