@@ -2,6 +2,16 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ui_state_and_logs_live_in_data() {
+        let p = super::Paths::under(std::path::Path::new("/k"));
+        assert_eq!(p.ui_state(), std::path::Path::new("/k/ui-state.json"));
+        assert_eq!(p.logs(), std::path::Path::new("/k/logs"));
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
     /// Kullanıcı verisi: settings.json, server-address.txt, logolar.
@@ -40,6 +50,12 @@ impl Paths {
     }
     pub fn settings(&self) -> PathBuf {
         self.data.join("settings.json")
+    }
+    pub fn ui_state(&self) -> PathBuf {
+        self.data.join("ui-state.json")
+    }
+    pub fn logs(&self) -> PathBuf {
+        self.data.join("logs")
     }
     pub fn server_address(&self) -> PathBuf {
         self.data.join("server-address.txt")

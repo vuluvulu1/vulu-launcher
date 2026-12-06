@@ -7,6 +7,7 @@ pub mod pack_options;
 pub mod packs;
 pub mod paths;
 pub mod settings;
+pub mod ui_state;
 
 pub use instances::{InstanceMeta, InstanceStore};
 pub use paths::Paths;
