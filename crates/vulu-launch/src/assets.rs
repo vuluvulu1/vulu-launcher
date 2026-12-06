@@ -42,7 +42,7 @@ pub fn objects(index: &AssetIndex, assets_dir: &Path) -> Vec<DownloadItem> {
         .filter(|o| seen.insert(o.hash.clone()))
         .map(|o| {
             let hh = &o.hash[..2.min(o.hash.len())];
-            DownloadItem {
+            DownloadItem { sha512: None,
                 url: format!("{RESOURCES_URL}{hh}/{}", o.hash),
                 path: assets_dir.join("objects").join(hh).join(&o.hash),
                 sha1: Some(o.hash.clone()),

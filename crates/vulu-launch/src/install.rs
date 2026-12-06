@@ -53,7 +53,7 @@ async fn version_json(net: &Net, core: &Path, id: &str) -> Result<Version> {
     }
     let m = manifest(net, core, id).await?;
     let entry = m.find(id).ok_or_else(|| Error::UnknownVersion(id.to_string()))?;
-    let item = DownloadItem { url: entry.url.clone(), path: path.clone(), sha1: Some(entry.sha1.clone()), size: None };
+    let item = DownloadItem { sha512: None, url: entry.url.clone(), path: path.clone(), sha1: Some(entry.sha1.clone()), size: None };
     net.download_all(vec![item], 1, |_, _| {}).await?;
     read_json(&path)
 }
@@ -104,7 +104,7 @@ pub async fn ensure(
     // İstemci jar'ı (mod yükleyicide ebeveynin jar'ı)
     let jar_id = v.jar_id().to_string();
     if let Some(client) = v.downloads.get("client") {
-        items.push(DownloadItem {
+        items.push(DownloadItem { sha512: None,
             url: client.url.clone(),
             path: crate::args::client_jar(core, &v),
             sha1: client.sha1.clone(),
@@ -121,7 +121,7 @@ pub async fn ensure(
             let _ = std::fs::remove_file(&path);
         }
         match &l.url {
-            Some(url) => items.push(DownloadItem { url: url.clone(), path, sha1: l.sha1.clone(), size: l.size }),
+            Some(url) => items.push(DownloadItem { sha512: None, url: url.clone(), path, sha1: l.sha1.clone(), size: l.size }),
             // Adresi olmayan kütüphane (ör. Forge'un yerelde ürettikleri): var olmalı
             None if !path.exists() => return Err(Error::Other(format!("kütüphane eksik ve indirilemiyor: {}", l.path))),
             None => {}
@@ -129,7 +129,7 @@ pub async fn ensure(
     }
 
     if let Some(log) = v.logging.as_ref().and_then(|l| l.client.as_ref()) {
-        items.push(DownloadItem {
+        items.push(DownloadItem { sha512: None,
             url: log.file.url.clone(),
             path: assets_dir.join("log_configs").join(&log.file.id),
             sha1: Some(log.file.sha1.clone()),
@@ -140,7 +140,7 @@ pub async fn ensure(
     if let Some(ai) = &v.asset_index {
         let index_path = assets_dir.join("indexes").join(format!("{}.json", ai.id));
         net.download_all_with(
-            vec![DownloadItem { url: ai.url.clone(), path: index_path.clone(), sha1: Some(ai.sha1.clone()), size: ai.size }],
+            vec![DownloadItem { sha512: None, url: ai.url.clone(), path: index_path.clone(), sha1: Some(ai.sha1.clone()), size: ai.size }],
             1,
             existing,
             |_, _| {},

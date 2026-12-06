@@ -246,7 +246,7 @@ fn downloads(profile_libs: &[Library], version_libs: &[Library], env: &Env, lib_
         .into_iter()
         .chain(library::all_files(version_libs, env))
         .filter(|l| seen.insert(l.path.clone()))
-        .filter_map(|l| Some(DownloadItem { url: l.url?, path: lib_dir.join(&l.path), sha1: l.sha1, size: l.size }))
+        .filter_map(|l| Some(DownloadItem { sha512: None, url: l.url?, path: lib_dir.join(&l.path), sha1: l.sha1, size: l.size }))
         .collect()
 }
 

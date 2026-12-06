@@ -141,14 +141,14 @@ pub async fn ensure(net: &Net, core: &Path, component: &str, env: &Env, existing
     let mut to_unpack = Vec::new();
     for (rel, raw, lzma, _) in &plan.files {
         let path = dir.join(rel);
-        let ok = DownloadItem { url: raw.url.clone(), path: path.clone(), sha1: Some(raw.sha1.clone()), size: Some(raw.size) };
+        let ok = DownloadItem { sha512: None, url: raw.url.clone(), path: path.clone(), sha1: Some(raw.sha1.clone()), size: Some(raw.size) };
         if file_matches(&ok, existing) {
             continue;
         }
         match lzma {
             Some(l) => {
                 let packed = with_suffix(&path, ".lzma");
-                downloads.push(DownloadItem { url: l.url.clone(), path: packed.clone(), sha1: Some(l.sha1.clone()), size: Some(l.size) });
+                downloads.push(DownloadItem { sha512: None, url: l.url.clone(), path: packed.clone(), sha1: Some(l.sha1.clone()), size: Some(l.size) });
                 to_unpack.push((packed, path, raw.clone()));
             }
             None => downloads.push(ok),

@@ -10,6 +10,8 @@ pub struct DownloadItem {
     pub path: PathBuf,
     pub sha1: Option<String>,
     pub size: Option<u64>,
+    /// Paket dosyaları için (sha1 yoksa doğrulanır).
+    pub sha512: Option<String>,
 }
 
 /// Var olan dosya nasıl denetlensin. İndirilen dosya her durumda tam doğrulanır.
@@ -68,7 +70,7 @@ impl Net {
         }
         let part = part_path(&item.path);
         let result: Result<()> = async {
-            let resp = self.client().get(&item.url).send().await?.error_for_status()?;
+            let resp = self.send(crate::Request::get(&item.url)).await?.error_for_status()?;
             let mut file = tokio::fs::File::create(&part).await.map_err(|e| io_err(&part, e))?;
             let mut hasher = Sha1::new();
             let mut len = 0u64;
@@ -185,7 +187,7 @@ mod tests {
         let (url, _) = serve(b"merhaba vulu").await;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a/b.txt");
-        let item = DownloadItem { url, path: path.clone(), sha1: Some(sha1_hex(b"merhaba vulu")), size: Some(12) };
+        let item = DownloadItem { sha512: None, url, path: path.clone(), sha1: Some(sha1_hex(b"merhaba vulu")), size: Some(12) };
         Net::new().unwrap().download_all(vec![item], 4, |_, _| {}).await.unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"merhaba vulu");
     }
@@ -195,7 +197,7 @@ mod tests {
         let (url, _) = serve(b"bozuk").await;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("x.jar");
-        let item = DownloadItem { url, path: path.clone(), sha1: Some(sha1_hex(b"beklenen")), size: None };
+        let item = DownloadItem { sha512: None, url, path: path.clone(), sha1: Some(sha1_hex(b"beklenen")), size: None };
         let err = Net::new().unwrap().download_all(vec![item], 4, |_, _| {}).await.unwrap_err();
         assert!(matches!(err, crate::Error::Hash { .. }), "{err}");
         assert!(!path.exists());
@@ -208,7 +210,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("d.bin");
         std::fs::write(&path, b"eski").unwrap();
-        let item = DownloadItem { url, path: path.clone(), sha1: Some(sha1_hex(b"yeni")), size: Some(4) };
+        let item = DownloadItem { sha512: None, url, path: path.clone(), sha1: Some(sha1_hex(b"yeni")), size: Some(4) };
         Net::new().unwrap().download_all_with(vec![item.clone()], 4, Existing::Size, |_, _| {}).await.unwrap();
         assert_eq!(hits.load(Ordering::SeqCst), 0);
         Net::new().unwrap().download_all(vec![item], 4, |_, _| {}).await.unwrap();
@@ -221,7 +223,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("c.bin");
         std::fs::write(&path, b"ayni").unwrap();
-        let item = DownloadItem { url, path, sha1: Some(sha1_hex(b"ayni")), size: Some(4) };
+        let item = DownloadItem { sha512: None, url, path, sha1: Some(sha1_hex(b"ayni")), size: Some(4) };
         Net::new().unwrap().download_all(vec![item], 4, |_, _| {}).await.unwrap();
         assert_eq!(hits.load(Ordering::SeqCst), 0);
     }
