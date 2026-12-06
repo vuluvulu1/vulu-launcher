@@ -6,3 +6,15 @@ license.workspace = true
 publish = false
 
 [dependencies]
+reqwest.workspace = true
+rustls.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+bytes.workspace = true
+serde.workspace = true
+sha1.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
