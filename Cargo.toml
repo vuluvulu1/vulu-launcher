@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "apps/*", "tools/*"]
+members = ["crates/*", "apps/*", "tools/vulu-sign"]
 resolver = "3"
 
 [workspace.package]

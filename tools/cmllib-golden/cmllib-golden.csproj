@@ -1,0 +1,13 @@
+<!-- Yalnız geliştirme aracı: CmlLib'in (C# vulu Launcher 0.30.2'nin motoru) ürettiği komut satırını yazar.
+     Rust motorunun altın karşılaştırma testleri için. Dağıtılmaz. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="CmlLib.Core" Version="4.0.6" />
+  </ItemGroup>
+</Project>

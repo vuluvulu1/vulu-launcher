@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use vulu_net::{DownloadItem, Net};
+use vulu_net::{DownloadItem, Existing, Net};
 
 use crate::assets::{self, AssetIndex};
 use crate::error::{Error, Result, io};
@@ -83,7 +83,15 @@ pub fn natives_extract_dir(core: &Path, v: &Version) -> PathBuf {
 }
 
 /// Sürümü kurar (yalnız eksikler) ve başlatmaya hazır hale getirir.
-pub async fn ensure(net: &Net, core: &Path, id: &str, env: &Env, progress: impl Fn(u64, u64) + Send + Sync) -> Result<Prepared> {
+/// `existing`: var olan dosyalar için denetim (açılışta `Size`, "Dosyaları doğrula"da `Hash`).
+pub async fn ensure(
+    net: &Net,
+    core: &Path,
+    id: &str,
+    env: &Env,
+    existing: Existing,
+    progress: impl Fn(u64, u64) + Send + Sync,
+) -> Result<Prepared> {
     let v = resolve_version(net, core, id).await?;
     if v.arguments.is_none() {
         return Err(Error::LegacyUnsupported("minecraftArguments"));
@@ -127,9 +135,10 @@ pub async fn ensure(net: &Net, core: &Path, id: &str, env: &Env, progress: impl 
 
     if let Some(ai) = &v.asset_index {
         let index_path = assets_dir.join("indexes").join(format!("{}.json", ai.id));
-        net.download_all(
+        net.download_all_with(
             vec![DownloadItem { url: ai.url.clone(), path: index_path.clone(), sha1: Some(ai.sha1.clone()), size: ai.size }],
             1,
+            existing,
             |_, _| {},
         )
         .await?;
@@ -138,7 +147,7 @@ pub async fn ensure(net: &Net, core: &Path, id: &str, env: &Env, progress: impl 
         items.extend(assets::objects(&index, &assets_dir));
     }
 
-    net.download_all(items, 16, progress).await?;
+    net.download_all_with(items, 16, existing, progress).await?;
 
     let natives = natives_extract_dir(core, &v);
     for l in libs.iter().filter(|l| l.native) {

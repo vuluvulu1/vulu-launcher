@@ -12,11 +12,30 @@ pub struct DownloadItem {
     pub size: Option<u64>,
 }
 
+/// Var olan dosya nasıl denetlensin. İndirilen dosya her durumda tam doğrulanır.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Existing {
+    /// Boyut + sha1 ("Dosyaları doğrula").
+    Hash,
+    /// Yalnız varlık ve boyut (oyun açılışı; C# launcher'ın `CheckFileChecksum = false` davranışı).
+    Size,
+}
+
 impl Net {
     pub async fn download_all(
         &self,
         items: Vec<DownloadItem>,
         concurrency: usize,
+        progress: impl Fn(u64, u64) + Send + Sync,
+    ) -> Result<()> {
+        self.download_all_with(items, concurrency, Existing::Hash, progress).await
+    }
+
+    pub async fn download_all_with(
+        &self,
+        items: Vec<DownloadItem>,
+        concurrency: usize,
+        existing: Existing,
         progress: impl Fn(u64, u64) + Send + Sync,
     ) -> Result<()> {
         use futures_util::TryStreamExt;
@@ -27,7 +46,7 @@ impl Net {
         let done = &done;
         futures_util::stream::iter(items.into_iter().map(Ok))
             .try_for_each_concurrent(concurrency.max(1), |item| async move {
-                let n = self.download_one(&item).await?;
+                let n = self.download_one(&item, existing).await?;
                 progress(done.fetch_add(n, Ordering::Relaxed) + n, total);
                 Ok(())
             })
@@ -35,12 +54,12 @@ impl Net {
     }
 
     /// Tek dosya: geçerliyse atlanır; değilse `.part`'a indirilir, doğrulanır, yerine taşınır. Döner: sayılan bayt.
-    async fn download_one(&self, item: &DownloadItem) -> Result<u64> {
+    async fn download_one(&self, item: &DownloadItem, existing: Existing) -> Result<u64> {
         use futures_util::StreamExt;
         use sha1::{Digest, Sha1};
         use tokio::io::AsyncWriteExt;
 
-        if is_valid(item).await? {
+        if is_valid(item, existing).await? {
             return Ok(item.size.unwrap_or(0));
         }
         let io = |e| io_err(&item.path, e);
@@ -99,10 +118,13 @@ fn check(item: &DownloadItem, len: u64, sha1: &str) -> Result<()> {
 }
 
 /// Dosya var ve (verilmişse) boyutu + sha1'i tutuyor mu? Hash yoksa yalnız varlık ve boyut bakılır.
-async fn is_valid(item: &DownloadItem) -> Result<bool> {
+async fn is_valid(item: &DownloadItem, existing: Existing) -> Result<bool> {
     let Ok(meta) = tokio::fs::metadata(&item.path).await else { return Ok(false) };
     if item.size.is_some_and(|s| s != meta.len()) {
         return Ok(false);
+    }
+    if existing == Existing::Size {
+        return Ok(true);
     }
     let Some(expected) = item.sha1.clone() else { return Ok(true) };
     let path = item.path.clone();
@@ -178,6 +200,19 @@ mod tests {
         assert!(matches!(err, crate::Error::Hash { .. }), "{err}");
         assert!(!path.exists());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, ".part kalmamalı");
+    }
+
+    #[tokio::test]
+    async fn size_mode_trusts_existing_file_with_right_size() {
+        let (url, hits) = serve(b"yeni").await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("d.bin");
+        std::fs::write(&path, b"eski").unwrap();
+        let item = DownloadItem { url, path: path.clone(), sha1: Some(sha1_hex(b"yeni")), size: Some(4) };
+        Net::new().unwrap().download_all_with(vec![item.clone()], 4, Existing::Size, |_, _| {}).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        Net::new().unwrap().download_all(vec![item], 4, |_, _| {}).await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"yeni", "Hash kipinde bozuk dosya yeniden inmeli");
     }
 
     #[tokio::test]

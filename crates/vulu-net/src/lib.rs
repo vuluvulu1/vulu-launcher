@@ -2,7 +2,7 @@
 
 mod download;
 
-pub use download::DownloadItem;
+pub use download::{DownloadItem, Existing};
 
 use std::sync::Once;
 

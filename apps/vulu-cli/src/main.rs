@@ -11,11 +11,12 @@ use vulu_launch::{Env, install, launch};
 
 const USAGE: &str = "kullanım:
   vulu-cli --version
-  vulu-cli install <sürüm> [--root R]
+  vulu-cli install <sürüm> [--root R] [--verify]
   vulu-cli argv    <sürüm> [--root R] [--java J] [--user U] [--ram MB] [--world W]
   vulu-cli launch  <sürüm> [--root R] [--java J] [--user U] [--ram MB] [--world W] [--smoke]
 
   --root   varsayılan ~/.local/share/vulu-rs-dev (oyun dosyaları <root>/minecraft_core, oyun klasörü <root>/instances/<sürüm>)
+  --verify var olan dosyaların sha1'ini de denetle (varsayılan: yalnız boyut, açılıştaki gibi)
   --smoke  oyun penceresi açılınca (\"Backend library\" satırı) süreci kapatır; 180 sn içinde açılmazsa hata";
 
 struct Opts {
@@ -27,6 +28,7 @@ struct Opts {
     ram: u32,
     world: Option<String>,
     smoke: bool,
+    verify: bool,
 }
 
 fn default_root() -> PathBuf {
@@ -51,7 +53,7 @@ fn parse() -> Result<Opts> {
         std::process::exit(2);
     }
     let version = it.next().context("sürüm verilmedi")?;
-    let mut o = Opts { cmd, version, root: default_root(), java: default_java(), user: "vulu".into(), ram: 4096, world: None, smoke: false };
+    let mut o = Opts { cmd, version, root: default_root(), java: default_java(), user: "vulu".into(), ram: 4096, world: None, smoke: false, verify: false };
     while let Some(a) = it.next() {
         let mut val = || it.next().with_context(|| format!("{a} değeri eksik"));
         match a.as_str() {
@@ -61,6 +63,7 @@ fn parse() -> Result<Opts> {
             "--ram" => o.ram = val()?.parse().context("--ram sayı olmalı")?,
             "--world" => o.world = Some(val()?),
             "--smoke" => o.smoke = true,
+            "--verify" => o.verify = true,
             _ => bail!("bilinmeyen seçenek: {a}\n{USAGE}"),
         }
     }
@@ -76,7 +79,8 @@ async fn main() -> Result<()> {
 
     let started = std::time::Instant::now();
     let last = std::sync::atomic::AtomicU64::new(u64::MAX);
-    let prepared = install::ensure(&net, &core, &o.version, &env, |done, total| {
+    let existing = if o.verify { vulu_net::Existing::Hash } else { vulu_net::Existing::Size };
+    let prepared = install::ensure(&net, &core, &o.version, &env, existing, |done, total| {
         let pct = done.saturating_mul(100) / total.max(1);
         if total > 0 && last.swap(pct, std::sync::atomic::Ordering::Relaxed) != pct {
             eprint!("\rindiriliyor: %{pct:<3}");
