@@ -19,5 +19,8 @@ serde_json.workspace = true
 hex.workspace = true
 thiserror.workspace = true
 
+[features]
+test-server = []
+
 [dev-dependencies]
 tempfile.workspace = true

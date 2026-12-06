@@ -2,8 +2,9 @@
 
 mod download;
 mod server;
-#[cfg(test)]
-mod testsrv;
+/// Testler için yerel HTTP sunucusu (diğer crate'lerin testleri `test-server` özelliğiyle kullanır).
+#[cfg(any(test, feature = "test-server"))]
+pub mod testsrv;
 
 pub use download::{DownloadItem, Existing};
 pub use server::{FALLBACK_FOR, ServerConfig};

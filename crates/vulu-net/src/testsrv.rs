@@ -8,6 +8,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 pub struct Seen {
     pub path: String,
     pub auth: Option<String>,
+    pub body: String,
 }
 
 pub struct Reply {
@@ -68,7 +69,22 @@ where
                         break;
                     }
                 }
-                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let end = buf[..n].windows(4).position(|w| w == b"\r\n\r\n").map_or(n, |p| p + 4);
+                let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length: ").map(|v| v.trim().parse().unwrap_or(0)))
+                    .unwrap_or(0);
+                let mut body = buf[end..n].to_vec();
+                while body.len() < len {
+                    let mut more = vec![0u8; len - body.len()];
+                    let Ok(m) = sock.read(&mut more).await else { return };
+                    if m == 0 {
+                        break;
+                    }
+                    body.extend_from_slice(&more[..m]);
+                }
+                let body = String::from_utf8_lossy(&body).into_owned();
                 let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
                 let auth = head
                     .lines()
@@ -76,7 +92,7 @@ where
                     .map(str::to_string);
                 let idx = {
                     let mut v = s.lock().unwrap();
-                    v.push(Seen { path: path.clone(), auth });
+                    v.push(Seen { path: path.clone(), auth, body });
                     v.len() - 1
                 };
                 let r = handler(idx, &path);
