@@ -1,0 +1,35 @@
+import { Theme } from "theme.slint";
+import { IconButton } from "widgets.slint";
+
+/// Aynı pencerede açılan katman: arka plan kararır, kart büyüyerek belirir. Esc ve dışa tıklama kapatır.
+export component Modal inherits Rectangle {
+    in property <bool> open;
+    in property <string> title;
+    in property <length> card-width: 460px;
+    in property <length> card-height: 320px;
+    callback close();
+    visible: self.opacity > 0.01;
+    opacity: root.open ? 1 : 0;
+    animate opacity { duration: Theme.quick; easing: ease-out; }
+    background: Theme.scrim;
+    TouchArea { clicked => { root.close(); } }
+    card := Rectangle {
+        width: root.card-width; height: root.card-height;
+        x: (root.width - self.width) / 2; y: (root.height - self.height) / 2 + (root.open ? 0 : 16px);
+        animate y { duration: Theme.slow; easing: cubic-bezier(0.2, 1.4, 0.4, 1); }
+        border-radius: 6px;
+        background: Theme.paper;
+        drop-shadow-blur: 24px; drop-shadow-color: #00000040; drop-shadow-offset-y: 8px;
+        // kartın içine tıklama kapatmasın
+        TouchArea { }
+        VerticalLayout {
+            padding: 18px; spacing: 12px;
+            HorizontalLayout {
+                Text { text: root.title; font-family: Theme.serif; font-size: 20px; color: Theme.ink; vertical-alignment: center; }
+                IconButton { icon: "✕"; label: "Kapat"; clicked => { root.close(); } }
+            }
+            Rectangle { height: 1px; background: Theme.rule; }
+            @children
+        }
+    }
+}

@@ -1,0 +1,101 @@
+import { Theme } from "theme.slint";
+
+export component Field inherits Rectangle {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> secret: false;
+    in-out property <string> text;
+    callback accepted();
+    height: 56px;
+    VerticalLayout {
+        spacing: 4px;
+        Text { text: root.label; color: Theme.muted; font-size: 12px; }
+        Rectangle {
+            height: 34px;
+            border-width: 1px;
+            border-color: input.has-focus ? Theme.accent : Theme.rule;
+            border-radius: Theme.radius;
+            background: Theme.card;
+            animate border-color { duration: Theme.quick; }
+            input := TextInput {
+                x: 10px; width: parent.width - 20px;
+                vertical-alignment: center;
+                text <=> root.text;
+                input-type: root.secret ? InputType.password : InputType.text;
+                color: Theme.ink;
+                font-size: 15px;
+                accessible-label: root.label;
+                accepted => { root.accepted(); }
+            }
+            if root.text == "" && !input.has-focus: Text {
+                x: 10px; text: root.placeholder; color: Theme.muted; font-size: 15px; vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 38px;
+    border-radius: Theme.radius;
+    background: !root.enabled ? Theme.rule : touch.pressed ? Theme.accent.darker(20%) : touch.has-hover ? Theme.accent.brighter(10%) : Theme.accent;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    Text { text: root.text; color: Theme.accent-ink; font-size: 14px; font-weight: 600; }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
+}
+
+export component GhostButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <color> tint: Theme.ink;
+    callback clicked();
+    height: 34px;
+    min-width: label.preferred-width + 24px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: touch.has-hover && root.enabled ? root.tint : Theme.rule;
+    background: touch.pressed ? Theme.paper-deep : transparent;
+    opacity: root.enabled ? 1 : 0.45;
+    animate border-color { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    label := Text { text: root.text; color: root.tint; font-size: 13px; }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+/// Başlıktaki küçük simge düğmesi (metin simgesiyle).
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> dot: false;
+    callback clicked();
+    width: 32px; height: 32px;
+    border-radius: 16px;
+    background: touch.has-hover ? Theme.paper-deep : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Text { text: root.icon; font-size: 16px; color: Theme.ink; }
+    if root.dot: Rectangle {
+        x: parent.width - 11px; y: 5px; width: 7px; height: 7px; border-radius: 4px; background: Theme.accent;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+export component Link inherits Text {
+    callback clicked();
+    color: touch.has-hover ? Theme.accent.darker(15%) : Theme.accent;
+    font-size: 13px;
+    accessible-role: button;
+    accessible-label: self.text;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}

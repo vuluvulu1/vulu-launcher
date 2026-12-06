@@ -5723,6 +5723,7 @@ name = "vulu"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "i-slint-backend-testing",
  "slint",
  "slint-build",
  "tempfile",

@@ -1,109 +1,184 @@
 // Release'te konsol penceresi açılmasın (Windows).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-// Görev 8'de arayüze bağlanana kadar kullanılmayanlar uyarı vermesin
+// TODO(Görev 11): katmanlar bağlanınca kaldırılacak
 #[allow(dead_code)]
 mod controller;
-#[allow(dead_code)]
 mod logging;
-mod model;
-#[allow(dead_code)]
 mod single;
 #[allow(dead_code)]
 mod state;
+mod ui;
 
-use std::rc::Rc;
+use std::cell::RefCell;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::ComponentHandle;
+use vulu_core::Paths;
+use vulu_core::ui_state::UiState;
+
+use crate::controller::Cmd;
+use crate::state::{Home, Modal, Update};
 
 slint::include_modules!();
 
-fn main() -> Result<(), slint::PlatformError> {
+thread_local! {
+    /// Arayüz durumu; yalnız olay döngüsü iş parçacığında.
+    static HOME: RefCell<Home> = RefCell::new(Home::default());
+}
+
+fn main() -> anyhow::Result<()> {
     let started = Instant::now();
+    let paths = Paths::dev().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
+    logging::init(&paths.logs());
+    tracing::info!("vulu {} başlıyor", vulu_core::VERSION);
 
-    // Arka plan işleri için küçük çalışma zamanı; arayüz iş parçacığı Slint'in olay döngüsü.
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_time()
-        .build()
-        .expect("tokio çalışma zamanı");
+    // Tek kopya: ikinci kopya çalışana "göster" der ve çıkar
+    let shown = Arc::new(std::sync::Mutex::new(None::<slint::Weak<MainWindow>>));
+    let s2 = shown.clone();
+    let _guard = match single::acquire(&paths.data, move || {
+        if let Some(w) = s2.lock().unwrap().clone() {
+            let _ = w.upgrade_in_event_loop(|ui| {
+                let _ = ui.show();
+                ui.window().request_redraw();
+            });
+        }
+    }) {
+        single::Instance::First(g) => g,
+        single::Instance::Second => {
+            tracing::info!("zaten açık: çalışan kopyaya haber verildi");
+            return Ok(());
+        }
+    };
 
-    let ui = AppWindow::new()?;
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+
+    let ui = MainWindow::new()?;
+    *shown.lock().unwrap() = Some(ui.as_weak());
     ui.set_version(vulu_core::VERSION.into());
     if cfg!(windows) {
         ui.global::<Theme>().set_serif("Georgia".into());
     }
-    // Yalnız prototip/ölçüm: girişi atlayıp kütüphane sayfasını aç.
-    if let Ok(user) = std::env::var("VULU_DEMO_USER") {
-        ui.set_username(user.into());
-        ui.set_page(1);
-    }
-    let packs: Vec<Pack> = model::sample_packs()
-        .into_iter()
-        .map(|p| Pack {
-            name: p.name.into(),
-            mc_version: p.mc_version.into(),
-            loader: p.loader.into(),
-            size_mb: p.size_mb as i32,
-        })
-        .collect();
-    ui.set_packs(ModelRc::from(Rc::new(VecModel::from(packs))));
+    HOME.with(|h| h.borrow_mut().saved = UiState::load(&paths.ui_state()).selected);
 
+    // Geliştirme: VULU_DEV_AUTOPLAY=1 → liste gelince bir kez Oyna (tıklama aracı olmadan uçtan uca deneme)
+    let autoplay = Arc::new(std::sync::atomic::AtomicBool::new(std::env::var_os("VULU_DEV_AUTOPLAY").is_some()));
+    let tx_cell: Arc<std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<Cmd>>> = Arc::default();
     let weak = ui.as_weak();
-    ui.on_play(move || {
-        let weak = weak.clone();
-        if let Some(ui) = weak.upgrade() {
-            ui.set_busy(true);
-            ui.set_progress(0.0);
-            ui.set_status("Dosyalar denetleniyor (taslak)…".into());
-        }
-        rt.spawn(async move {
-            for p in model::progress_steps() {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                let w = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = w.upgrade() {
-                        ui.set_progress(p);
+    let tx_for_sink = tx_cell.clone();
+    let sink: controller::Sink = Arc::new(move |u: Update| {
+        let w = weak.clone();
+        let autoplay = autoplay.clone();
+        let tx = tx_for_sink.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            HOME.with(|h| {
+                h.borrow_mut().apply(u);
+                if !h.borrow().instances.is_empty() && autoplay.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    let cmd = h.borrow_mut().on_play();
+                    if let (Some(c), Some(tx)) = (cmd, tx.get()) {
+                        let _ = tx.send(c);
                     }
-                });
-            }
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = weak.upgrade() {
-                    ui.set_busy(false);
-                    ui.set_status(SharedString::from("Oyun açıldı (taslak)."));
+                }
+                if let Some(ui) = w.upgrade() {
+                    ui.set_login_busy(false);
+                    ui::render(&ui, &h.borrow());
                 }
             });
         });
     });
+    let tx = controller::spawn(&rt, paths.clone(), sink)?;
+    let _ = tx_cell.set(tx.clone());
 
-    // Ölçüm: VULU_STARTUP_PROBE=1 → ilk kare çizildikten sonra süreyi yaz ve çık.
-    // Not: notifier içinde pencere durumu değiştirilemez (RefCell); çıkış bir sonraki tura bırakılır.
-    if std::env::var_os("VULU_STARTUP_PROBE").is_some() {
-        let report = move |how: &str| {
-            eprintln!(
-                "vulu-startup-ms {:.1} main'den, {} süreç başından ({how})",
-                started.elapsed().as_secs_f64() * 1000.0,
-                since_process_start_ms().map_or("?".into(), |ms| format!("{ms:.0}")),
-            );
-            slint::Timer::single_shot(Duration::ZERO, || {
-                let _ = slint::quit_event_loop();
+    // Arayüz düğmeleri: durum burada değişir, gerekirse denetleyiciye komut gider
+    let act = {
+        let weak = ui.as_weak();
+        let tx = tx.clone();
+        move |f: &dyn Fn(&mut Home) -> Option<Cmd>| {
+            HOME.with(|h| {
+                let cmd = f(&mut h.borrow_mut());
+                if let Some(c) = cmd {
+                    let _ = tx.send(c);
+                }
+                if let Some(ui) = weak.upgrade() {
+                    ui::render(&ui, &h.borrow());
+                }
             });
-        };
-        let mut done = false;
-        let notifier = ui.window().set_rendering_notifier(move |state, _| {
-            if !done && matches!(state, slint::RenderingState::AfterRendering) {
-                done = true;
-                report("ilk kare");
-            }
-        });
-        if notifier.is_err() {
-            // Yazılım çizicide notifier yok: olay döngüsünün ilk turu (pencere gösterildikten sonra).
-            slint::Timer::single_shot(Duration::ZERO, move || report("ilk tur"));
         }
+    };
+    {
+        let tx = tx.clone();
+        let weak = ui.as_weak();
+        ui.on_login(move |u, p| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_login_busy(true);
+            }
+            let _ = tx.send(Cmd::Login { user: u.trim().to_string(), pass: p.to_string() });
+        });
     }
+    ui.on_register(|| controller::open_url("https://vuluvulu.com.tr/kayit"));
+    {
+        let act = act.clone();
+        ui.on_play(move || act(&|h| h.on_play()));
+    }
+    {
+        let act = act.clone();
+        ui.on_select(move |i| {
+            act(&|h| {
+                h.select(i.max(0) as usize);
+                h.current().map(|c| Cmd::Select(c.folder.clone()))
+            })
+        });
+    }
+    ui.on_modal_changed(move |m| {
+        HOME.with(|h| {
+            h.borrow_mut().modal = match m {
+                1 => Modal::AddPack,
+                2 => Modal::Instance,
+                3 => Modal::Settings,
+                4 => Modal::Account,
+                5 => Modal::Announcement,
+                6 => Modal::Console,
+                7 => Modal::Manual,
+                8 => Modal::UpdatePrompt,
+                _ => Modal::None,
+            }
+        })
+    });
 
-    ui.run()
+    startup_probe(&ui, started);
+    ui.run()?;
+    drop(rt);
+    Ok(())
+}
+
+/// Ölçüm: VULU_STARTUP_PROBE=1 → ilk kare çizildikten sonra süreyi yaz ve çık.
+/// Not: notifier içinde pencere durumu değiştirilemez (RefCell); çıkış bir sonraki tura bırakılır.
+fn startup_probe(ui: &MainWindow, started: Instant) {
+    if std::env::var_os("VULU_STARTUP_PROBE").is_none() {
+        return;
+    }
+    let report = move |how: &str| {
+        eprintln!(
+            "vulu-startup-ms {:.1} main'den, {} süreç başından ({how})",
+            started.elapsed().as_secs_f64() * 1000.0,
+            since_process_start_ms().map_or("?".into(), |ms| format!("{ms:.0}")),
+        );
+        slint::Timer::single_shot(Duration::ZERO, || {
+            let _ = slint::quit_event_loop();
+        });
+    };
+    let mut done = false;
+    let notifier = ui.window().set_rendering_notifier(move |state, _| {
+        if !done && matches!(state, slint::RenderingState::AfterRendering) {
+            done = true;
+            report("ilk kare");
+        }
+    });
+    if notifier.is_err() {
+        // Yazılım çizicide notifier yok: olay döngüsünün ilk turu (pencere gösterildikten sonra).
+        slint::Timer::single_shot(Duration::ZERO, move || report("ilk tur"));
+    }
 }
 
 /// Süreç başlangıcından bu yana geçen süre (Linux, /proc; 10 ms çözünürlük). C# PerfProbe ile aynı başlangıç noktası.

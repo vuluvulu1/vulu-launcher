@@ -1,25 +1,36 @@
 import { Theme } from "theme.slint";
-import { Field, PrimaryButton } from "parts.slint";
+import { Field, PrimaryButton, Link } from "widgets.slint";
 
-export component LoginPage inherits Rectangle {
-    in-out property <string> username;
-    in-out property <string> password;
-    callback login();
+export component LoginCard inherits Rectangle {
+    in property <string> error;
+    in property <bool> busy;
+    callback login(string, string);
+    callback register();
+    property <string> user;
+    property <string> pass;
     background: Theme.paper;
     VerticalLayout {
         alignment: center;
         HorizontalLayout {
             alignment: center;
             VerticalLayout {
-                width: 320px;
-                spacing: 14px;
-                Text { text: "vulu"; font-family: Theme.serif; font-size: 44px; color: Theme.ink; horizontal-alignment: center; }
-                Text { text: "Kütüphaneye hoş geldin. Giriş yap, oyna."; color: Theme.muted; font-size: 14px; horizontal-alignment: center; }
-                Rectangle { height: 6px; }
-                Field { label: "Kullanıcı adı"; placeholder: "örn. Işıl_Güneş"; text <=> root.username; accepted => { root.login(); } }
-                Field { label: "Şifre"; placeholder: "••••••"; secret: true; text <=> root.password; accepted => { root.login(); } }
-                PrimaryButton { text: "Giriş"; enabled: root.username != ""; clicked => { root.login(); } }
-                Text { text: "Hesabın yok mu? vuluvulu.com.tr'den aç."; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
+                width: 300px;
+                spacing: 10px;
+                Text { text: "vulu"; font-family: Theme.serif; font-size: 42px; color: Theme.ink; horizontal-alignment: center; }
+                Text { text: "Giriş yap, oyna."; color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
+                Field { label: "Kullanıcı adı"; placeholder: "kullanıcı adın"; text <=> root.user; accepted => { if (root.user != "" && root.pass != "") { root.login(root.user, root.pass); } } }
+                Field { label: "Şifre"; placeholder: "••••••"; secret: true; text <=> root.pass; accepted => { if (root.user != "" && root.pass != "") { root.login(root.user, root.pass); } } }
+                if root.error != "": Text { text: root.error; color: Theme.danger; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }
+                PrimaryButton {
+                    text: root.busy ? "Giriş yapılıyor…" : "Giriş";
+                    enabled: !root.busy && root.user != "" && root.pass != "";
+                    clicked => { root.login(root.user, root.pass); }
+                }
+                HorizontalLayout {
+                    alignment: center; spacing: 4px;
+                    Text { text: "Hesabın yok mu?"; color: Theme.muted; font-size: 13px; }
+                    Link { text: "Kayıt ol"; clicked => { root.register(); } }
+                }
             }
         }
     }

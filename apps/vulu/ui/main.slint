@@ -1,0 +1,96 @@
+import { Theme } from "theme.slint";
+import { LoginCard } from "login.slint";
+import { HomeScreen, InstanceRow } from "home.slint";
+import { Modal } from "modal.slint";
+export { Theme, InstanceRow }
+
+export component MainWindow inherits Window {
+    title: "vulu";
+    // Sabit boyut: Window'a width/height verilince yeniden boyutlandırılamaz.
+    width: 720px; height: 440px;
+    background: Theme.paper;
+    default-font-size: 14px;
+
+    in property <string> version;
+    /// 0 bağlanıyor, 1 giriş, 2 ana ekran
+    in property <int> screen;
+    in property <string> login-error;
+    in property <bool> login-busy;
+    in property <[InstanceRow]> instances;
+    in-out property <int> selected;
+    in property <string> account;
+    in property <bool> online: true;
+    in property <bool> has-unseen;
+    in property <int> play-kind;
+    in property <string> play-text: "OYNA";
+    in property <string> play-status;
+    in property <float> play-progress: -1;
+    /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu
+    in-out property <int> modal;
+
+    callback login(string, string);
+    callback register();
+    callback play();
+    callback select(int);
+    callback open-modal(int);
+    callback close-modal();
+    /// Katman değişti (Rust durumu eşitler).
+    callback modal-changed(int);
+
+    public function focus-keys() { keys.focus(); }
+    open-modal(m) => { root.modal = m; keys.focus(); root.modal-changed(m); }
+    close-modal => { root.modal = 0; root.modal-changed(0); }
+
+    if root.screen == 0: Rectangle {
+        Text { text: "Bağlanıyor…"; color: Theme.muted; font-size: 14px; }
+    }
+    login := LoginCard {
+        opacity: root.screen == 1 ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: Theme.slow; }
+        error: root.login-error; busy: root.login-busy;
+        login(u, p) => { root.login(u, p); }
+        register => { root.register(); }
+    }
+    home := HomeScreen {
+        y: root.screen == 2 ? 0 : 24px;
+        opacity: root.screen == 2 ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: Theme.slow; }
+        animate y { duration: Theme.slow; easing: ease-out; }
+        instances: root.instances; selected <=> root.selected; account: root.account; online: root.online;
+        has-unseen: root.has-unseen; play-kind: root.play-kind; play-text: root.play-text; play-status: root.play-status;
+        play-progress: root.play-progress;
+        play => { root.play(); }
+        select(i) => { root.select(i); }
+        open-modal(m) => { root.open-modal(m); }
+    }
+
+    keys := FocusScope {
+        // yalnız katman açıkken Esc'i yakalar
+        key-pressed(e) => {
+            if (root.modal != 0 && e.text == Key.Escape) {
+                root.close-modal();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Modal { open: root.modal == 1; title: "Paket ekle"; close => { root.close-modal(); }
+        Text { text: "yakında"; color: Theme.muted; } }
+    Modal { open: root.modal == 2; title: "Instance"; close => { root.close-modal(); }
+        Text { text: "yakında"; color: Theme.muted; } }
+    Modal { open: root.modal == 3; title: "Ayarlar"; close => { root.close-modal(); }
+        Text { text: "yakında"; color: Theme.muted; } }
+    Modal { open: root.modal == 4; title: "Hesap"; close => { root.close-modal(); }
+        Text { text: "yakında"; color: Theme.muted; } }
+    Modal { open: root.modal == 5; title: "Duyuru"; close => { root.close-modal(); }
+        Text { text: "yakında"; color: Theme.muted; } }
+    Modal { open: root.modal == 6; title: "Konsol"; close => { root.close-modal(); }
+        Text { text: "yakında"; color: Theme.muted; } }
+    Modal { open: root.modal == 7; title: "Elle indirilecek dosyalar"; close => { root.close-modal(); }
+        Text { text: "yakında"; color: Theme.muted; } }
+    Modal { open: root.modal == 8; title: "Güncelleme var"; close => { root.close-modal(); }
+        Text { text: "yakında"; color: Theme.muted; } }
+}

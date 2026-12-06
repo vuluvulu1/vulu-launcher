@@ -27,6 +27,18 @@ pub enum Cmd {
 
 pub type Sink = Arc<dyn Fn(Update) + Send + Sync>;
 
+/// Adresi varsayılan tarayıcıda / klasörü dosya yöneticisinde açar.
+pub fn open_url(target: &str) {
+    let r = if cfg!(windows) {
+        std::process::Command::new("explorer").arg(target).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(target).spawn()
+    };
+    if let Err(e) = r {
+        tracing::warn!("açılamadı ({target}): {e}");
+    }
+}
+
 /// Ağ yok mu (bağlantı kurulamadı / zaman aşımı): kayıtlı hesapla çevrimdışı açılır.
 pub fn is_offline_error(e: &vulu_auth::Error) -> bool {
     match e {
@@ -90,7 +102,7 @@ impl Worker {
                     tracing::info!("çevrimdışı açılış: {user}");
                     *self.online.lock().unwrap() = false;
                     *self.user.lock().unwrap() = Some(user.clone());
-                    let can_offline = self.ui_state().can_play_offline(&user);
+                    let can_offline = crate::state::offline_allowed(&self.ui_state(), &user);
                     self.send(Update::LoggedIn { user, online: false, can_offline });
                     self.refresh_instances().await;
                 }
@@ -113,7 +125,7 @@ impl Worker {
             }
             Err(e) => tracing::warn!("profil alınamadı: {e}"),
         }
-        self.send(Update::LoggedIn { user: user.clone(), online: true, can_offline: st.can_play_offline(&user) });
+        self.send(Update::LoggedIn { user: user.clone(), online: true, can_offline: crate::state::offline_allowed(&st, &user) });
         self.refresh_instances().await;
     }
 

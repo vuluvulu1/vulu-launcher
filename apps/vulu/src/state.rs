@@ -158,6 +158,8 @@ pub struct Home {
     pub login_error: Option<String>,
     /// Kurulum bitti kutlaması (arayüz bir kez oynatıp sıfırlar).
     pub celebrate: bool,
+    /// ui-state.json'daki seçim (ilk liste gelene kadar).
+    pub saved: Option<String>,
 }
 
 impl Default for Home {
@@ -177,6 +179,7 @@ impl Default for Home {
             job_error: None,
             login_error: None,
             celebrate: false,
+            saved: None,
         }
     }
 }
@@ -269,7 +272,7 @@ impl Home {
                 }
             }
             Update::Instances(list) => {
-                let keep = self.current().map(|i| i.folder.clone());
+                let keep = self.current().map(|i| i.folder.clone()).or_else(|| self.saved.take());
                 self.selected = select_initial(&list, keep.as_deref());
                 self.instances = list;
                 if !self.game_active() {
@@ -414,6 +417,13 @@ mod tests {
         let mut h = home(&["a", "b"]);
         h.select(1);
         h.apply(Update::Instances(vec![inst("x"), inst("a"), inst("b")]));
+        assert_eq!(h.current().unwrap().folder, "b");
+    }
+
+    #[test]
+    fn saved_selection_used_on_first_list() {
+        let mut h = Home { saved: Some("b".into()), ..Default::default() };
+        h.apply(Update::Instances(vec![inst("a"), inst("b")]));
         assert_eq!(h.current().unwrap().folder, "b");
     }
 
