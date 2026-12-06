@@ -12,8 +12,17 @@ gpu = ["slint/renderer-femtovg"]
 
 [dependencies]
 vulu-core.workspace = true
+vulu-net.workspace = true
+vulu-auth.workspace = true
+vulu-play.workspace = true
+anyhow.workspace = true
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
-tokio = { version = "1.54", features = ["rt-multi-thread", "time", "macros"] }
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [build-dependencies]
 slint-build = "1.19"

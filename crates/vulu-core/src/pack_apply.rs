@@ -124,16 +124,17 @@ pub async fn apply(net: &Net, store: &InstanceStore, pack: &SharedPack, meta: &m
     for m in missing.iter().filter(|m| m.manual) {
         queue_manual(&dir, meta, m);
     }
-    let downloads: Vec<&PackMod> = missing.iter().copied().filter(|m| !m.manual).collect();
+    // Sahipli kopyalar: başvuru taşıyan akış tokio::spawn içinde "FnOnce is not general enough" hatası veriyor
+    let downloads: Vec<PackMod> = missing.iter().filter(|m| !m.manual).map(|m| (*m).clone()).collect();
     let api_base = net.server().map(|s| s.api_base()).unwrap_or_default();
     let total = downloads.len();
     let done = std::sync::atomic::AtomicUsize::new(0);
-    futures_util::stream::iter(downloads.iter().map(Ok))
+    futures_util::stream::iter(downloads.into_iter().map(Ok::<PackMod, Error>))
         .map_ok(|m| {
             let path = resolve_inside(&dir, &m.file).expect("yukarıda doğrulandı");
             let (api_base, done) = (&api_base, &done);
             async move {
-                download_mod(net, api_base, m, path, job.cancel, job.log).await?;
+                download_mod(net, api_base, &m, path, job.cancel, job.log).await?;
                 let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 (job.log)(&format!("Modlar indiriliyor... {n}/{total}"));
                 Ok::<_, Error>(())

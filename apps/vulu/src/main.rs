@@ -1,7 +1,16 @@
 // Release'te konsol penceresi açılmasın (Windows).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// Görev 8'de arayüze bağlanana kadar kullanılmayanlar uyarı vermesin
+#[allow(dead_code)]
+mod controller;
+#[allow(dead_code)]
+mod logging;
 mod model;
+#[allow(dead_code)]
+mod single;
+#[allow(dead_code)]
+mod state;
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
