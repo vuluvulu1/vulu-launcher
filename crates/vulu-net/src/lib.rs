@@ -56,14 +56,25 @@ pub struct Request {
     pub method: reqwest::Method,
     pub url: String,
     pub json: Option<serde_json::Value>,
+    /// Ham gövde ve içerik türü (ör. skin PNG'si).
+    pub body: Option<(bytes::Bytes, &'static str)>,
 }
 
 impl Request {
     pub fn get(url: &str) -> Self {
-        Self { method: reqwest::Method::GET, url: url.into(), json: None }
+        Self { method: reqwest::Method::GET, url: url.into(), json: None, body: None }
     }
     pub fn post(url: &str, body: &serde_json::Value) -> Self {
-        Self { method: reqwest::Method::POST, url: url.into(), json: Some(body.clone()) }
+        Self { method: reqwest::Method::POST, url: url.into(), json: Some(body.clone()), body: None }
+    }
+    pub fn put(url: &str, body: &serde_json::Value) -> Self {
+        Self { method: reqwest::Method::PUT, url: url.into(), json: Some(body.clone()), body: None }
+    }
+    pub fn put_bytes(url: &str, body: bytes::Bytes, content_type: &'static str) -> Self {
+        Self { method: reqwest::Method::PUT, url: url.into(), json: None, body: Some((body, content_type)) }
+    }
+    pub fn delete(url: &str) -> Self {
+        Self { method: reqwest::Method::DELETE, url: url.into(), json: None, body: None }
     }
 }
 
@@ -138,6 +149,9 @@ impl Net {
         let mut b = self.client.request(req.method.clone(), url);
         if let Some(j) = &req.json {
             b = b.json(j);
+        }
+        if let Some((bytes, ct)) = &req.body {
+            b = b.header(reqwest::header::CONTENT_TYPE, *ct).body(bytes.clone());
         }
         if auth && let Some(t) = self.token() {
             b = b.bearer_auth(t);
@@ -223,6 +237,23 @@ impl Net {
         self.api(Request::post(&self.api_url(path), body)).await
     }
 
+    pub async fn api_put<T: serde::de::DeserializeOwned>(&self, path: &str, body: &serde_json::Value) -> Result<T> {
+        self.api(Request::put(&self.api_url(path), body)).await
+    }
+
+    pub async fn api_put_bytes<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        body: bytes::Bytes,
+        content_type: &'static str,
+    ) -> Result<T> {
+        self.api(Request::put_bytes(&self.api_url(path), body, content_type)).await
+    }
+
+    pub async fn api_delete<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
+        self.api(Request::delete(&self.api_url(path))).await
+    }
+
     /// Adres cevap veriyor mu (yedek zinciri dahil).
     pub async fn reachable(&self, url: &str) -> bool {
         self.send(Request::get(url)).await.is_ok_and(|r| r.status().is_success())
@@ -243,8 +274,50 @@ pub fn crate_name() -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::testsrv::{Reply, serve};
+
+    fn local(port: u16) -> Net {
+        Net::with_server(ServerConfig {
+            base: format!("http://127.0.0.1:{port}"),
+            static_addrs: vec![],
+            doh: vec![],
+            relays: vec![],
+            cache_path: None,
+        })
+        .unwrap()
+    }
+
     #[test]
     fn crate_name_matches() {
         assert_eq!(super::crate_name(), "vulu-net");
+    }
+
+    #[tokio::test]
+    async fn put_bytes_sends_raw_body_with_content_type() {
+        let srv = serve(|_, _| Reply::json(r#"{"ok":true}"#)).await;
+        let net = local(srv.port);
+        net.set_token(Some("jwt".into()));
+        let png = bytes::Bytes::from_static(b"\x89PNG\r\n\x1a\nveri");
+        let v: serde_json::Value = net.api_put_bytes("/users/me/skin?model=slim", png.clone(), "image/png").await.unwrap();
+        assert_eq!(v["ok"], true);
+        let seen = srv.seen.lock().unwrap()[0].clone();
+        assert_eq!(seen.method, "PUT");
+        assert_eq!(seen.path, "/api/users/me/skin?model=slim");
+        assert_eq!(seen.content_type.as_deref(), Some("image/png"));
+        assert_eq!(seen.raw, png.to_vec());
+        assert_eq!(seen.auth.as_deref(), Some("Bearer jwt"));
+    }
+
+    #[tokio::test]
+    async fn api_put_json_and_delete_methods() {
+        let srv = serve(|i, _| if i == 0 { Reply::json("{}") } else { Reply::status(404, r#"{"error":"yok","code":"nope"}"#) }).await;
+        let net = local(srv.port);
+        let _: serde_json::Value = net.api_put("/users/me/skin/model", &serde_json::json!({"model":"slim"})).await.unwrap();
+        let err = net.api_delete::<serde_json::Value>("/users/me/skin").await.unwrap_err();
+        assert!(matches!(err, Error::Api { status: 404, ref message, .. } if message == "yok"), "{err:?}");
+        let seen = srv.seen.lock().unwrap().clone();
+        assert_eq!((seen[0].method.as_str(), seen[0].body.as_str()), ("PUT", r#"{"model":"slim"}"#));
+        assert_eq!(seen[1].method, "DELETE");
     }
 }

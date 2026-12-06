@@ -6,9 +6,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Debug, Clone)]
 pub struct Seen {
+    pub method: String,
     pub path: String,
     pub auth: Option<String>,
+    pub content_type: Option<String>,
     pub body: String,
+    /// Gövdenin baytları (ikili gövdeler için).
+    pub raw: Vec<u8>,
 }
 
 pub struct Reply {
@@ -92,7 +96,12 @@ where
                     }
                     body.extend_from_slice(&more[..m]);
                 }
-                let body = String::from_utf8_lossy(&body).into_owned();
+                let raw = body;
+                let body = String::from_utf8_lossy(&raw).into_owned();
+                let method = head.split_whitespace().next().unwrap_or("").to_string();
+                let content_type = head
+                    .lines()
+                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-type: ").map(|v| v.trim().to_string()));
                 let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
                 let auth = head
                     .lines()
@@ -100,7 +109,7 @@ where
                     .map(str::to_string);
                 let idx = {
                     let mut v = s.lock().unwrap();
-                    v.push(Seen { path: path.clone(), auth, body: body.clone() });
+                    v.push(Seen { method, path: path.clone(), auth, content_type, body: body.clone(), raw });
                     v.len() - 1
                 };
                 let r = handler(idx, &path, &body);
