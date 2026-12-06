@@ -15,6 +15,7 @@ hex.workspace = true
 base64.workspace = true
 keyring.workspace = true
 thiserror.workspace = true
+bytes.workspace = true
 
 [dev-dependencies]
 vulu-net = { workspace = true, features = ["test-server"] }

@@ -4,9 +4,11 @@
 //! deposundadır. Microsoft girişi yok (kullanıcı kararı, 2026-12-06).
 
 pub mod authlib;
+mod profile;
 mod session;
 mod store;
 
+pub use profile::{Announcement, Me, announcement, check_skin, me, reset_skin, set_skin_model, skin_png, upload_skin};
 pub use session::{GameSession, SkinState, agent_args, game_session};
 pub use store::{KeyringStore, MemoryStore, SecretStore};
 
@@ -196,7 +198,7 @@ impl<S: SecretStore> Auth<S> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use vulu_net::ServerConfig;
     use vulu_net::testsrv::{Reply, serve};
