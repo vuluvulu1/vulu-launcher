@@ -42,6 +42,16 @@ pub struct LaunchContext {
     pub launcher_name: String,
     pub launcher_version: String,
     pub quick_play_world: Option<String>,
+    /// Oyun penceresi (ayarlardan); `None` = oyunun varsayılanı.
+    pub window: Option<GameWindow>,
+}
+
+/// Oyun penceresi boyutu; 0×0 = oyunun varsayılanı.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GameWindow {
+    pub width: u32,
+    pub height: u32,
+    pub fullscreen: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +166,15 @@ pub fn build(v: &Version, libs: &[LibFile], ctx: &LaunchContext, env: &Env) -> c
         vars.insert("quickPlaySingleplayer", world.clone());
     }
 
+    if let Some(w) = ctx.window
+        && w.width > 0
+        && w.height > 0
+    {
+        env.features.insert("has_custom_resolution".into(), true);
+        vars.insert("resolution_width", w.width.to_string());
+        vars.insert("resolution_height", w.height.to_string());
+    }
+
     let mut args: Vec<String> = ctx.agent_jvm.clone();
     expand(&arguments.jvm, &env, &vars, &mut args);
     args.extend(CMLLIB_DEFAULT_JVM.iter().map(|s| s.to_string()));
@@ -168,6 +187,9 @@ pub fn build(v: &Version, libs: &[LibFile], ctx: &LaunchContext, env: &Env) -> c
     }
     args.push(main_class);
     expand(&arguments.game, &env, &vars, &mut args);
+    if ctx.window.is_some_and(|w| w.fullscreen) {
+        args.push("--fullscreen".into());
+    }
 
     Ok(Command { program: ctx.java.clone(), args, cwd: ctx.game_dir.clone() })
 }
@@ -193,6 +215,7 @@ mod tests {
             launcher_name: "vulu".into(),
             launcher_version: "0.0.1".into(),
             quick_play_world: None,
+            window: None,
         }
     }
 
@@ -231,6 +254,23 @@ mod tests {
         let c = build(&v, &[], &cx, &linux()).unwrap();
         let i = c.args.iter().position(|s| s == "--quickPlaySingleplayer").expect("quick play");
         assert_eq!(c.args[i + 1], "Yeni Dünya");
+    }
+
+    #[test]
+    fn custom_resolution_and_fullscreen_args() {
+        let v = fixture("26.3.json");
+        let plain = build(&v, &[], &ctx(), &linux()).unwrap();
+        assert!(!plain.args.iter().any(|s| s == "--width" || s == "--fullscreen"));
+        let mut cx = ctx();
+        cx.window = Some(GameWindow { width: 1280, height: 720, fullscreen: true });
+        let a = build(&v, &[], &cx, &linux()).unwrap().args;
+        let w = a.iter().position(|s| s == "--width").expect("--width");
+        assert_eq!((a[w + 1].as_str(), a[w + 2].as_str(), a[w + 3].as_str()), ("1280", "--height", "720"));
+        assert!(a.contains(&"--fullscreen".to_string()));
+        // yalnız tam ekran: boyut eklenmez
+        cx.window = Some(GameWindow { width: 0, height: 0, fullscreen: true });
+        let a = build(&v, &[], &cx, &linux()).unwrap().args;
+        assert!(a.contains(&"--fullscreen".to_string()) && !a.contains(&"--width".to_string()));
     }
 
     #[test]

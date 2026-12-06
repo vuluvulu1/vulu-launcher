@@ -127,6 +127,7 @@ async fn dev(o: &Opts, paths: &Paths, cmd: &str, version: &str) -> Result<()> {
         launcher_name: "vulu".into(),
         launcher_version: vulu_core::VERSION.into(),
         quick_play_world: o.world.clone(),
+        window: None,
     };
     let built = vulu_launch::args::build(&ready.prepared.version, &ready.prepared.libs, &ctx, &vulu_launch::Env::current())?;
     if cmd == "argv" {

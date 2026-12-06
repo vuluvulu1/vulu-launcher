@@ -244,6 +244,7 @@ pub async fn launch_instance(ctx: &Ctx, o: LaunchOpts) -> Result<()> {
         launcher_name: "vulu".into(),
         launcher_version: vulu_core::VERSION.into(),
         quick_play_world: o.world,
+        window: None,
     };
     let cmd = vulu_launch::args::build(&ready.prepared.version, &ready.prepared.libs, &ctx_l, &vulu_launch::Env::current())?;
     let expect = vec![format!("Setting user: {}", session.name)];

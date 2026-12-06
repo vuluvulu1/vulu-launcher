@@ -29,6 +29,7 @@ fn rust_argv(v: &Version, game_dir: &str) -> Vec<String> {
         launcher_name: "minecraft-launcher".into(),
         launcher_version: "2".into(),
         quick_play_world: None,
+        window: None,
     };
     let cmd = args::build(v, &libs, &ctx, &env).unwrap();
     let mut out = vec![cmd.program.display().to_string()];
