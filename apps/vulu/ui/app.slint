@@ -1,0 +1,35 @@
+import { Theme } from "theme.slint";
+import { LoginPage } from "login.slint";
+import { LibraryPage, Pack } from "library.slint";
+export { Pack }
+
+export { Theme }
+
+export component AppWindow inherits Window {
+    title: "vulu";
+    // Sabit boyut: Window'a width/height verilince yeniden boyutlandırılamaz.
+    width: 900px; height: 560px;
+    background: Theme.paper;
+    default-font-size: 14px;
+
+    in property <string> version;
+    in property <[Pack]> packs;
+    in property <float> progress;
+    in property <string> status: "Hazır.";
+    in property <bool> busy;
+    in-out property <int> page: 0;
+    in-out property <string> username;
+    in-out property <string> password;
+    callback play();
+
+    if root.page == 0: LoginPage {
+        username <=> root.username;
+        password <=> root.password;
+        login => { if (root.username != "") { root.page = 1; } }
+    }
+    if root.page == 1: LibraryPage {
+        packs: root.packs; username: root.username; version: root.version;
+        progress: root.progress; status: root.status; busy: root.busy;
+        play => { root.play(); }
+    }
+}

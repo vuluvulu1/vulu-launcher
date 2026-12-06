@@ -1,0 +1,19 @@
+[package]
+name = "vulu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["gpu"]
+# femtovg (OpenGL) + yazılım çizici yedeği
+gpu = ["slint/renderer-femtovg"]
+
+[dependencies]
+vulu-core.workspace = true
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "time", "macros"] }
+
+[build-dependencies]
+slint-build = "1.19"

@@ -1,0 +1,44 @@
+import { Theme } from "theme.slint";
+
+export component Field inherits Rectangle {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> secret: false;
+    in-out property <string> text;
+    callback accepted();
+    height: 58px;
+    VerticalLayout {
+        spacing: 4px;
+        Text { text: root.label; color: Theme.muted; font-size: 12px; }
+        Rectangle {
+            height: 34px;
+            border-width: 1px;
+            border-color: input.has-focus ? Theme.accent : Theme.rule;
+            border-radius: Theme.radius;
+            background: #fffdf8;
+            input := TextInput {
+                x: 10px; width: parent.width - 20px;
+                vertical-alignment: center;
+                text <=> root.text;
+                input-type: root.secret ? InputType.password : InputType.text;
+                color: Theme.ink;
+                font-size: 15px;
+                accepted => { root.accepted(); }
+            }
+            if root.text == "" && !input.has-focus: Text {
+                x: 10px; text: root.placeholder; color: Theme.muted; font-size: 15px; vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 40px;
+    border-radius: Theme.radius;
+    background: !root.enabled ? Theme.rule : touch.pressed ? Theme.accent.darker(20%) : touch.has-hover ? Theme.accent.brighter(10%) : Theme.accent;
+    Text { text: root.text; color: Theme.accent-ink; font-size: 15px; font-weight: 600; }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: pointer; }
+}

@@ -1,0 +1,67 @@
+import { Theme } from "theme.slint";
+import { PrimaryButton } from "parts.slint";
+
+export struct Pack { name: string, mc-version: string, loader: string, size-mb: int }
+
+export component LibraryPage inherits Rectangle {
+    in property <[Pack]> packs;
+    in property <string> username;
+    in property <string> version;
+    in property <float> progress;
+    in property <string> status;
+    in property <bool> busy;
+    in-out property <int> selected: 0;
+    callback play();
+    background: Theme.paper;
+
+    HorizontalLayout {
+        // Sol: paket listesi
+        Rectangle {
+            width: 280px;
+            background: Theme.paper-deep;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 6px;
+                Text { text: "Kütüphane"; font-family: Theme.serif; font-size: 26px; color: Theme.ink; }
+                Text { text: "Merhaba, " + root.username; color: Theme.muted; font-size: 13px; }
+                Rectangle { height: 10px; }
+                for p[i] in root.packs: Rectangle {
+                    height: 52px;
+                    border-radius: Theme.radius;
+                    background: i == root.selected ? Theme.paper : ta.has-hover ? Theme.paper.darker(3%) : transparent;
+                    Rectangle { x: 0; width: 3px; background: i == root.selected ? Theme.accent : transparent; }
+                    VerticalLayout {
+                        padding-left: 14px; alignment: center; spacing: 2px;
+                        Text { text: p.name; color: Theme.ink; font-size: 15px; font-weight: i == root.selected ? 600 : 400; }
+                        Text { text: p.mc-version + " · " + p.loader; color: Theme.muted; font-size: 12px; }
+                    }
+                    ta := TouchArea { enabled: !root.busy; clicked => { root.selected = i; } }
+                }
+                Rectangle {}
+                Text { text: "vulu " + root.version + " · Made with Slint"; color: Theme.muted; font-size: 11px; }
+            }
+        }
+        // Sağ: seçili paket
+        VerticalLayout {
+            padding: 36px;
+            spacing: 10px;
+            Text { text: root.packs[root.selected].name; font-family: Theme.serif; font-size: 38px; color: Theme.ink; }
+            Text {
+                text: "Minecraft " + root.packs[root.selected].mc-version + " · " + root.packs[root.selected].loader
+                    + " · " + root.packs[root.selected].size-mb + " MB";
+                color: Theme.muted; font-size: 14px;
+            }
+            Rectangle { height: 1px; background: Theme.rule; }
+            Rectangle {}
+            Text { text: root.status; color: Theme.muted; font-size: 13px; }
+            Rectangle {
+                height: 6px; border-radius: 3px; background: Theme.rule;
+                Rectangle { x: 0; width: parent.width * root.progress; border-radius: 3px; background: Theme.accent; }
+            }
+            HorizontalLayout {
+                alignment: end;
+                PrimaryButton { width: 160px; text: root.busy ? "Hazırlanıyor…" : "Oyna"; enabled: !root.busy; clicked => { root.play(); } }
+            }
+        }
+    }
+}

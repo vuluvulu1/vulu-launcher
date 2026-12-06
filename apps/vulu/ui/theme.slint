@@ -1,0 +1,13 @@
+// Kütüphane temasının sade hali: kâğıt zemin, koyu mürekkep, kiremit vurgu.
+export global Theme {
+    out property <color> paper: #f4efe4;
+    out property <color> paper-deep: #ebe3d3;
+    out property <color> ink: #1d1a16;
+    out property <color> muted: #6f665a;
+    out property <color> accent: #7a3b2e;
+    out property <color> accent-ink: #fbf7ef;
+    out property <color> rule: #d8ccb6;
+    // Slint genel "serif" adını çözmüyor; Rust tarafı platforma göre ayarlar (Windows: Georgia).
+    in-out property <string> serif: "Noto Serif";
+    out property <length> radius: 3px;
+}
