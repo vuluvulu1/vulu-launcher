@@ -93,3 +93,9 @@ fn legacy_neoforge_1_20_1_matches_cmllib() {
     let v = Version::merge(load("neoforge-legacy-1.20.1-forge-47.1.106"), load("1.20.1"));
     assert_same_in("1.20.1-forge-47.1.106", &v, "1.20.1");
 }
+
+#[test]
+fn vanilla_1_16_5_matches_cmllib() {
+    // Java 8 dönemi: eski natives biçimi ("natives" haritası + sınıflayıcılar)
+    assert_same("1.16.5", &load("1.16.5"));
+}
