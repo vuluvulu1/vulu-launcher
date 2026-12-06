@@ -31,16 +31,16 @@ export component SettingsBody inherits VerticalLayout {
     spacing: 2px;
 
     Row {
-        label: "Varsayılan RAM";
-        Chip { text: "Paketin önerdiği"; on: root.ram == 0; clicked => { root.set-ram(0); } }
-        for gb in [4, 8, 12, 16]: Chip { text: gb + " GB"; on: root.ram == gb; clicked => { root.set-ram(gb); } }
+        label: @tr("Varsayılan RAM");
+        Chip { text: @tr("Paketin önerdiği"); on: root.ram == 0; clicked => { root.set-ram(0); } }
+        for gb in [4, 8, 12, 16]: Chip { text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
         Rectangle { }
     }
     Row {
         label: "Java";
-        Chip { text: "Otomatik"; on: !root.java-custom; clicked => { root.set-java-custom(false); } }
-        Chip { text: "Kendi Java'm"; on: root.java-custom; clicked => { root.set-java-custom(true); } }
-        if root.java-custom: GhostButton { text: root.java-path == "" ? "Dosya seç…" : "Değiştir"; height: 28px; clicked => { root.pick-java(); } }
+        Chip { text: @tr("Otomatik"); on: !root.java-custom; clicked => { root.set-java-custom(false); } }
+        Chip { text: @tr("Kendi Java'm"); on: root.java-custom; clicked => { root.set-java-custom(true); } }
+        if root.java-custom: GhostButton { text: root.java-path == "" ? @tr("Dosya seç…") : @tr("Değiştir"); height: 28px; clicked => { root.pick-java(); } }
         if root.java-custom: Text {
             text: root.java-path; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide;
             horizontal-stretch: 1;
@@ -48,23 +48,23 @@ export component SettingsBody inherits VerticalLayout {
         if !root.java-custom: Rectangle { }
     }
     Row {
-        label: "Oyun penceresi";
-        w := NumberField { label: "Genişlik"; text: root.game-width; edited(t) => { root.set-size(t, h.text); } }
+        label: @tr("Oyun penceresi");
+        w := NumberField { label: @tr("Genişlik"); text: root.game-width; edited(t) => { root.set-size(t, h.text); } }
         Text { text: "×"; color: Theme.muted; vertical-alignment: center; }
-        h := NumberField { label: "Yükseklik"; text: root.game-height; edited(t) => { root.set-size(w.text, t); } }
-        Chip { text: "Tam ekran"; on: root.fullscreen; clicked => { root.set-fullscreen(!root.fullscreen); } }
+        h := NumberField { label: @tr("Yükseklik"); text: root.game-height; edited(t) => { root.set-size(w.text, t); } }
+        Chip { text: @tr("Tam ekran"); on: root.fullscreen; clicked => { root.set-fullscreen(!root.fullscreen); } }
         Rectangle { }
     }
     Row {
-        label: "Dil";
+        label: @tr("Dil");
         Chip { text: "Türkçe"; on: root.language == "tr"; clicked => { root.set-language("tr"); } }
         Chip { text: "English"; on: root.language == "en"; clicked => { root.set-language("en"); } }
         Rectangle { }
     }
     Row {
-        label: "Kapatınca";
-        Chip { text: "Tamamen kapan"; on: !root.tray; clicked => { root.set-tray(false); } }
-        Chip { text: "Tepside kal"; on: root.tray; clicked => { root.set-tray(true); } }
+        label: @tr("Kapatınca");
+        Chip { text: @tr("Tamamen kapan"); on: !root.tray; clicked => { root.set-tray(false); } }
+        Chip { text: @tr("Tepside kal"); on: root.tray; clicked => { root.set-tray(true); } }
         Rectangle { }
     }
     Rectangle { }

@@ -105,7 +105,7 @@ export component MainWindow inherits Window {
     close-modal => { root.modal = 0; root.modal-changed(0); }
 
     if root.screen == 0: Rectangle {
-        Text { text: "Bağlanıyor…"; color: Theme.muted; font-size: 14px; }
+        Text { text: @tr("Bağlanıyor…"); color: Theme.muted; font-size: 14px; }
     }
     login := LoginCard {
         opacity: root.screen == 1 && root.entered ? 1 : 0;
@@ -161,7 +161,7 @@ export component MainWindow inherits Window {
         }
     }
 
-    Modal { open: root.modal == 1; title: "Paket ekle"; card-width: 560px; card-height: 360px; close => { root.close-modal(); }
+    Modal { open: root.modal == 1; title: @tr("Paket ekle"); card-width: 560px; card-height: 360px; close => { root.close-modal(); }
         AddPackBody {
             packs: root.packs; job-active: root.job-active; job-pack: root.job-pack; job-text: root.job-text; job-error: root.job-error;
             install(id) => { root.install(id); }
@@ -177,7 +177,7 @@ export component MainWindow inherits Window {
             set-ram(gb) => { root.set-ram(gb); }
             delete => { root.delete-instance(); }
         } }
-    Modal { open: root.modal == 3; title: "Ayarlar"; card-width: 580px; card-height: 340px; close => { root.close-modal(); }
+    Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 580px; card-height: 340px; close => { root.close-modal(); }
         SettingsBody {
             ram: root.s-ram; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
             game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray;
@@ -191,7 +191,7 @@ export component MainWindow inherits Window {
             set-tray(t) => { root.set-tray(t); }
             open-url(u) => { root.open-url(u); }
         } }
-    Modal { open: root.modal == 4; title: "Hesap"; card-width: 600px; card-height: 372px; close => { root.close-modal(); }
+    Modal { open: root.modal == 4; title: @tr("Hesap"); card-width: 600px; card-height: 372px; close => { root.close-modal(); }
         AccountBody {
             account: root.account; skin: root.skin; has-skin: root.has-skin; slim: root.skin-slim;
             msg: root.account-msg; msg-ok: root.account-ok; busy: root.account-busy;
@@ -201,17 +201,17 @@ export component MainWindow inherits Window {
             change-password(c, a, b) => { root.change-password(c, a, b); }
             logout => { root.logout(); }
         } }
-    Modal { open: root.modal == 5; title: "Duyuru"; card-height: root.ann-text == "" ? 160px : 320px; close => { root.close-modal(); }
+    Modal { open: root.modal == 5; title: @tr("Duyuru"); card-height: root.ann-text == "" ? 160px : 320px; close => { root.close-modal(); }
         AnnounceBody { text: root.ann-text; author: root.ann-author; date: root.ann-date; } }
-    Modal { open: root.modal == 6; title: "Konsol"; card-width: 660px; card-height: 390px; close => { root.close-modal(); }
+    Modal { open: root.modal == 6; title: @tr("Konsol"); card-width: 660px; card-height: 390px; close => { root.close-modal(); }
         ConsoleBody { text: root.console-text; open: root.modal == 6; open-logs => { root.open-logs(); } } }
-    Modal { open: root.modal == 7; title: "Elle indirilecek dosyalar"; card-width: 560px; card-height: 340px; close => { root.close-modal(); }
+    Modal { open: root.modal == 7; title: @tr("Elle indirilecek dosyalar"); card-width: 560px; card-height: 340px; close => { root.close-modal(); }
         ManualBody {
             files: root.manual;
             open-url(u) => { root.open-url(u); }
             open-folder => { root.open-folder(); }
             recheck => { root.recheck-manual(); }
         } }
-    Modal { open: root.modal == 8; title: "Güncelleme var"; card-height: 200px; close => { root.close-modal(); }
+    Modal { open: root.modal == 8; title: @tr("Güncelleme var"); card-height: 200px; close => { root.close-modal(); }
         UpdateBody { choose(u) => { root.update-choice(u); } } }
 }

@@ -134,5 +134,5 @@ export component NumberField inherits Rectangle {
         accessible-label: root.label;
         edited => { root.edited(self.text); }
     }
-    if root.text == "" && !input.has-focus: Text { text: "oto"; color: Theme.muted; font-size: 12px; }
+    if root.text == "" && !input.has-focus: Text { text: @tr("oto"); color: Theme.muted; font-size: 12px; }
 }

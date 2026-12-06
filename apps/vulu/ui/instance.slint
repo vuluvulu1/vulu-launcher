@@ -26,21 +26,21 @@ export component InstanceBody inherits VerticalLayout {
     callback delete();
     property <bool> confirm;
     spacing: 4px;
-    Row { label: "İçerik"; Text { text: "yakında: modlar, kaynak paketleri, CurseForge'dan ekle"; color: Theme.muted; font-size: 12px; vertical-alignment: center; } }
-    Row { label: "Yedekler"; Text { text: "yakında"; color: Theme.muted; font-size: 12px; vertical-alignment: center; } }
-    if root.update: Row { label: "Paket"; PrimaryButton { width: 160px; height: 32px; text: "Güncelle ve oyna"; enabled: !root.busy; clicked => { root.update-now(); } } Rectangle { } }
-    Row { label: "Klasör"; GhostButton { text: "Klasörü aç"; clicked => { root.open-folder(); } } Rectangle { } }
+    Row { label: @tr("İçerik"); Text { text: @tr("yakında: modlar, kaynak paketleri, CurseForge'dan ekle"); color: Theme.muted; font-size: 12px; vertical-alignment: center; } }
+    Row { label: @tr("Yedekler"); Text { text: @tr("yakında"); color: Theme.muted; font-size: 12px; vertical-alignment: center; } }
+    if root.update: Row { label: @tr("Paket"); PrimaryButton { width: 160px; height: 32px; text: @tr("Güncelle ve oyna"); enabled: !root.busy; clicked => { root.update-now(); } } Rectangle { } }
+    Row { label: @tr("Klasör"); GhostButton { text: @tr("Klasörü aç"); clicked => { root.open-folder(); } } Rectangle { } }
     Row {
         label: "RAM";
-        Chip { text: "Ayarlardaki"; on: root.ram == 0; clicked => { root.set-ram(0); } }
-        for gb in [4, 8, 12, 16]: Chip { text: gb + " GB"; on: root.ram == gb; clicked => { root.set-ram(gb); } }
+        Chip { text: @tr("Ayarlardaki"); on: root.ram == 0; clicked => { root.set-ram(0); } }
+        for gb in [4, 8, 12, 16]: Chip { text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
         Rectangle { }
     }
     Row {
-        label: "Sil";
-        if !root.confirm: GhostButton { text: "Instance'ı sil"; tint: Theme.danger; enabled: !root.busy; clicked => { root.confirm = true; } }
-        if root.confirm: GhostButton { text: "Vazgeç"; clicked => { root.confirm = false; } }
-        if root.confirm: PrimaryButton { width: 150px; height: 32px; text: "Evet, klasörüyle sil"; clicked => { root.confirm = false; root.delete(); } }
+        label: @tr("Sil");
+        if !root.confirm: GhostButton { text: @tr("Instance'ı sil"); tint: Theme.danger; enabled: !root.busy; clicked => { root.confirm = true; } }
+        if root.confirm: GhostButton { text: @tr("Vazgeç"); clicked => { root.confirm = false; } }
+        if root.confirm: PrimaryButton { width: 150px; height: 32px; text: @tr("Evet, klasörüyle sil"); clicked => { root.confirm = false; root.delete(); } }
         Rectangle { }
     }
 }
@@ -53,7 +53,7 @@ export component ManualBody inherits VerticalLayout {
     callback recheck();
     spacing: 8px;
     Text {
-        text: "CurseForge bu dosyaların launcher'dan indirilmesine izin vermiyor. Her birini tarayıcıda indirip belirtilen klasöre koy, sonra denetle.";
+        text: @tr("CurseForge bu dosyaların launcher'dan indirilmesine izin vermiyor. Her birini tarayıcıda indirip belirtilen klasöre koy, sonra denetle.");
         color: Theme.muted; font-size: 12px; wrap: word-wrap;
     }
     Flickable {
@@ -67,25 +67,25 @@ export component ManualBody inherits VerticalLayout {
                     Text { text: f.title; color: Theme.ink; font-size: 13px; overflow: elide; }
                     Text { text: f.file; color: Theme.muted; font-size: 10px; overflow: elide; }
                 }
-                GhostButton { text: "Tarayıcıda aç"; clicked => { root.open-url(f.url); } }
+                GhostButton { text: @tr("Tarayıcıda aç"); clicked => { root.open-url(f.url); } }
             }
         }
     }
     HorizontalLayout {
         spacing: 8px; alignment: end;
-        GhostButton { text: "Klasörü aç"; clicked => { root.open-folder(); } }
-        PrimaryButton { width: 190px; text: "Yerine koydum, denetle"; clicked => { root.recheck(); } }
+        GhostButton { text: @tr("Klasörü aç"); clicked => { root.open-folder(); } }
+        PrimaryButton { width: 190px; text: @tr("Yerine koydum, denetle"); clicked => { root.recheck(); } }
     }
 }
 
 export component UpdateBody inherits VerticalLayout {
     callback choose(bool);
     spacing: 14px;
-    Text { text: "Bu paketin yeni bir sürümü var. Şimdi güncellemek ister misin?"; color: Theme.ink; font-size: 14px; wrap: word-wrap; }
+    Text { text: @tr("Bu paketin yeni bir sürümü var. Şimdi güncellemek ister misin?"); color: Theme.ink; font-size: 14px; wrap: word-wrap; }
     Rectangle { }
     HorizontalLayout {
         spacing: 8px; alignment: end;
-        GhostButton { text: "Şimdilik oyna"; clicked => { root.choose(false); } }
-        PrimaryButton { width: 170px; text: "Güncelle ve oyna"; clicked => { root.choose(true); } }
+        GhostButton { text: @tr("Şimdilik oyna"); clicked => { root.choose(false); } }
+        PrimaryButton { width: 170px; text: @tr("Güncelle ve oyna"); clicked => { root.choose(true); } }
     }
 }

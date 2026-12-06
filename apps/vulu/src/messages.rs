@@ -1,0 +1,201 @@
+//! Rust tarafında üretilen arayüz metinleri (TR kaynak, EN çeviri). Slint metinleri `@tr()` + `lang/` ile çevrilir.
+
+use std::sync::atomic::{AtomicU8, Ordering};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    Tr,
+    En,
+}
+
+impl Lang {
+    /// Ayardaki kod ("en" dışındaki her şey Türkçe).
+    pub fn from_code(code: &str) -> Self {
+        if code == "en" { Lang::En } else { Lang::Tr }
+    }
+}
+
+static LANG: AtomicU8 = AtomicU8::new(0);
+
+/// Geçerli dil (arayüz ve işçi iş parçacıkları paylaşır).
+pub fn set_lang(l: Lang) {
+    LANG.store(l as u8, Ordering::Relaxed);
+}
+
+pub fn lang() -> Lang {
+    if LANG.load(Ordering::Relaxed) == Lang::En as u8 { Lang::En } else { Lang::Tr }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Msg {
+    Play,
+    StageJava,
+    StageLoader,
+    StageFiles,
+    StageSkins,
+    StageStarting,
+    InGame,
+    Retry,
+    OfflineBlocked,
+    PasswordEmpty,
+    PasswordMismatch,
+    PasswordChanged,
+    SkinUploaded,
+    SkinReset,
+    PickSkin,
+    PickJava,
+    FileUnreadable,
+    PacksFailed,
+    UpdateFailed,
+    /// "129 içerik"
+    ContentCount,
+    SessionExpired,
+    NoNetwork,
+    Ownership,
+}
+
+#[cfg(test)]
+pub const ALL: &[Msg] = &[
+    Msg::Play,
+    Msg::StageJava,
+    Msg::StageLoader,
+    Msg::StageFiles,
+    Msg::StageSkins,
+    Msg::StageStarting,
+    Msg::InGame,
+    Msg::Retry,
+    Msg::OfflineBlocked,
+    Msg::PasswordEmpty,
+    Msg::PasswordMismatch,
+    Msg::PasswordChanged,
+    Msg::SkinUploaded,
+    Msg::SkinReset,
+    Msg::PickSkin,
+    Msg::PickJava,
+    Msg::FileUnreadable,
+    Msg::PacksFailed,
+    Msg::UpdateFailed,
+    Msg::ContentCount,
+    Msg::SessionExpired,
+    Msg::NoNetwork,
+    Msg::Ownership,
+];
+
+pub fn text(key: Msg, lang: Lang) -> &'static str {
+    let (tr, en) = match key {
+        Msg::Play => ("OYNA", "PLAY"),
+        Msg::StageJava => ("Java hazırlanıyor", "Preparing Java"),
+        Msg::StageLoader => ("Mod yükleyici hazırlanıyor", "Preparing mod loader"),
+        Msg::StageFiles => ("Dosyalar denetleniyor", "Checking files"),
+        Msg::StageSkins => ("Skinler hazırlanıyor", "Preparing skins"),
+        Msg::StageStarting => ("Oyun açılıyor", "Starting the game"),
+        Msg::InGame => ("Oyunda", "In game"),
+        Msg::Retry => ("Tekrar dene", "Try again"),
+        Msg::OfflineBlocked => (
+            "Çevrimdışı oynamak için Minecraft sahipliği doğrulanmış olmalı. İnternete bağlanınca tekrar dene.",
+            "Playing offline needs a verified Minecraft purchase. Try again when you are online.",
+        ),
+        Msg::PasswordEmpty => ("Şifre alanları boş olamaz", "Password fields cannot be empty"),
+        Msg::PasswordMismatch => ("Yeni şifreler aynı değil", "The new passwords do not match"),
+        Msg::PasswordChanged => (
+            "Şifre değişti. Diğer cihazlardaki oturumlar kapatıldı.",
+            "Password changed. You were signed out on other devices.",
+        ),
+        Msg::SkinUploaded => ("Skin yüklendi", "Skin uploaded"),
+        Msg::SkinReset => ("Varsayılan skine dönüldü", "Back to the default skin"),
+        Msg::PickSkin => ("Skin seç", "Choose a skin"),
+        Msg::PickJava => ("Java seç", "Choose Java"),
+        Msg::FileUnreadable => ("dosya okunamadı", "could not read the file"),
+        Msg::PacksFailed => ("paketler alınamadı", "could not load packs"),
+        Msg::UpdateFailed => ("güncellenemedi", "update failed"),
+        Msg::ContentCount => ("içerik", "items"),
+        Msg::SessionExpired => ("Oturumun süresi doldu, yeniden giriş yap.", "Your session expired, please sign in again."),
+        Msg::NoNetwork => ("Sunucuya bağlanılamadı. İnternet bağlantını denetle.", "Could not reach the server. Check your internet connection."),
+        Msg::Ownership => (
+            vulu_play::OWNERSHIP_TEXT,
+            "To play on this server, your Minecraft account must be linked to your vulu account.",
+        ),
+    };
+    match lang {
+        Lang::Tr => tr,
+        Lang::En => en,
+    }
+}
+
+/// Geçerli dilde metin.
+pub fn t(key: Msg) -> &'static str {
+    text(key, lang())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_msg_has_both_languages() {
+        for &m in ALL {
+            let (tr, en) = (text(m, Lang::Tr), text(m, Lang::En));
+            assert!(!tr.is_empty() && !en.is_empty(), "{m:?}");
+            if m != Msg::Play {
+                assert_ne!(tr, en, "{m:?} çevrilmemiş");
+            }
+        }
+        assert_eq!(text(Msg::Ownership, Lang::Tr), vulu_play::OWNERSHIP_TEXT);
+    }
+
+    /// `@tr("...")` metinleri (kaçışlar olduğu gibi).
+    fn slint_strings() -> Vec<String> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap() {
+            let src = std::fs::read_to_string(e.unwrap().path()).unwrap();
+            let mut rest = src.as_str();
+            while let Some(i) = rest.find("@tr(\"") {
+                rest = &rest[i + 5..];
+                let mut end = 0;
+                let b = rest.as_bytes();
+                while b[end] != b'"' {
+                    end += if b[end] == b'\\' { 2 } else { 1 };
+                }
+                out.push(rest[..end].to_string());
+                rest = &rest[end..];
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// vulu.po: tek satırlık `msgid "..."` / `msgstr "..."` çiftleri.
+    fn po() -> std::collections::HashMap<String, String> {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lang/en/LC_MESSAGES/vulu.po");
+        let src = std::fs::read_to_string(p).unwrap_or_default();
+        let unq = |l: &str, k: &str| l.strip_prefix(k).map(|v| v.trim().trim_matches('"').to_string());
+        let mut map = std::collections::HashMap::new();
+        let mut id = None;
+        for line in src.lines() {
+            if let Some(v) = unq(line, "msgid ") {
+                id = Some(v);
+            } else if let (Some(v), Some(k)) = (unq(line, "msgstr "), id.take()) {
+                map.insert(k, v);
+            }
+        }
+        map
+    }
+
+    #[test]
+    fn po_covers_all_tr_strings() {
+        let strings = slint_strings();
+        assert!(strings.len() > 50, "{}", strings.len());
+        let po = po();
+        let missing: Vec<_> = strings.iter().filter(|s| po.get(*s).is_none_or(|t| t.is_empty())).collect();
+        assert!(missing.is_empty(), "çevrilmemiş: {missing:#?}");
+    }
+
+    #[test]
+    fn lang_codes() {
+        assert_eq!(Lang::from_code("en"), Lang::En);
+        assert_eq!(Lang::from_code("tr"), Lang::Tr);
+        assert_eq!(Lang::from_code(""), Lang::Tr);
+    }
+}

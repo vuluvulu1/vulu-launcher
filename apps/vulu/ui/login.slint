@@ -17,19 +17,19 @@ export component LoginCard inherits Rectangle {
                 width: 300px;
                 spacing: 10px;
                 Text { text: "vulu"; font-family: Theme.serif; font-size: 42px; color: Theme.ink; horizontal-alignment: center; }
-                Text { text: "Giriş yap, oyna."; color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
-                Field { label: "Kullanıcı adı"; placeholder: "kullanıcı adın"; text <=> root.user; accepted => { if (root.user != "" && root.pass != "") { root.login(root.user, root.pass); } } }
-                Field { label: "Şifre"; placeholder: "••••••"; secret: true; text <=> root.pass; accepted => { if (root.user != "" && root.pass != "") { root.login(root.user, root.pass); } } }
+                Text { text: @tr("Giriş yap, oyna."); color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
+                Field { label: @tr("Kullanıcı adı"); placeholder: @tr("kullanıcı adın"); text <=> root.user; accepted => { if (root.user != "" && root.pass != "") { root.login(root.user, root.pass); } } }
+                Field { label: @tr("Şifre"); placeholder: "••••••"; secret: true; text <=> root.pass; accepted => { if (root.user != "" && root.pass != "") { root.login(root.user, root.pass); } } }
                 if root.error != "": Text { text: root.error; color: Theme.danger; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }
                 PrimaryButton {
-                    text: root.busy ? "Giriş yapılıyor…" : "Giriş";
+                    text: root.busy ? @tr("Giriş yapılıyor…") : @tr("Giriş");
                     enabled: !root.busy && root.user != "" && root.pass != "";
                     clicked => { root.login(root.user, root.pass); }
                 }
                 HorizontalLayout {
                     alignment: center; spacing: 4px;
-                    Text { text: "Hesabın yok mu?"; color: Theme.muted; font-size: 13px; }
-                    Link { text: "Kayıt ol"; clicked => { root.register(); } }
+                    Text { text: @tr("Hesabın yok mu?"); color: Theme.muted; font-size: 13px; }
+                    Link { text: @tr("Kayıt ol"); clicked => { root.register(); } }
                 }
             }
         }

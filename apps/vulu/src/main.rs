@@ -3,6 +3,7 @@
 
 mod controller;
 mod logging;
+mod messages;
 mod single;
 mod skin;
 mod splash;
@@ -86,6 +87,7 @@ fn main() -> anyhow::Result<()> {
         h.saved = st.selected;
         h.seen_announcement = st.seen_announcement;
         h.settings = SettingsForm::from_settings(&Settings::load_or_default(&paths.settings()));
+        apply_language(&h.settings.language);
     });
 
     // Geliştirme: VULU_DEV_AUTOPLAY=1 → liste gelince bir kez Oyna (tıklama aracı olmadan uçtan uca deneme)
@@ -260,7 +262,10 @@ fn main() -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
-        ui.on_set_language(move |l| act(&|h| h.on_settings(|f| f.language = l.to_string())));
+        ui.on_set_language(move |l| {
+            apply_language(&l);
+            act(&|h| h.on_settings(|f| f.language = l.to_string()))
+        });
     }
     {
         let act = act.clone();
@@ -333,6 +338,16 @@ fn main() -> anyhow::Result<()> {
     slint::run_event_loop()?;
     drop(rt);
     Ok(())
+}
+
+/// Dili hemen uygular: Slint metinleri (gömülü çeviri; Türkçe kaynak = boş seçim) ve Rust metinleri.
+fn apply_language(code: &str) {
+    let lang = messages::Lang::from_code(code);
+    messages::set_lang(lang);
+    let sel = if lang == messages::Lang::En { "en" } else { "" };
+    if let Err(e) = slint::select_bundled_translation(sel) {
+        tracing::warn!("dil seçilemedi ({code}): {e}");
+    }
 }
 
 /// Ölçüm: VULU_STARTUP_PROBE=1 → ilk kare çizildikten sonra süreyi yaz ve çık.

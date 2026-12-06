@@ -26,7 +26,7 @@ export component Modal inherits Rectangle {
             padding: 18px; spacing: 12px;
             HorizontalLayout {
                 Text { text: root.title; font-family: Theme.serif; font-size: 20px; color: Theme.ink; vertical-alignment: center; }
-                IconButton { icon: "✕"; label: "Kapat"; clicked => { root.close(); } }
+                IconButton { icon: "✕"; label: @tr("Kapat"); clicked => { root.close(); } }
             }
             Rectangle { height: 1px; background: Theme.rule; }
             @children

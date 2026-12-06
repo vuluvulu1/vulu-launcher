@@ -10,6 +10,7 @@ use vulu_core::ui_state::UiState;
 use vulu_play::{Event, Stage};
 
 pub use crate::controller::Cmd;
+use crate::messages::{Msg, t};
 
 /// Ana ekrandaki bir instance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -423,9 +424,9 @@ impl Home {
             return None;
         }
         let err = if current.is_empty() || new.is_empty() {
-            Some("Şifre alanları boş olamaz")
+            Some(t(Msg::PasswordEmpty))
         } else if new != again {
-            Some("Yeni şifreler aynı değil")
+            Some(t(Msg::PasswordMismatch))
         } else {
             None
         };

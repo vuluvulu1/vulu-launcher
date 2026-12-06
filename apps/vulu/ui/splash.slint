@@ -68,7 +68,7 @@ export component SplashWindow inherits Window {
     }
     Text {
         y: root.height / 2 + 62px; width: root.width; horizontal-alignment: center;
-        text: "oyuna hazırlanıyor";
+        text: @tr("oyuna hazırlanıyor");
         color: Theme.muted; font-size: 12px; letter-spacing: 2px;
         opacity: root.started && !root.leaving ? 1 : 0;
         animate opacity { duration: 500ms; delay: 700ms; }

@@ -11,6 +11,7 @@ use vulu_core::{InstanceStore, Paths, packs};
 use vulu_net::{CancellationToken, Net, ServerConfig};
 use vulu_play::{Event, PlayError};
 
+use crate::messages::{Msg, t};
 use crate::state::{Announce, InstanceView, JobUpdate, PackRow, Profile, SettingsForm, Update};
 
 /// Arayüzden denetleyiciye.
@@ -73,6 +74,15 @@ pub fn is_offline_error(e: &vulu_auth::Error) -> bool {
     }
 }
 
+/// Giriş/oturum hatasının kullanıcıya gösterilen metni (bilinenler geçerli dilde, gerisi sunucunun metni).
+pub fn auth_error_text(e: &vulu_auth::Error) -> String {
+    match e {
+        vulu_auth::Error::SessionExpired => t(Msg::SessionExpired).into(),
+        e if is_offline_error(e) => t(Msg::NoNetwork).into(),
+        e => e.to_string(),
+    }
+}
+
 struct Worker {
     paths: Paths,
     net: Net,
@@ -122,7 +132,7 @@ impl Worker {
             Some(Err(e)) if !is_offline_error(&e) => {
                 let msg = match e {
                     vulu_auth::Error::NotLoggedIn => None,
-                    other => Some(other.to_string()),
+                    other => Some(auth_error_text(&other)),
                 };
                 self.send(Update::NeedLogin(msg));
             }
@@ -184,7 +194,7 @@ impl Worker {
         match cmd {
             Cmd::Login { user, pass } => match self.auth().login(&user, &pass).await {
                 Ok(acc) => self.logged_in(acc.username).await,
-                Err(e) => self.send(Update::NeedLogin(Some(e.to_string()))),
+                Err(e) => self.send(Update::NeedLogin(Some(auth_error_text(&e)))),
             },
             Cmd::Logout => {
                 if let Err(e) = self.auth().logout().await {
@@ -254,20 +264,20 @@ impl Worker {
             Cmd::LoadProfile => self.load_profile().await,
             Cmd::ChangePassword { current, new } => {
                 let (ok, text) = match self.auth().change_password(&current, &new).await {
-                    Ok(()) => (true, "Şifre değişti. Diğer cihazlardaki oturumlar kapatıldı.".to_string()),
-                    Err(e) => (false, e.to_string()),
+                    Ok(()) => (true, t(Msg::PasswordChanged).to_string()),
+                    Err(e) => (false, auth_error_text(&e)),
                 };
                 self.send(Update::AccountMsg { ok, text });
             }
             Cmd::PickSkin { slim } => {
-                let r = match pick_file("Skin seç", "PNG", &["png"]).await {
+                let r = match pick_file(t(Msg::PickSkin), "PNG", &["png"]).await {
                     None => Ok(String::new()),
                     Some(path) => self.upload_skin(&path, slim).await,
                 };
                 self.account_done(r).await;
             }
             Cmd::ResetSkin => {
-                let r = vulu_auth::reset_skin(&self.net).await.map(|_| "Varsayılan skine dönüldü".to_string());
+                let r = vulu_auth::reset_skin(&self.net).await.map(|_| t(Msg::SkinReset).to_string());
                 self.account_done(r.map_err(|e| e.to_string())).await;
             }
             Cmd::SetSkinModel(slim) => {
@@ -275,7 +285,7 @@ impl Worker {
                 self.account_done(r.map_err(|e| e.to_string())).await;
             }
             Cmd::PickJava => {
-                if let Some(path) = pick_file("Java seç", "Java", if cfg!(windows) { &["exe"] } else { &[] }).await {
+                if let Some(path) = pick_file(t(Msg::PickJava), "Java", if cfg!(windows) { &["exe"] } else { &[] }).await {
                     let p = self.paths.settings();
                     let mut s = Settings::load_or_default(&p);
                     s.java_mode = Some("custom".into());
@@ -309,10 +319,10 @@ impl Worker {
     }
 
     async fn upload_skin(&self, path: &std::path::Path, slim: bool) -> Result<String, String> {
-        let png = std::fs::read(path).map_err(|e| format!("dosya okunamadı: {e}"))?;
+        let png = std::fs::read(path).map_err(|e| format!("{}: {e}", t(Msg::FileUnreadable)))?;
         vulu_auth::check_skin(&png).map_err(|e| e.to_string())?;
         vulu_auth::upload_skin(&self.net, png.into(), slim).await.map_err(|e| e.to_string())?;
-        Ok("Skin yüklendi".into())
+        Ok(t(Msg::SkinUploaded).into())
     }
 
     /// Hesap işi bitti: sonucu bildir, profili yenile.
@@ -343,7 +353,7 @@ impl Worker {
                         if !p.loader.is_empty() && p.loader != "vanilla" {
                             meta.push(p.loader.clone());
                         }
-                        meta.push(format!("{} içerik", p.mods.len()));
+                        meta.push(format!("{} {}", p.mods.len(), t(Msg::ContentCount)));
                         PackRow {
                             id: p.id.clone(),
                             name: p.name.clone(),
@@ -354,7 +364,7 @@ impl Worker {
                     .collect();
                 self.send(Update::Packs(rows));
             }
-            Err(e) => self.send(Update::Job(JobUpdate::Failed(format!("paketler alınamadı: {e}")))),
+            Err(e) => self.send(Update::Job(JobUpdate::Failed(format!("{}: {e}", t(Msg::PacksFailed))))),
         }
     }
 
@@ -369,7 +379,7 @@ impl Worker {
             let store = InstanceStore::new(&self.paths.instances());
             let key = store.try_load(&folder).and_then(|m| m.shared_pack_id).unwrap_or_default();
             if let Err(e) = pack_apply::update(&self.net, &store, &key, &Job { cancel: &cancel, log: &*log }).await {
-                self.send(Update::PlayFailed(format!("güncellenemedi: {e}")));
+                self.send(Update::PlayFailed(format!("{}: {e}", t(Msg::UpdateFailed))));
                 return;
             }
         }
@@ -394,6 +404,7 @@ impl Worker {
                 tracing::error!("oyun açılamadı: {e:#}");
                 self.send(Update::PlayFailed(format!("{e:#}")));
             }
+            Err(PlayError::Ownership) => self.send(Update::PlayFailed(t(Msg::Ownership).into())),
             Err(e) => self.send(Update::PlayFailed(e.to_string())),
         }
         if update {

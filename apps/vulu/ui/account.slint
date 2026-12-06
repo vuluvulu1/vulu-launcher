@@ -28,14 +28,14 @@ export component AccountBody inherits HorizontalLayout {
             height: 216px; border-radius: 4px; background: Theme.paper-deep;
             if root.has-skin: Image {
                 source: root.skin; width: 96px; height: 192px; image-rendering: pixelated;
-                accessible-role: image; accessible-label: "Skin önizlemesi";
+                accessible-role: image; accessible-label: @tr("Skin önizlemesi");
             }
-            if !root.has-skin: Text { text: "varsayılan\nskin"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
+            if !root.has-skin: Text { text: @tr("varsayılan\nskin"); color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
         }
         HorizontalLayout {
             spacing: 6px; alignment: center;
-            Chip { text: "Klasik"; on: !root.slim; clicked => { if (!root.busy && root.slim) { root.set-model(false); } } }
-            Chip { text: "İnce"; on: root.slim; clicked => { if (!root.busy && !root.slim) { root.set-model(true); } } }
+            Chip { text: @tr("Klasik"); on: !root.slim; clicked => { if (!root.busy && root.slim) { root.set-model(false); } } }
+            Chip { text: @tr("İnce"); on: root.slim; clicked => { if (!root.busy && !root.slim) { root.set-model(true); } } }
         }
     }
     VerticalLayout {
@@ -43,17 +43,17 @@ export component AccountBody inherits HorizontalLayout {
         Text { text: root.account; font-family: Theme.serif; font-size: 18px; color: Theme.ink; }
         HorizontalLayout {
             spacing: 8px; alignment: start;
-            GhostButton { text: "Skin yükle"; enabled: !root.busy; clicked => { root.pick-skin(root.slim); } }
-            GhostButton { text: "Varsayılana dön"; enabled: !root.busy && root.has-skin; clicked => { root.reset-skin(); } }
+            GhostButton { text: @tr("Skin yükle"); enabled: !root.busy; clicked => { root.pick-skin(root.slim); } }
+            GhostButton { text: @tr("Varsayılana dön"); enabled: !root.busy && root.has-skin; clicked => { root.reset-skin(); } }
         }
         Rectangle { height: 1px; background: Theme.rule; }
-        Text { text: "Şifre değiştir"; color: Theme.muted; font-size: 12px; }
-        cur := Field { placeholder: "Mevcut şifre"; secret: true; }
+        Text { text: @tr("Şifre değiştir"); color: Theme.muted; font-size: 12px; }
+        cur := Field { placeholder: @tr("Mevcut şifre"); secret: true; }
         HorizontalLayout {
             spacing: 8px;
-            new1 := Field { placeholder: "Yeni şifre"; secret: true; }
+            new1 := Field { placeholder: @tr("Yeni şifre"); secret: true; }
             new2 := Field {
-                placeholder: "Yeni şifre (tekrar)"; secret: true;
+                placeholder: @tr("Yeni şifre (tekrar)"); secret: true;
                 accepted => { root.change-password(cur.text, new1.text, new2.text); }
             }
         }
@@ -64,14 +64,14 @@ export component AccountBody inherits HorizontalLayout {
                 wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1;
             }
             PrimaryButton {
-                width: 150px; height: 34px; text: root.busy ? "Bekle…" : "Şifreyi değiştir"; enabled: !root.busy;
+                width: 150px; height: 34px; text: root.busy ? @tr("Bekle…") : @tr("Şifreyi değiştir"); enabled: !root.busy;
                 clicked => { root.change-password(cur.text, new1.text, new2.text); }
             }
         }
         Rectangle { }
         HorizontalLayout {
             alignment: end;
-            GhostButton { text: "Çıkış yap"; tint: Theme.danger; clicked => { root.logout(); } }
+            GhostButton { text: @tr("Çıkış yap"); tint: Theme.danger; clicked => { root.logout(); } }
         }
     }
 }

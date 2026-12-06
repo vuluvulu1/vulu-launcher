@@ -6,35 +6,31 @@ use std::rc::Rc;
 use slint::{ModelRc, VecModel};
 use vulu_play::Stage;
 
+use crate::messages::{Msg, t};
 use crate::state::{Home, Modal, PlayButton, Screen};
 use crate::{InstanceRow, MainWindow, ManualRow, PackRow};
 
 /// Oyna düğmesi: (tür, düğme metni, altındaki durum metni, ilerleme 0–1 ya da -1 belirsiz).
 pub fn play_view(p: &PlayButton) -> (i32, String, String, f32) {
     match p {
-        PlayButton::Play => (0, "OYNA".into(), String::new(), -1.0),
+        PlayButton::Play => (0, t(Msg::Play).into(), String::new(), -1.0),
         PlayButton::Busy { stage, pct } => {
-            let base = match stage {
-                Stage::Java => "Java hazırlanıyor",
-                Stage::Loader => "Mod yükleyici hazırlanıyor",
-                Stage::Files => "Dosyalar denetleniyor",
-                Stage::Skins => "Skinler hazırlanıyor",
-                Stage::Starting => "Oyun açılıyor",
-            };
+            let base = t(match stage {
+                Stage::Java => Msg::StageJava,
+                Stage::Loader => Msg::StageLoader,
+                Stage::Files => Msg::StageFiles,
+                Stage::Skins => Msg::StageSkins,
+                Stage::Starting => Msg::StageStarting,
+            });
             let status = match pct {
                 Some(p) => format!("{base} %{p}"),
                 None => base.to_string(),
             };
             (1, String::new(), status, pct.map_or(-1.0, |p| f32::from(p) / 100.0))
         }
-        PlayButton::InGame => (2, "Oyunda".into(), String::new(), -1.0),
-        PlayButton::Error(msg) => (3, "Tekrar dene".into(), msg.clone(), -1.0),
-        PlayButton::OfflineBlocked => (
-            4,
-            "OYNA".into(),
-            "Çevrimdışı oynamak için Minecraft sahipliği doğrulanmış olmalı. İnternete bağlanınca tekrar dene.".into(),
-            -1.0,
-        ),
+        PlayButton::InGame => (2, t(Msg::InGame).into(), String::new(), -1.0),
+        PlayButton::Error(msg) => (3, t(Msg::Retry).into(), msg.clone(), -1.0),
+        PlayButton::OfflineBlocked => (4, t(Msg::Play).into(), t(Msg::OfflineBlocked).into(), -1.0),
     }
 }
 
@@ -187,6 +183,18 @@ mod tests {
         el(&ui, "Şifre").set_accessible_value("gizli1");
         el(&ui, "Giriş").invoke_accessible_default_action();
         assert_eq!(*got.borrow(), Some(("ali".into(), "gizli1".into())));
+    }
+
+    #[test]
+    fn language_switches_without_restart() {
+        let ui = window();
+        ui.set_screen(1);
+        assert!(ElementHandle::find_by_accessible_label(&ui, "Sign in").next().is_none());
+        slint::select_bundled_translation("en").unwrap();
+        el(&ui, "Sign in");
+        el(&ui, "Username");
+        slint::select_bundled_translation("").unwrap();
+        el(&ui, "Giriş");
     }
 
     #[test]

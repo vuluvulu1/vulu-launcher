@@ -25,7 +25,7 @@ component SourceCard inherits Rectangle {
     VerticalLayout {
         padding: 8px; spacing: 2px; alignment: center;
         Text { text: root.title; color: Theme.ink; font-size: 14px; font-weight: 600; horizontal-alignment: center; }
-        Text { text: root.soon ? "yakında" : root.note; color: Theme.muted; font-size: 11px; horizontal-alignment: center; }
+        Text { text: root.soon ? @tr("yakında") : root.note; color: Theme.muted; font-size: 11px; horizontal-alignment: center; }
     }
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
@@ -43,12 +43,12 @@ export component AddPackBody inherits VerticalLayout {
     spacing: 10px;
     HorizontalLayout {
         spacing: 8px;
-        SourceCard { title: "vulu Packs"; note: "hazır paketler"; active: root.source == 0; clicked => { root.source = 0; } }
+        SourceCard { title: "vulu Packs"; note: @tr("hazır paketler"); active: root.source == 0; clicked => { root.source = 0; } }
         SourceCard { title: "CurseForge"; soon: true; active: root.source == 1; clicked => { root.source = 1; } }
-        SourceCard { title: "Kendi instance'ım"; soon: true; active: root.source == 2; clicked => { root.source = 2; } }
+        SourceCard { title: @tr("Kendi instance'ım"); soon: true; active: root.source == 2; clicked => { root.source = 2; } }
     }
     if root.source != 0: Rectangle {
-        Text { text: "Bu bölüm yakında geliyor."; color: Theme.muted; font-size: 13px; }
+        Text { text: @tr("Bu bölüm yakında geliyor."); color: Theme.muted; font-size: 13px; }
     }
     if root.source == 0 && root.packs.length == 0: Rectangle {
         Text { text: root.job-error != "" ? root.job-error : "Paketler yükleniyor…"; color: root.job-error != "" ? Theme.danger : Theme.muted; font-size: 13px; wrap: word-wrap; }
@@ -70,13 +70,13 @@ export component AddPackBody inherits VerticalLayout {
                             Text { text: p.name; color: Theme.ink; font-size: 14px; font-weight: 600; }
                             Text { text: p.meta; color: Theme.muted; font-size: 11px; }
                         }
-                        if p.installed: Text { text: "Kurulu ✓"; color: Theme.ok; font-size: 12px; vertical-alignment: center; }
+                        if p.installed: Text { text: @tr("Kurulu ✓"); color: Theme.ok; font-size: 12px; vertical-alignment: center; }
                         if !p.installed && !(root.job-active && root.job-pack == p.id): PrimaryButton {
-                            width: 80px; height: 32px; text: "Kur"; enabled: !root.job-active;
+                            width: 80px; height: 32px; text: @tr("Kur"); enabled: !root.job-active;
                             clicked => { root.install(p.id); }
                         }
                         if root.job-active && root.job-pack == p.id: GhostButton {
-                            text: "İptal"; tint: Theme.danger; clicked => { root.cancel-job(); }
+                            text: @tr("İptal"); tint: Theme.danger; clicked => { root.cancel-job(); }
                         }
                     }
                     if root.job-active && root.job-pack == p.id: Text {

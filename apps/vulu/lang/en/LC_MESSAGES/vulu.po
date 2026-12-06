@@ -1,0 +1,254 @@
+# vulu — English translation (source language: Turkish)
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: en\n"
+
+msgid "+ Paket ekle"
+msgstr "+ Add pack"
+
+msgid "Ayarlar"
+msgstr "Settings"
+
+msgid "Ayarlardaki"
+msgstr "From settings"
+
+msgid "Bağlanıyor…"
+msgstr "Connecting…"
+
+msgid "Bekle…"
+msgstr "Wait…"
+
+msgid "Bu bölüm yakında geliyor."
+msgstr "This section is coming soon."
+
+msgid "Bu paketin yeni bir sürümü var. Şimdi güncellemek ister misin?"
+msgstr "A new version of this pack is available. Update now?"
+
+msgid "CurseForge bu dosyaların launcher'dan indirilmesine izin vermiyor. Her birini tarayıcıda indirip belirtilen klasöre koy, sonra denetle."
+msgstr "CurseForge does not allow the launcher to download these files. Download each one in your browser, put it in the folder shown, then check."
+
+msgid "Değiştir"
+msgstr "Change"
+
+msgid "Dil"
+msgstr "Language"
+
+msgid "Dosya seç…"
+msgstr "Choose file…"
+
+msgid "Duyuru"
+msgstr "Announcement"
+
+msgid "Elle indirilecek dosyalar"
+msgstr "Files to download manually"
+
+msgid "Evet, klasörüyle sil"
+msgstr "Yes, delete with its folder"
+
+msgid "Genişlik"
+msgstr "Width"
+
+msgid "Giriş"
+msgstr "Sign in"
+
+msgid "Giriş yap, oyna."
+msgstr "Sign in, play."
+
+msgid "Giriş yapılıyor…"
+msgstr "Signing in…"
+
+msgid "Güncelle ve oyna"
+msgstr "Update and play"
+
+msgid "Güncelleme"
+msgstr "Update"
+
+msgid "Güncelleme var"
+msgstr "Update available"
+
+msgid "Günlük klasörü"
+msgstr "Log folder"
+
+msgid "Henüz paket yok."
+msgstr "No packs yet."
+
+msgid "Henüz çıktı yok."
+msgstr "No output yet."
+
+msgid "Hesabın yok mu?"
+msgstr "No account?"
+
+msgid "Hesap"
+msgstr "Account"
+
+msgid "Instance'ı sil"
+msgstr "Delete instance"
+
+msgid "Kapat"
+msgstr "Close"
+
+msgid "Kapatınca"
+msgstr "On close"
+
+msgid "Kayıt ol"
+msgstr "Sign up"
+
+msgid "Kendi Java'm"
+msgstr "My own Java"
+
+msgid "Kendi instance'ım"
+msgstr "My own instance"
+
+msgid "Klasik"
+msgstr "Classic"
+
+msgid "Klasör"
+msgstr "Folder"
+
+msgid "Klasörü aç"
+msgstr "Open folder"
+
+msgid "Konsol"
+msgstr "Console"
+
+msgid "Kopyala"
+msgstr "Copy"
+
+msgid "Kopyalandı ✓"
+msgstr "Copied ✓"
+
+msgid "Kullanıcı adı"
+msgstr "Username"
+
+msgid "Kur"
+msgstr "Install"
+
+msgid "Kurulu ✓"
+msgstr "Installed ✓"
+
+msgid "Mevcut şifre"
+msgstr "Current password"
+
+msgid "Otomatik"
+msgstr "Automatic"
+
+msgid "Oyna"
+msgstr "Play"
+
+msgid "Oyun penceresi"
+msgstr "Game window"
+
+msgid "Paket"
+msgstr "Pack"
+
+msgid "Paket ekle"
+msgstr "Add pack"
+
+msgid "Paketin önerdiği"
+msgstr "Pack's default"
+
+msgid "Sil"
+msgstr "Delete"
+
+msgid "Skin yükle"
+msgstr "Upload skin"
+
+msgid "Skin önizlemesi"
+msgstr "Skin preview"
+
+msgid "Sonraki"
+msgstr "Next"
+
+msgid "Tam ekran"
+msgstr "Fullscreen"
+
+msgid "Tamamen kapan"
+msgstr "Quit"
+
+msgid "Tarayıcıda aç"
+msgstr "Open in browser"
+
+msgid "Tepside kal"
+msgstr "Stay in tray"
+
+msgid "Varsayılan RAM"
+msgstr "Default RAM"
+
+msgid "Varsayılana dön"
+msgstr "Reset to default"
+
+msgid "Vazgeç"
+msgstr "Cancel"
+
+msgid "Yedekler"
+msgstr "Backups"
+
+msgid "Yeni şifre"
+msgstr "New password"
+
+msgid "Yeni şifre (tekrar)"
+msgstr "New password (again)"
+
+msgid "Yerine koydum, denetle"
+msgstr "I placed them, check"
+
+msgid "Yükseklik"
+msgstr "Height"
+
+msgid "hazır paketler"
+msgstr "ready-made packs"
+
+msgid "kullanıcı adın"
+msgstr "your username"
+
+msgid "oto"
+msgstr "auto"
+
+msgid "oyuna hazırlanıyor"
+msgstr "getting ready to play"
+
+msgid "varsayılan\nskin"
+msgstr "default\nskin"
+
+msgid "yakında"
+msgstr "coming soon"
+
+msgid "yakında: modlar, kaynak paketleri, CurseForge'dan ekle"
+msgstr "coming soon: mods, resource packs, add from CurseForge"
+
+msgid "{} GB"
+msgstr "{} GB"
+
+msgid "Çevrimdışı"
+msgstr "Offline"
+
+msgid "Çıkış yap"
+msgstr "Sign out"
+
+msgid "Önceki"
+msgstr "Previous"
+
+msgid "İnce"
+msgstr "Slim"
+
+msgid "İptal"
+msgstr "Cancel"
+
+msgid "İçerik"
+msgstr "Content"
+
+msgid "Şifre"
+msgstr "Password"
+
+msgid "Şifre değiştir"
+msgstr "Change password"
+
+msgid "Şifreyi değiştir"
+msgstr "Change password"
+
+msgid "Şimdilik oyna"
+msgstr "Play for now"
+
+msgid "Şu an duyuru yok."
+msgstr "No announcements right now."

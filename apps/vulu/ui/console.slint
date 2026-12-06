@@ -20,18 +20,18 @@ export component ConsoleBody inherits VerticalLayout {
             content-height: out.preferred-height;
             out := TextInput {
                 width: parent.width;
-                text: root.text == "" ? "Henüz çıktı yok." : root.text;
+                text: root.text == "" ? @tr("Henüz çıktı yok.") : root.text;
                 read-only: true; single-line: false; wrap: word-wrap;
                 font-family: Theme.mono; font-size: 11px; color: root.text == "" ? Theme.muted : Theme.ink;
-                accessible-label: "Konsol";
+                accessible-label: @tr("Konsol");
             }
         }
     }
     HorizontalLayout {
         spacing: 8px; alignment: end;
-        GhostButton { text: "Günlük klasörü"; clicked => { root.open-logs(); } }
+        GhostButton { text: @tr("Günlük klasörü"); clicked => { root.open-logs(); } }
         GhostButton {
-            text: root.copied ? "Kopyalandı ✓" : "Kopyala"; enabled: root.text != "";
+            text: root.copied ? @tr("Kopyalandı ✓") : @tr("Kopyala"); enabled: root.text != "";
             clicked => { out.select-all(); out.copy(); out.clear-selection(); root.copied = true; }
         }
     }
