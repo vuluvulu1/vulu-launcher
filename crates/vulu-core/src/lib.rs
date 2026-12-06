@@ -5,6 +5,9 @@ pub fn crate_name() -> &'static str {
     env!("CARGO_PKG_NAME")
 }
 
+/// Uygulama sürümü (workspace sürümü).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -12,6 +15,3 @@ mod tests {
         assert_eq!(super::crate_name(), "vulu-core");
     }
 }
-
-/// Uygulama sürümü (workspace sürümü).
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");

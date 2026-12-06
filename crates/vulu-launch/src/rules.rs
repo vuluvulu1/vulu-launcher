@@ -94,10 +94,10 @@ impl Rule {
                 }
             }
             // os.version: düzenli ifade (yalnız eski macOS/Windows 10 kurallarında). Ortamda sürüm yoksa eşleşmez.
-            if let Some(re) = os.version.as_deref() {
-                if env.os_version.is_empty() || !simple_regex_match(re, &env.os_version) {
-                    return false;
-                }
+            if let Some(re) = os.version.as_deref()
+                && (env.os_version.is_empty() || !simple_regex_match(re, &env.os_version))
+            {
+                return false;
             }
         }
         if let Some(features) = &self.features {
