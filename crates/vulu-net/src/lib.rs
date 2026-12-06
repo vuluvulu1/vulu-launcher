@@ -31,6 +31,9 @@ static TLS: Once = Once::new();
 impl Net {
     pub fn new() -> Result<Self> {
         TLS.call_once(|| {
+            // ring sağlayıcısı: aws-lc-rs Windows çapraz derlemesinde cmake/nasm istiyor. Kuantum sonrası anahtar
+            // değişimi yok (uyarının nedeni); F4'te aws-lc-rs yeniden denenecek.
+            #[allow(deprecated)]
             let _ = rustls::crypto::ring::default_provider().install_default();
         });
         let client = reqwest::Client::builder()

@@ -1,6 +1,15 @@
-//! vulu-launch — F0 iskeleti; içerik sonraki aşamalarda gelecek.
+//! vulu-launch — Minecraft sürüm bilgisi, kurallar, kütüphaneler, kaynaklar, natives, argümanlar (arayüzsüz).
+//! Yalnız modern sürümler (1.13+); eski biçimler `Error::LegacyUnsupported`.
 
-/// Crate adı (iskelet testi için).
+mod error;
+pub mod manifest;
+pub mod rules;
+pub mod version;
+
+pub use error::{Error, Result};
+pub use rules::Env;
+pub use version::Version;
+
 pub fn crate_name() -> &'static str {
     env!("CARGO_PKG_NAME")
 }
