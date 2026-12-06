@@ -165,7 +165,14 @@ pub struct LaunchOpts {
 pub async fn launch_instance(ctx: &Ctx, o: LaunchOpts) -> Result<()> {
     let acc = ctx.require_login().await?;
     let store = ctx.store();
-    let meta = store.get(&o.folder)?;
+    let mut meta = store.get(&o.folder)?;
+    // Elle indirilip yerine konmuş (sha1'i tutan) dosyalar listeden düşer
+    let before = meta.pending_manual.len();
+    let dir = store.path_of(&meta.folder);
+    meta.pending_manual.retain(|m| !vulu_core::pack_apply::manual_in_place(&dir, m));
+    if meta.pending_manual.len() != before {
+        store.save(&meta)?;
+    }
     if !meta.pending_manual.is_empty() {
         let names: Vec<&str> = meta.pending_manual.iter().map(|m| m.title.as_str()).collect();
         bail!("önce elle indirilecek dosyalar yerine konmalı: {}", names.join(", "));

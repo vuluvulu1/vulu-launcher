@@ -233,6 +233,19 @@ fn queue_manual(dir: &Path, meta: &mut InstanceMeta, m: &PackMod) {
     });
 }
 
+/// Elle indirilecek dosya yerinde ve (verilmişse) sha1'i tutuyor mu.
+pub fn manual_in_place(dir: &Path, m: &ManualDownload) -> bool {
+    let Some(path) = resolve_inside(dir, &format!("{}/{}", m.folder, m.file_name)) else { return false };
+    let Ok(bytes) = std::fs::read(path) else { return false };
+    match m.sha1.as_deref() {
+        Some(expected) => {
+            use sha1::Digest;
+            hex::encode(sha1::Sha1::digest(&bytes)).eq_ignore_ascii_case(expected)
+        }
+        None => true,
+    }
+}
+
 fn delete_content_file(dir: &Path, relative: &str) {
     let Some(path) = resolve_inside(dir, relative) else { return };
     let mut disabled = path.as_os_str().to_owned();
@@ -519,6 +532,20 @@ mod tests {
         extract(&zp, &dir).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("instance.json")).unwrap(), "asil");
         assert_eq!(std::fs::read_to_string(dir.join("a/b.txt")).unwrap(), "ok");
+    }
+
+    #[test]
+    fn manual_file_counts_only_with_matching_hash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = ManualDownload { folder: "mods".into(), file_name: "x.jar".into(), sha1: Some(sha1(b"dogru")), ..Default::default() };
+        assert!(!manual_in_place(tmp.path(), &m));
+        std::fs::create_dir_all(tmp.path().join("mods")).unwrap();
+        std::fs::write(tmp.path().join("mods/x.jar"), b"yanlis").unwrap();
+        assert!(!manual_in_place(tmp.path(), &m));
+        std::fs::write(tmp.path().join("mods/x.jar"), b"dogru").unwrap();
+        assert!(manual_in_place(tmp.path(), &m));
+        let escape = ManualDownload { folder: "..".into(), file_name: "..".into(), sha1: None, ..Default::default() };
+        assert!(!manual_in_place(tmp.path(), &escape));
     }
 
     #[test]
