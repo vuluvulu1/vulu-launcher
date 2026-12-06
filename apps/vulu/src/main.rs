@@ -72,7 +72,11 @@ fn main() -> Result<(), slint::PlatformError> {
     // Not: notifier içinde pencere durumu değiştirilemez (RefCell); çıkış bir sonraki tura bırakılır.
     if std::env::var_os("VULU_STARTUP_PROBE").is_some() {
         let report = move |how: &str| {
-            eprintln!("vulu-startup-ms {:.1} ({how})", started.elapsed().as_secs_f64() * 1000.0);
+            eprintln!(
+                "vulu-startup-ms {:.1} main'den, {} süreç başından ({how})",
+                started.elapsed().as_secs_f64() * 1000.0,
+                since_process_start_ms().map_or("?".into(), |ms| format!("{ms:.0}")),
+            );
             slint::Timer::single_shot(Duration::ZERO, || {
                 let _ = slint::quit_event_loop();
             });
@@ -91,4 +95,17 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     ui.run()
+}
+
+/// Süreç başlangıcından bu yana geçen süre (Linux, /proc; 10 ms çözünürlük). C# PerfProbe ile aynı başlangıç noktası.
+fn since_process_start_ms() -> Option<f64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    // comm alanı boşluk içerebilir: kapanış parantezinden sonrası alan 3'ten başlar; starttime alan 22.
+    let rest = &stat[stat.rfind(')')? + 2..];
+    let start_ticks: f64 = rest.split(' ').nth(19)?.parse().ok()?;
+    let uptime: f64 = std::fs::read_to_string("/proc/uptime").ok()?.split(' ').next()?.parse().ok()?;
+    Some((uptime - start_ticks / 100.0) * 1000.0)
 }
