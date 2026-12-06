@@ -6,7 +6,7 @@ use slint::{ModelRc, VecModel};
 use vulu_play::Stage;
 
 use crate::state::{Home, PlayButton, Screen};
-use crate::{InstanceRow, MainWindow};
+use crate::{InstanceRow, MainWindow, ManualRow, PackRow};
 
 /// Oyna düğmesi: (tür, düğme metni, altındaki durum metni, ilerleme 0–1 ya da -1 belirsiz).
 pub fn play_view(p: &PlayButton) -> (i32, String, String, f32) {
@@ -54,6 +54,28 @@ pub fn render(ui: &MainWindow, h: &Home) {
         .collect();
     ui.set_instances(ModelRc::from(Rc::new(VecModel::from(rows))));
     ui.set_selected(h.selected as i32);
+    let packs: Vec<PackRow> = h
+        .packs
+        .iter()
+        .map(|p| PackRow { id: p.id.clone().into(), name: p.name.clone().into(), meta: p.meta.clone().into(), installed: p.installed })
+        .collect();
+    ui.set_packs(ModelRc::from(Rc::new(VecModel::from(packs))));
+    ui.set_job_active(h.job.is_some());
+    ui.set_job_pack(h.job.as_ref().map(|j| j.pack.clone()).unwrap_or_default().into());
+    ui.set_job_text(h.job.as_ref().map(|j| j.text.clone()).unwrap_or_default().into());
+    ui.set_job_error(h.job_error.clone().unwrap_or_default().into());
+    let cur = h.current();
+    ui.set_inst_update(cur.is_some_and(|c| c.update_available) && h.online);
+    ui.set_inst_ram(cur.map_or(0, |c| c.ram_gb as i32));
+    let manual: Vec<ManualRow> = cur
+        .map(|c| {
+            c.pending_manual
+                .iter()
+                .map(|m| ManualRow { title: m.title.clone().into(), url: m.url.clone().into(), file: m.file.clone().into() })
+                .collect()
+        })
+        .unwrap_or_default();
+    ui.set_manual(ModelRc::from(Rc::new(VecModel::from(manual))));
     let (kind, text, status, progress) = play_view(&h.play);
     ui.set_play_kind(kind);
     ui.set_play_text(text.into());

@@ -18,7 +18,29 @@ pub struct InstanceView {
     /// "26.3 · Fabric · rev 23"
     pub meta_line: String,
     pub update_available: bool,
-    pub pending_manual: usize,
+    /// Elle indirilip yerine konması gereken dosyalar.
+    pub pending_manual: Vec<ManualRow>,
+    /// 0 = ayarlardaki.
+    pub ram_gb: u32,
+}
+
+/// Elle indirilecek dosya (katmandaki satır).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ManualRow {
+    pub title: String,
+    pub url: String,
+    /// "mods/ad.jar"
+    pub file: String,
+}
+
+/// Paket ekle katmanındaki vulu Packs satırı.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PackRow {
+    pub id: String,
+    pub name: String,
+    /// "26.3 · Fabric · 129 içerik"
+    pub meta: String,
+    pub installed: bool,
 }
 
 impl InstanceView {
@@ -39,7 +61,12 @@ impl InstanceView {
             name: if meta.name.is_empty() { meta.folder.clone() } else { meta.name.clone() },
             meta_line: parts.join(" · "),
             update_available: pack.is_some_and(|p| update_available(meta, p)),
-            pending_manual: meta.pending_manual.len(),
+            pending_manual: meta
+                .pending_manual
+                .iter()
+                .map(|m| ManualRow { title: m.title.clone(), url: m.url.clone(), file: format!("{}/{}", m.folder, m.file_name) })
+                .collect(),
+            ram_gb: meta.ram_gb,
         }
     }
 }
@@ -113,6 +140,7 @@ pub enum Update {
     NeedLogin(Option<String>),
     LoggedIn { user: String, online: bool, can_offline: bool },
     Instances(Vec<InstanceView>),
+    Packs(Vec<PackRow>),
     Play(Event),
     PlayFailed(String),
     Job(JobUpdate),
@@ -160,6 +188,7 @@ pub struct Home {
     pub celebrate: bool,
     /// ui-state.json'daki seçim (ilk liste gelene kadar).
     pub saved: Option<String>,
+    pub packs: Vec<PackRow>,
 }
 
 impl Default for Home {
@@ -180,6 +209,7 @@ impl Default for Home {
             login_error: None,
             celebrate: false,
             saved: None,
+            packs: vec![],
         }
     }
 }
@@ -221,7 +251,7 @@ impl Home {
             self.play = PlayButton::OfflineBlocked;
             return None;
         }
-        if cur.pending_manual > 0 {
+        if !cur.pending_manual.is_empty() {
             self.modal = Modal::Manual;
             return None;
         }
@@ -249,6 +279,21 @@ impl Home {
         Some(Cmd::InstallPack(pack.into()))
     }
 
+    /// Seçili instance'ı siler (onay katmanda alınır). Oyun açıkken olmaz.
+    pub fn on_delete(&mut self) -> Option<Cmd> {
+        if self.game_active() {
+            return None;
+        }
+        let folder = self.current()?.folder.clone();
+        self.modal = Modal::None;
+        Some(Cmd::DeleteInstance(folder))
+    }
+
+    /// "Yerine koydum, denetle".
+    pub fn on_recheck(&mut self) -> Option<Cmd> {
+        self.current().map(|c| Cmd::RecheckManual(c.folder.clone()))
+    }
+
     pub fn on_cancel_job(&mut self) -> Option<Cmd> {
         self.job.as_ref().map(|_| Cmd::CancelJob)
     }
@@ -273,12 +318,18 @@ impl Home {
             }
             Update::Instances(list) => {
                 let keep = self.current().map(|i| i.folder.clone()).or_else(|| self.saved.take());
-                self.selected = select_initial(&list, keep.as_deref());
+                let found = keep.as_deref().and_then(|f| list.iter().position(|i| i.folder == f));
+                // seçili silindiyse komşusu
+                self.selected = found.unwrap_or_else(|| self.selected.min(list.len().saturating_sub(1)));
                 self.instances = list;
+                if self.modal == Modal::Manual && self.current().is_none_or(|c| c.pending_manual.is_empty()) {
+                    self.modal = Modal::None;
+                }
                 if !self.game_active() {
                     self.play = self.idle_button();
                 }
             }
+            Update::Packs(p) => self.packs = p,
             Update::Play(e) => self.on_event(e),
             Update::PlayFailed(msg) => self.play = PlayButton::Error(msg),
             Update::Job(j) => match j {
@@ -478,6 +529,53 @@ mod tests {
         h.apply(Update::PlayFailed("Java indirilemedi".into()));
         assert_eq!(h.play, PlayButton::Error("Java indirilemedi".into()));
         assert!(h.on_play().is_some(), "hatadan sonra yeniden denenebilir");
+    }
+
+    fn manual(title: &str) -> ManualRow {
+        ManualRow { title: title.into(), url: format!("https://www.curseforge.com/{title}"), file: format!("mods/{title}.jar") }
+    }
+
+    #[test]
+    fn pending_manual_blocks_play_and_opens_modal() {
+        let mut h = home(&[]);
+        h.apply(Update::Instances(vec![InstanceView { pending_manual: vec![manual("a"), manual("b")], ..inst("x") }]));
+        assert!(h.on_play().is_none());
+        assert_eq!(h.modal, Modal::Manual);
+        assert_eq!(h.play, PlayButton::Play, "oyun başlamadı");
+    }
+
+    #[test]
+    fn recheck_removes_found_files() {
+        let mut h = home(&[]);
+        h.apply(Update::Instances(vec![InstanceView { pending_manual: vec![manual("a"), manual("b")], ..inst("x") }]));
+        h.on_play();
+        assert!(matches!(h.on_recheck(), Some(Cmd::RecheckManual(ref f)) if f == "x"));
+        h.apply(Update::Instances(vec![InstanceView { pending_manual: vec![manual("b")], ..inst("x") }]));
+        assert_eq!(h.modal, Modal::Manual, "biri eksik: katman açık kalır");
+        h.apply(Update::Instances(vec![inst("x")]));
+        assert_eq!(h.modal, Modal::None, "hepsi yerinde: katman kapanır");
+    }
+
+    #[test]
+    fn delete_selected_moves_selection() {
+        let mut h = home(&["a", "b", "c"]);
+        h.select(2);
+        h.modal = Modal::Instance;
+        assert!(matches!(h.on_delete(), Some(Cmd::DeleteInstance(ref f)) if f == "c"));
+        assert_eq!(h.modal, Modal::None);
+        h.apply(Update::Instances(vec![inst("a"), inst("b")]));
+        assert_eq!(h.current().unwrap().folder, "b", "silinenin komşusu");
+        assert!(h.on_delete().is_some());
+        h.apply(Update::Instances(vec![]));
+        assert!(h.current().is_none());
+        assert!(h.on_delete().is_none());
+    }
+
+    #[test]
+    fn delete_refused_while_playing() {
+        let mut h = home(&["a"]);
+        h.on_play();
+        assert!(h.on_delete().is_none());
     }
 
     #[test]

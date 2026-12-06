@@ -11,7 +11,7 @@ use vulu_core::{InstanceStore, Paths, packs};
 use vulu_net::{CancellationToken, Net, ServerConfig};
 use vulu_play::{Event, PlayError};
 
-use crate::state::{InstanceView, JobUpdate, Update};
+use crate::state::{InstanceView, JobUpdate, PackRow, Update};
 
 /// Arayüzden denetleyiciye.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,12 @@ pub enum Cmd {
     CancelJob,
     /// Seçim değişti (ui-state.json'a yazılır).
     Select(String),
+    LoadPacks,
+    DeleteInstance(String),
+    SetRam { folder: String, gb: u32 },
+    OpenFolder(String),
+    OpenUrl(String),
+    RecheckManual(String),
 }
 
 pub type Sink = Arc<dyn Fn(Update) + Send + Sync>;
@@ -59,7 +65,7 @@ struct Worker {
 /// İşçiyi başlatır; açılışta kayıtlı oturumla şifresiz giriş dener.
 pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink) -> anyhow::Result<mpsc::UnboundedSender<Cmd>> {
     let net = Net::with_server(ServerConfig::vulu(Some(paths.server_address())))?;
-    let w = Arc::new(Worker { paths, net, sink, user: Mutex::new(None), online: Mutex::new(true), job: Mutex::new(None) });
+    let w = Worker::new(paths, net, sink);
     let (tx, mut rx) = mpsc::unbounded_channel::<Cmd>();
     rt.spawn(async move {
         w.clone().startup().await;
@@ -72,6 +78,10 @@ pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink) -> anyhow::
 }
 
 impl Worker {
+    fn new(paths: Paths, net: Net, sink: Sink) -> Arc<Self> {
+        Arc::new(Worker { paths, net, sink, user: Mutex::new(None), online: Mutex::new(true), job: Mutex::new(None) })
+    }
+
     fn auth(&self) -> Auth<KeyringStore> {
         Auth::new(self.net.clone(), KeyringStore::default()).with_lock(&self.paths.data.join("auth.lock"))
     }
@@ -166,6 +176,67 @@ impl Worker {
                 st.selected = Some(folder);
                 let _ = st.save(&self.paths.ui_state());
             }
+            Cmd::LoadPacks => self.load_packs().await,
+            Cmd::DeleteInstance(folder) => {
+                if let Err(e) = self.store().delete(&folder) {
+                    tracing::error!("silinemedi ({folder}): {e}");
+                }
+                self.refresh_instances().await;
+            }
+            Cmd::SetRam { folder, gb } => {
+                let store = self.store();
+                if let Ok(mut meta) = store.get(&folder) {
+                    meta.ram_gb = gb;
+                    if let Err(e) = store.save(&meta) {
+                        tracing::error!("RAM kaydedilemedi: {e}");
+                    }
+                }
+                self.refresh_instances().await;
+            }
+            Cmd::OpenFolder(folder) => open_url(&self.store().path_of(&folder).display().to_string()),
+            Cmd::OpenUrl(url) => open_url(&url),
+            Cmd::RecheckManual(folder) => {
+                let store = self.store();
+                if let Ok(mut meta) = store.get(&folder) {
+                    let dir = store.path_of(&folder);
+                    let before = meta.pending_manual.len();
+                    meta.pending_manual.retain(|m| !pack_apply::manual_in_place(&dir, m));
+                    if meta.pending_manual.len() != before {
+                        let _ = store.save(&meta);
+                    }
+                }
+                self.refresh_instances().await;
+            }
+        }
+    }
+
+    fn store(&self) -> InstanceStore {
+        InstanceStore::new(&self.paths.instances())
+    }
+
+    async fn load_packs(&self) {
+        let installed = self.store().list();
+        match packs::list(&self.net).await {
+            Ok(list) => {
+                let rows = list
+                    .iter()
+                    .map(|p| {
+                        let mut meta = vec![p.mc_version.clone()];
+                        if !p.loader.is_empty() && p.loader != "vanilla" {
+                            meta.push(p.loader.clone());
+                        }
+                        meta.push(format!("{} içerik", p.mods.len()));
+                        PackRow {
+                            id: p.id.clone(),
+                            name: p.name.clone(),
+                            meta: meta.join(" · "),
+                            installed: installed.iter().any(|m| m.shared_pack_id.as_deref() == Some(p.id.as_str())),
+                        }
+                    })
+                    .collect();
+                self.send(Update::Packs(rows));
+            }
+            Err(e) => self.send(Update::Job(JobUpdate::Failed(format!("paketler alınamadı: {e}")))),
         }
     }
 
@@ -224,6 +295,7 @@ impl Worker {
             Ok(meta) => {
                 self.refresh_instances().await;
                 self.send(Update::Job(JobUpdate::Done { folder: meta.folder }));
+                self.load_packs().await;
             }
             Err(_) if cancel.is_cancelled() => self.send(Update::Job(JobUpdate::Cancelled)),
             Err(e) => self.send(Update::Job(JobUpdate::Failed(e.to_string()))),
@@ -234,6 +306,84 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::state::{JobUpdate, Update};
+    use std::sync::Mutex as StdMutex;
+    use vulu_net::testsrv::{Reply, serve};
+
+    /// Paket listesi + tek mod; mod indirmesi `delay` kadar sürer.
+    async fn pack_server(delay: std::time::Duration) -> u16 {
+        let body = b"mod".to_vec();
+        let sha = {
+            use sha1::Digest;
+            hex::encode(sha1::Sha1::digest(&body))
+        };
+        let pack = serde_json::json!({
+            "id": "p1", "name": "Deneme", "mcVersion": "26.3", "loader": "fabric", "loaderVersion": "0.20.1", "revision": 1,
+            "mods": [{"projectId": "M", "versionId": "1", "title": "M", "file": "mods/m.jar",
+                      "url": "https://cdn.modrinth.com/data/M/1.jar", "sha1": sha, "size": 3, "mirrored": true}]
+        });
+        let srv = serve(move |_, path| match path {
+            "/api/packs" => Reply::json(&serde_json::to_string(&vec![&pack]).unwrap()),
+            "/api/packs/p1" => Reply::json(&pack.to_string()),
+            // boş zip (yalnız merkezi dizin sonu)
+            "/api/packs/p1/overrides" => {
+                let mut z = b"PK\x05\x06".to_vec();
+                z.extend_from_slice(&[0; 18]);
+                Reply { status: 200, content_type: "application/zip", body: z }
+            }
+            p if p.starts_with("/api/packs/blob/") => {
+                std::thread::sleep(delay);
+                Reply { status: 200, content_type: "application/octet-stream", body: body.clone() }
+            }
+            _ => Reply::status(404, r#"{"error":"yok"}"#),
+        })
+        .await;
+        let port = srv.port;
+        std::mem::forget(srv);
+        port
+    }
+
+    fn worker(port: u16, dir: &std::path::Path) -> (Arc<Worker>, Arc<StdMutex<Vec<Update>>>) {
+        let got = Arc::new(StdMutex::new(Vec::new()));
+        let g = got.clone();
+        let net = vulu_net::Net::with_server(vulu_net::ServerConfig {
+            base: format!("http://127.0.0.1:{port}"),
+            static_addrs: vec![],
+            doh: vec![],
+            relays: vec![],
+            cache_path: None,
+        })
+        .unwrap();
+        let w = Worker::new(Paths::under(dir), net, Arc::new(move |u| g.lock().unwrap().push(u)));
+        (w, got)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn install_cancel_cleans_up_and_reports() {
+        let port = pack_server(std::time::Duration::from_secs(3)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(port, dir.path());
+        let w2 = w.clone();
+        let job = tokio::spawn(async move { w2.handle(Cmd::InstallPack("p1".into())).await });
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        w.clone().handle(Cmd::CancelJob).await;
+        job.await.unwrap();
+        let ups = got.lock().unwrap();
+        assert!(ups.iter().any(|u| matches!(u, Update::Job(JobUpdate::Cancelled))), "{ups:?}");
+        assert!(InstanceStore::new(&dir.path().join("instances")).list().is_empty(), "yarım instance silinmeli");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn install_done_reports_folder_and_marks_installed() {
+        let port = pack_server(std::time::Duration::ZERO).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(port, dir.path());
+        w.clone().handle(Cmd::InstallPack("p1".into())).await;
+        let ups = got.lock().unwrap();
+        assert!(ups.iter().any(|u| matches!(u, Update::Job(JobUpdate::Done { folder }) if !folder.is_empty())), "{ups:?}");
+        assert!(ups.iter().any(|u| matches!(u, Update::Packs(p) if p.len() == 1 && p[0].installed)), "{ups:?}");
+    }
 
     #[tokio::test]
     async fn unreachable_server_counts_as_offline() {

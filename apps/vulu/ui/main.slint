@@ -3,7 +3,9 @@ import { LoginCard } from "login.slint";
 import { HomeScreen, InstanceRow } from "home.slint";
 import { Modal } from "modal.slint";
 import { SplashWindow } from "splash.slint";
-export { Theme, InstanceRow, SplashWindow }
+import { AddPackBody, PackRow } from "add_pack.slint";
+import { InstanceBody, ManualBody, UpdateBody, ManualRow } from "instance.slint";
+export { Theme, InstanceRow, SplashWindow, PackRow, ManualRow }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -32,6 +34,24 @@ export component MainWindow inherits Window {
     in property <bool> entered: true;
     /// kurulum bitti: parçacık patlaması (Rust bir süre sonra sıfırlar)
     in property <bool> celebrate;
+    // paket ekle
+    in property <[PackRow]> packs;
+    in property <bool> job-active;
+    in property <string> job-pack;
+    in property <string> job-text;
+    in property <string> job-error;
+    // seçili instance
+    in property <bool> inst-update;
+    in property <int> inst-ram;
+    in property <[ManualRow]> manual;
+    callback install(string);
+    callback cancel-job();
+    callback update-choice(bool);
+    callback open-folder();
+    callback set-ram(int);
+    callback delete-instance();
+    callback open-url(string);
+    callback recheck-manual();
 
     callback login(string, string);
     callback register();
@@ -103,10 +123,22 @@ export component MainWindow inherits Window {
         }
     }
 
-    Modal { open: root.modal == 1; title: "Paket ekle"; close => { root.close-modal(); }
-        Text { text: "yakında"; color: Theme.muted; } }
-    Modal { open: root.modal == 2; title: "Instance"; close => { root.close-modal(); }
-        Text { text: "yakında"; color: Theme.muted; } }
+    Modal { open: root.modal == 1; title: "Paket ekle"; card-width: 560px; card-height: 360px; close => { root.close-modal(); }
+        AddPackBody {
+            packs: root.packs; job-active: root.job-active; job-pack: root.job-pack; job-text: root.job-text; job-error: root.job-error;
+            install(id) => { root.install(id); }
+            cancel-job => { root.cancel-job(); }
+        } }
+    Modal {
+        open: root.modal == 2; card-width: 560px; card-height: 330px; close => { root.close-modal(); }
+        title: root.instances.length > 0 ? root.instances[root.selected].name : "Instance";
+        InstanceBody {
+            update: root.inst-update; ram: root.inst-ram; busy: root.play-kind == 1 || root.play-kind == 2;
+            update-now => { root.update-choice(true); }
+            open-folder => { root.open-folder(); }
+            set-ram(gb) => { root.set-ram(gb); }
+            delete => { root.delete-instance(); }
+        } }
     Modal { open: root.modal == 3; title: "Ayarlar"; close => { root.close-modal(); }
         Text { text: "yakında"; color: Theme.muted; } }
     Modal { open: root.modal == 4; title: "Hesap"; close => { root.close-modal(); }
@@ -115,8 +147,13 @@ export component MainWindow inherits Window {
         Text { text: "yakında"; color: Theme.muted; } }
     Modal { open: root.modal == 6; title: "Konsol"; close => { root.close-modal(); }
         Text { text: "yakında"; color: Theme.muted; } }
-    Modal { open: root.modal == 7; title: "Elle indirilecek dosyalar"; close => { root.close-modal(); }
-        Text { text: "yakında"; color: Theme.muted; } }
-    Modal { open: root.modal == 8; title: "Güncelleme var"; close => { root.close-modal(); }
-        Text { text: "yakında"; color: Theme.muted; } }
+    Modal { open: root.modal == 7; title: "Elle indirilecek dosyalar"; card-width: 560px; card-height: 340px; close => { root.close-modal(); }
+        ManualBody {
+            files: root.manual;
+            open-url(u) => { root.open-url(u); }
+            open-folder => { root.open-folder(); }
+            recheck => { root.recheck-manual(); }
+        } }
+    Modal { open: root.modal == 8; title: "Güncelleme var"; card-height: 200px; close => { root.close-modal(); }
+        UpdateBody { choose(u) => { root.update-choice(u); } } }
 }

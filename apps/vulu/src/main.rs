@@ -29,6 +29,8 @@ thread_local! {
     static HOME: RefCell<Home> = RefCell::new(Home::default());
     /// Çekirdeğin ilk cevabı (açılış penceresinin devri için).
     static READY: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+    static DEV_MODAL: std::cell::Cell<Option<i32>> =
+        std::cell::Cell::new(std::env::var("VULU_DEV_MODAL").ok().and_then(|v| v.parse().ok()));
 }
 
 fn main() -> anyhow::Result<()> {
@@ -97,6 +99,13 @@ fn main() -> anyhow::Result<()> {
             });
             HOME.with(|h| {
                 h.borrow_mut().apply(u);
+                // Geliştirme: VULU_DEV_MODAL=<n> → liste gelince o katmanı aç (görsel denetim)
+                if !h.borrow().instances.is_empty()
+                    && let Some(m) = DEV_MODAL.with(|d| d.take())
+                    && let Some(ui) = w.upgrade()
+                {
+                    ui.invoke_open_modal(m);
+                }
                 if !h.borrow().instances.is_empty() && autoplay.swap(false, std::sync::atomic::Ordering::SeqCst) {
                     let cmd = h.borrow_mut().on_play();
                     if let (Some(c), Some(tx)) = (cmd, tx.get()) {
@@ -162,7 +171,45 @@ fn main() -> anyhow::Result<()> {
             })
         });
     }
+    {
+        let act = act.clone();
+        ui.on_install(move |id| act(&|h| h.on_install(&id)));
+    }
+    {
+        let act = act.clone();
+        ui.on_cancel_job(move || act(&|h| h.on_cancel_job()));
+    }
+    {
+        let act = act.clone();
+        ui.on_update_choice(move |u| act(&|h| h.on_update_choice(u)));
+    }
+    {
+        let act = act.clone();
+        ui.on_delete_instance(move || act(&|h| h.on_delete()));
+    }
+    {
+        let act = act.clone();
+        ui.on_recheck_manual(move || act(&|h| h.on_recheck()));
+    }
+    {
+        let act = act.clone();
+        ui.on_open_folder(move || act(&|h| h.current().map(|c| Cmd::OpenFolder(c.folder.clone()))));
+    }
+    {
+        let act = act.clone();
+        ui.on_set_ram(move |gb| act(&|h| h.current().map(|c| Cmd::SetRam { folder: c.folder.clone(), gb: gb.max(0) as u32 })));
+    }
+    {
+        let tx = tx.clone();
+        ui.on_open_url(move |u| {
+            let _ = tx.send(Cmd::OpenUrl(u.to_string()));
+        });
+    }
+    let tx_modal = tx.clone();
     ui.on_modal_changed(move |m| {
+        if m == 1 {
+            let _ = tx_modal.send(Cmd::LoadPacks);
+        }
         HOME.with(|h| {
             h.borrow_mut().modal = match m {
                 1 => Modal::AddPack,
