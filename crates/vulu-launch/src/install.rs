@@ -116,6 +116,10 @@ pub async fn ensure(
 
     for l in &libs {
         let path = lib_dir.join(&l.path);
+        // Hash'i olmayan jar (Fabric/Quilt Maven'ı): yarım kalmışsa silinir ki yeniden insin
+        if l.sha1.is_none() && path.exists() && !is_complete_zip(&path) {
+            let _ = std::fs::remove_file(&path);
+        }
         match &l.url {
             Some(url) => items.push(DownloadItem { url: url.clone(), path, sha1: l.sha1.clone(), size: l.size }),
             // Adresi olmayan kütüphane (ör. Forge'un yerelde ürettikleri): var olmalı
@@ -154,4 +158,45 @@ pub async fn ensure(
         crate::natives::extract(&lib_dir.join(&l.path), &natives, &l.exclude)?;
     }
     Ok(Prepared { version: v, libs })
+}
+
+/// Zip'in sonundaki "end of central directory" kaydı var mı (yarım inmiş jar'ı yakalar; C# `IsCompleteZip`).
+pub fn is_complete_zip(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    // EOCD 22 bayt + en çok 65535 bayt yorum
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let Ok(len) = f.metadata().map(|m| m.len()) else { return false };
+    if len < 22 {
+        return false;
+    }
+    let tail = len.min(22 + 65_535);
+    let mut buf = vec![0u8; tail as usize];
+    if f.seek(SeekFrom::Start(len - tail)).is_err() || f.read_exact(&mut buf).is_err() {
+        return false;
+    }
+    buf.windows(4).rev().any(|w| w == [0x50, 0x4b, 0x05, 0x06])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncated_jar_is_not_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("a.jar");
+        {
+            use std::io::Write;
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&jar).unwrap());
+            z.start_file("a.class", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(&[7u8; 4000]).unwrap();
+            z.finish().unwrap();
+        }
+        assert!(is_complete_zip(&jar));
+        let bytes = std::fs::read(&jar).unwrap();
+        std::fs::write(&jar, &bytes[..bytes.len() / 2]).unwrap();
+        assert!(!is_complete_zip(&jar));
+        std::fs::write(&jar, b"<html>404</html>").unwrap();
+        assert!(!is_complete_zip(&jar));
+    }
 }

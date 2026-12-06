@@ -7,6 +7,7 @@ pub mod assets;
 pub mod install;
 pub mod launch;
 pub mod library;
+pub mod loader;
 pub mod manifest;
 pub mod natives;
 pub mod rules;

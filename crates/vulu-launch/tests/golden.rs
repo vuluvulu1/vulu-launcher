@@ -1,6 +1,8 @@
 //! Altın komut satırları: `tools/cmllib-golden` (CmlLib 4.0.6) çıktısıyla Rust motorunun çıktısı karşılaştırılır.
 //! Normalize: kök → `<ROOT>`, java → `<JAVA>`, UUID → `<UUID>` (CmlLib çevrimdışı UUID'yi rastgele üretir).
-//! Bilinçli farklar: `minecraft.launcher.brand/version` (CmlLib: minecraft-launcher / 2, vulu: vulu / sürüm).
+//! Bilinçli farklar: `minecraft.launcher.brand/version` (CmlLib: minecraft-launcher / 2, vulu: vulu / sürüm; testte
+//! CmlLib değerleri verilir) ve mod yükleyicide istemci jar'ı: CmlLib ebeveynin jar'ını `versions/<çocuk>/<çocuk>.jar`
+//! olarak kopyalar, vulu kopyalamadan `versions/<ebeveyn>/<ebeveyn>.jar`'ı kullanır (ikisi de açılıyor; duman testi).
 #![cfg(unix)]
 
 use vulu_launch::args::{self, LaunchContext};
@@ -34,13 +36,22 @@ fn rust_argv(v: &Version, id: &str) -> Vec<String> {
     out
 }
 
-fn golden(id: &str) -> Vec<String> {
+fn golden(id: &str, parent: Option<&str>) -> Vec<String> {
     let p = format!("{}/tests/golden/{id}.argv", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read_to_string(p).unwrap().lines().map(str::to_string).collect()
+    let text = std::fs::read_to_string(p).unwrap();
+    let text = match parent {
+        Some(parent) => text.replace(
+            &format!("<ROOT>/minecraft_core/versions/{id}/{id}.jar"),
+            &format!("<ROOT>/minecraft_core/versions/{parent}/{parent}.jar"),
+        ),
+        None => text,
+    };
+    text.lines().map(str::to_string).collect()
 }
 
 fn assert_same(id: &str, v: &Version) {
-    let (g, r) = (golden(id), rust_argv(v, id));
+    let parent = (v.jar_id() != id).then(|| v.jar_id().to_string());
+    let (g, r) = (golden(id, parent.as_deref()), rust_argv(v, id));
     for (i, (a, b)) in g.iter().zip(&r).enumerate() {
         assert_eq!(a, b, "{id}: {i}. argüman farklı");
     }
@@ -55,4 +66,16 @@ fn vanilla_1_21_4_matches_cmllib() {
 #[test]
 fn vanilla_26_3_matches_cmllib() {
     assert_same("26.3", &load("26.3"));
+}
+
+#[test]
+fn fabric_26_3_matches_cmllib() {
+    let v = Version::merge(load("fabric-loader-0.20.1-26.3"), load("26.3"));
+    assert_same("fabric-loader-0.20.1-26.3", &v);
+}
+
+#[test]
+fn quilt_1_21_4_matches_cmllib() {
+    let v = Version::merge(load("quilt-loader-0.30.2-1.21.4"), load("1.21.4"));
+    assert_same("quilt-loader-0.30.2-1.21.4", &v);
 }

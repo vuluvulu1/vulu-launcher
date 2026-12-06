@@ -1,0 +1,61 @@
+{
+  "id": "quilt-loader-0.30.2-1.21.4",
+  "inheritsFrom": "1.21.4",
+  "type": "release",
+  "mainClass": "org.quiltmc.loader.impl.launch.knot.KnotClient",
+  "arguments": {
+    "game": [],
+    "jvm": [
+      "-XX:+UnlockDiagnosticVMOptions",
+      "-XX:-UseBASE64Intrinsics"
+    ]
+  },
+  "libraries": [
+    {
+      "name": "net.fabricmc:sponge-mixin:0.17.4+mixin.0.8.7",
+      "url": "https://maven.fabricmc.net/"
+    },
+    {
+      "name": "org.quiltmc:quilt-json5:1.0.4+final",
+      "url": "https://maven.quiltmc.org/repository/release/"
+    },
+    {
+      "name": "org.ow2.asm:asm:9.10.1",
+      "url": "https://maven.fabricmc.net/"
+    },
+    {
+      "name": "org.ow2.asm:asm-analysis:9.10.1",
+      "url": "https://maven.fabricmc.net/"
+    },
+    {
+      "name": "org.ow2.asm:asm-commons:9.10.1",
+      "url": "https://maven.fabricmc.net/"
+    },
+    {
+      "name": "org.ow2.asm:asm-tree:9.10.1",
+      "url": "https://maven.fabricmc.net/"
+    },
+    {
+      "name": "org.ow2.asm:asm-util:9.10.1",
+      "url": "https://maven.fabricmc.net/"
+    },
+    {
+      "name": "org.quiltmc:quilt-config:1.3.3",
+      "url": "https://maven.quiltmc.org/repository/release/"
+    },
+    {
+      "name": "org.quiltmc:quilt-loader:0.30.2",
+      "url": "https://maven.quiltmc.org/repository/release/"
+    },
+    {
+      "name": "org.quiltmc:hashed:1.21.4",
+      "url": "https://maven.quiltmc.org/repository/release/"
+    },
+    {
+      "name": "net.fabricmc:intermediary:1.21.4",
+      "url": "https://maven.fabricmc.net/"
+    }
+  ],
+  "releaseTime": "2024-12-03T10:12:57+00:00",
+  "time": "2026-11-24T06:47:16+00:00"
+}

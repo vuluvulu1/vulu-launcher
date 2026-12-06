@@ -12,10 +12,11 @@ use vulu_launch::{Env, install, launch};
 const USAGE: &str = "kullanım:
   vulu-cli --version
   vulu-cli install <sürüm> [--root R] [--verify]
-  vulu-cli argv    <sürüm> [--root R] [--java J] [--user U] [--ram MB] [--world W]
-  vulu-cli launch  <sürüm> [--root R] [--java J] [--user U] [--ram MB] [--world W] [--smoke]
+  vulu-cli argv    <sürüm> [--root R] [--java J] [--user U] [--ram MB] [--world W] [--loader L]
+  vulu-cli launch  <sürüm> [--root R] [--java J] [--user U] [--ram MB] [--world W] [--loader L] [--smoke]
 
   --root   varsayılan ~/.local/share/vulu-rs-dev (oyun dosyaları <root>/minecraft_core, oyun klasörü <root>/instances/<sürüm>)
+  --loader fabric[:sürüm] | quilt[:sürüm]  mod yükleyici (sürüm verilmezse en yeni kararlı)
   --verify var olan dosyaların sha1'ini de denetle (varsayılan: yalnız boyut, açılıştaki gibi)
   --smoke  oyun penceresi açılınca (\"Backend library\" satırı) süreci kapatır; 180 sn içinde açılmazsa hata";
 
@@ -29,6 +30,8 @@ struct Opts {
     world: Option<String>,
     smoke: bool,
     verify: bool,
+    /// `fabric:0.20.1`, `quilt` (en yeni kararlı) ...
+    loader: Option<String>,
 }
 
 fn default_root() -> PathBuf {
@@ -53,7 +56,7 @@ fn parse() -> Result<Opts> {
         std::process::exit(2);
     }
     let version = it.next().context("sürüm verilmedi")?;
-    let mut o = Opts { cmd, version, root: default_root(), java: default_java(), user: "vulu".into(), ram: 4096, world: None, smoke: false, verify: false };
+    let mut o = Opts { cmd, version, root: default_root(), java: default_java(), user: "vulu".into(), ram: 4096, world: None, smoke: false, verify: false, loader: None };
     while let Some(a) = it.next() {
         let mut val = || it.next().with_context(|| format!("{a} değeri eksik"));
         match a.as_str() {
@@ -64,6 +67,7 @@ fn parse() -> Result<Opts> {
             "--world" => o.world = Some(val()?),
             "--smoke" => o.smoke = true,
             "--verify" => o.verify = true,
+            "--loader" => o.loader = Some(val()?),
             _ => bail!("bilinmeyen seçenek: {a}\n{USAGE}"),
         }
     }
@@ -78,16 +82,29 @@ async fn main() -> Result<()> {
     let env = Env::current();
 
     let started = std::time::Instant::now();
+    let mc = o.version.clone();
+    let version_id = match &o.loader {
+        None => mc.clone(),
+        Some(spec) => {
+            let (name, ver) = spec.split_once(':').map_or((spec.as_str(), None), |(n, v)| (n, Some(v.to_string())));
+            let loader = vulu_launch::loader::Loader::parse(name).with_context(|| format!("bilinmeyen yükleyici: {name}"))?;
+            let ver = match ver {
+                Some(v) => v,
+                None => vulu_launch::loader::latest_stable(&net, loader, &mc).await?,
+            };
+            vulu_launch::loader::install(&net, &core, loader, &mc, &ver).await?
+        }
+    };
     let last = std::sync::atomic::AtomicU64::new(u64::MAX);
     let existing = if o.verify { vulu_net::Existing::Hash } else { vulu_net::Existing::Size };
-    let prepared = install::ensure(&net, &core, &o.version, &env, existing, |done, total| {
+    let prepared = install::ensure(&net, &core, &version_id, &env, existing, |done, total| {
         let pct = done.saturating_mul(100) / total.max(1);
         if total > 0 && last.swap(pct, std::sync::atomic::Ordering::Relaxed) != pct {
             eprint!("\rindiriliyor: %{pct:<3}");
         }
     })
     .await
-    .with_context(|| format!("{} kurulamadı", o.version))?;
+    .with_context(|| format!("{version_id} kurulamadı"))?;
     eprintln!("\rhazır: {} ({} ms)            ", prepared.version.id, started.elapsed().as_millis());
     if o.cmd == "install" {
         return Ok(());
@@ -95,7 +112,7 @@ async fn main() -> Result<()> {
 
     let ctx = LaunchContext {
         core: core.clone(),
-        game_dir: o.root.join("instances").join(&o.version),
+        game_dir: o.root.join("instances").join(&version_id),
         java: o.java.clone(),
         max_ram_mb: o.ram,
         agent_jvm: vec![],

@@ -1,0 +1,152 @@
+//! Mod yükleyiciler. Fabric/Quilt: meta sunucusundaki profil JSON'u `versions/<id>/<id>.json` olarak yazılır, gerisi
+//! `inheritsFrom` ile vanilla yolundan gelir. Forge/NeoForge F1c'de.
+
+use std::path::Path;
+
+use serde::Deserialize;
+use vulu_net::Net;
+
+use crate::error::{Error, Result, io};
+
+pub const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
+pub const QUILT_META: &str = "https://meta.quiltmc.org/v3";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loader {
+    Vanilla,
+    Fabric,
+    Quilt,
+    Forge,
+    NeoForge,
+}
+
+impl Loader {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s.to_ascii_lowercase().as_str() {
+            "vanilla" => Self::Vanilla,
+            "fabric" => Self::Fabric,
+            "quilt" => Self::Quilt,
+            "forge" => Self::Forge,
+            "neoforge" => Self::NeoForge,
+            _ => return None,
+        })
+    }
+
+    fn meta(self) -> Option<&'static str> {
+        match self {
+            Self::Fabric => Some(FABRIC_META),
+            Self::Quilt => Some(QUILT_META),
+            _ => None,
+        }
+    }
+}
+
+/// Kurulan profilin sürüm kimliği (CmlLib `FabricInstaller.GetVersionName` / `QuiltInstaller.GetVersionName` ile aynı).
+pub fn version_id(loader: Loader, mc: &str, loader_version: &str) -> String {
+    match loader {
+        Loader::Vanilla => mc.to_string(),
+        Loader::Fabric => format!("fabric-loader-{loader_version}-{mc}"),
+        Loader::Quilt => format!("quilt-loader-{loader_version}-{mc}"),
+        Loader::Forge => format!("{mc}-forge-{loader_version}"),
+        Loader::NeoForge => format!("neoforge-{loader_version}"),
+    }
+}
+
+pub fn profile_url(loader: Loader, mc: &str, loader_version: &str) -> Option<String> {
+    Some(format!("{}/versions/loader/{mc}/{loader_version}/profile/json", loader.meta()?))
+}
+
+#[derive(Deserialize)]
+struct LoaderEntry {
+    loader: LoaderInfo,
+}
+
+#[derive(Deserialize)]
+struct LoaderInfo {
+    version: String,
+    #[serde(default)]
+    stable: Option<bool>,
+}
+
+/// Bu MC sürümü için en yeni kararlı yükleyici (Fabric: `stable`, Quilt: sürüm adında `-` yok).
+pub async fn latest_stable(net: &Net, loader: Loader, mc: &str) -> Result<String> {
+    let meta = loader.meta().ok_or_else(|| Error::Other(format!("{loader:?}: liste yok")))?;
+    let list: Vec<LoaderEntry> = net.get_json(&format!("{meta}/versions/loader/{mc}")).await?;
+    pick_latest_stable(list.into_iter().map(|e| e.loader).collect())
+        .ok_or_else(|| Error::Other(format!("{mc} için kararlı {loader:?} sürümü yok")))
+}
+
+/// Kararlı olanlar arasından en yüksek sürüm (Fabric: `stable` bayrağı; Quilt: adında `-` olmayan). Liste sırasına güvenilmez.
+fn pick_latest_stable(list: Vec<LoaderInfo>) -> Option<String> {
+    fn key(v: &str) -> Vec<u64> {
+        v.split(['.', '+']).map(|p| p.parse().unwrap_or(0)).collect()
+    }
+    list.into_iter()
+        .filter(|l| l.stable.unwrap_or(!l.version.contains('-')))
+        .max_by(|a, b| key(&a.version).cmp(&key(&b.version)))
+        .map(|l| l.version)
+}
+
+/// Yükleyici profilini kurar (varsa ağa çıkmaz) ve başlatılacak sürüm kimliğini döner.
+pub async fn install(net: &Net, core: &Path, loader: Loader, mc: &str, loader_version: &str) -> Result<String> {
+    match loader {
+        Loader::Vanilla => Ok(mc.to_string()),
+        Loader::Fabric | Loader::Quilt => {
+            let id = version_id(loader, mc, loader_version);
+            let path = core.join("versions").join(&id).join(format!("{id}.json"));
+            if path.exists() {
+                return Ok(id);
+            }
+            let url = profile_url(loader, mc, loader_version).expect("fabric/quilt meta");
+            let bytes = net.get_bytes(&url).await?;
+            let v = crate::Version::from_json(std::str::from_utf8(&bytes).unwrap_or_default())?;
+            if v.id != id {
+                return Err(Error::Other(format!("beklenmeyen profil kimliği: {} (beklenen {id})", v.id)));
+            }
+            let dir = path.parent().expect("sürüm klasörü");
+            std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
+            std::fs::write(&path, &bytes).map_err(|e| io(&path, e))?;
+            Ok(id)
+        }
+        Loader::Forge | Loader::NeoForge => Err(Error::Other("Forge/NeoForge kurulumu henüz yok (F1c)".into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_ids_match_cmllib() {
+        assert_eq!(version_id(Loader::Fabric, "26.3", "0.20.1"), "fabric-loader-0.20.1-26.3");
+        assert_eq!(version_id(Loader::Quilt, "1.21.4", "0.29.2"), "quilt-loader-0.29.2-1.21.4");
+    }
+
+    #[test]
+    fn profile_urls() {
+        assert_eq!(
+            profile_url(Loader::Fabric, "26.3", "0.20.1").unwrap(),
+            "https://meta.fabricmc.net/v2/versions/loader/26.3/0.20.1/profile/json"
+        );
+        assert_eq!(profile_url(Loader::Vanilla, "26.3", "x"), None);
+    }
+
+    #[test]
+    fn latest_stable_picks_highest_version_not_first() {
+        let list = |v: &[(&str, Option<bool>)]| -> Vec<LoaderInfo> {
+            v.iter().map(|(s, st)| LoaderInfo { version: s.to_string(), stable: *st }).collect()
+        };
+        // Quilt: stable alanı yok, liste sıralı değil
+        let q = list(&[("0.20.0-beta.9", None), ("0.24.0", None), ("0.29.2", None), ("0.29.10", None), ("0.30.0-beta.1", None)]);
+        assert_eq!(pick_latest_stable(q).as_deref(), Some("0.29.10"));
+        // Fabric: stable bayrağına uyulur
+        let f = list(&[("0.21.0", Some(false)), ("0.20.1", Some(true)), ("0.20.0", Some(true))]);
+        assert_eq!(pick_latest_stable(f).as_deref(), Some("0.20.1"));
+    }
+
+    #[test]
+    fn parse_names() {
+        assert_eq!(Loader::parse("NeoForge"), Some(Loader::NeoForge));
+        assert_eq!(Loader::parse("rift"), None);
+    }
+}
