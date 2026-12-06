@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{Net, Result};
+use crate::{CancellationToken, Net, Result};
 
 /// İndirilecek tek dosya. `sha1` verilirse doğrulanır; dosya zaten doğruysa atlanır.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,18 @@ impl Net {
         existing: Existing,
         progress: impl Fn(u64, u64) + Send + Sync,
     ) -> Result<()> {
+        self.download_all_cancel(items, concurrency, existing, &CancellationToken::new(), progress).await
+    }
+
+    /// İptal edilebilir kuyruk. İptalde süren indirmeler durur, `.part` dosyaları silinir, `Error::Cancelled` döner.
+    pub async fn download_all_cancel(
+        &self,
+        items: Vec<DownloadItem>,
+        concurrency: usize,
+        existing: Existing,
+        cancel: &CancellationToken,
+        progress: impl Fn(u64, u64) + Send + Sync,
+    ) -> Result<()> {
         use futures_util::TryStreamExt;
 
         let total = items.iter().map(|i| i.size.unwrap_or(0)).sum();
@@ -48,55 +60,106 @@ impl Net {
         let done = &done;
         futures_util::stream::iter(items.into_iter().map(Ok))
             .try_for_each_concurrent(concurrency.max(1), |item| async move {
-                let n = self.download_one(&item, existing).await?;
+                let n = self.download_retrying(&item, existing, cancel).await?;
                 progress(done.fetch_add(n, Ordering::Relaxed) + n, total);
                 Ok(())
             })
             .await
     }
 
-    /// Tek dosya: geçerliyse atlanır; değilse `.part`'a indirilir, doğrulanır, yerine taşınır. Döner: sayılan bayt.
-    async fn download_one(&self, item: &DownloadItem, existing: Existing) -> Result<u64> {
-        use futures_util::StreamExt;
-        use sha1::{Digest, Sha1};
-        use tokio::io::AsyncWriteExt;
+    /// Geçici hatalarda 3 deneme (0.5 s, 1 s, 2 s bekleyerek).
+    async fn download_retrying(&self, item: &DownloadItem, existing: Existing, cancel: &CancellationToken) -> Result<u64> {
+        let mut attempt = 0;
+        loop {
+            if cancel.is_cancelled() {
+                return Err(crate::Error::Cancelled);
+            }
+            match self.download_one(item, existing, cancel).await {
+                Err(e) if e.is_transient() && attempt < RETRIES => {
+                    let wait = std::time::Duration::from_millis(500 << attempt);
+                    attempt += 1;
+                    tokio::select! {
+                        _ = cancel.cancelled() => return Err(crate::Error::Cancelled),
+                        _ = tokio::time::sleep(wait) => {}
+                    }
+                }
+                r => return r,
+            }
+        }
+    }
 
+    /// Tek dosya: geçerliyse atlanır; değilse işe özel `.part`'a indirilir, doğrulanır, yerine taşınır.
+    async fn download_one(&self, item: &DownloadItem, existing: Existing, cancel: &CancellationToken) -> Result<u64> {
         if is_valid(item, existing).await? {
             return Ok(item.size.unwrap_or(0));
         }
-        let io = |e| io_err(&item.path, e);
         if let Some(dir) = item.path.parent() {
-            tokio::fs::create_dir_all(dir).await.map_err(io)?;
+            tokio::fs::create_dir_all(dir).await.map_err(|e| io_err(&item.path, e))?;
         }
         let part = part_path(&item.path);
-        let result: Result<()> = async {
-            let resp = self.send(crate::Request::get(&item.url)).await?.error_for_status()?;
-            let mut file = tokio::fs::File::create(&part).await.map_err(|e| io_err(&part, e))?;
-            let mut hasher = Sha1::new();
-            let mut len = 0u64;
-            let mut body = resp.bytes_stream();
-            while let Some(chunk) = body.next().await {
-                let chunk = chunk?;
-                hasher.update(&chunk);
-                len += chunk.len() as u64;
-                file.write_all(&chunk).await.map_err(|e| io_err(&part, e))?;
-            }
-            file.flush().await.map_err(|e| io_err(&part, e))?;
-            drop(file);
-            check(item, len, &hex::encode(hasher.finalize()))?;
-            tokio::fs::rename(&part, &item.path).await.map_err(|e| io_err(&item.path, e))
-        }
-        .await;
+        let result = tokio::select! {
+            _ = cancel.cancelled() => Err(crate::Error::Cancelled),
+            r = self.fetch_to(item, &part) => r,
+        };
         if result.is_err() {
             let _ = tokio::fs::remove_file(&part).await;
         }
         result.map(|()| item.size.unwrap_or(0))
     }
+
+    async fn fetch_to(&self, item: &DownloadItem, part: &std::path::Path) -> Result<()> {
+        use futures_util::StreamExt;
+        use tokio::io::AsyncWriteExt;
+
+        let resp = self.send(crate::Request::get(&item.url)).await?.error_for_status()?;
+        let mut file = tokio::fs::File::create(part).await.map_err(|e| io_err(part, e))?;
+        let mut hasher = Hasher::new(item);
+        let mut len = 0u64;
+        let mut body = resp.bytes_stream();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk?;
+            hasher.update(&chunk);
+            len += chunk.len() as u64;
+            file.write_all(&chunk).await.map_err(|e| io_err(part, e))?;
+        }
+        file.flush().await.map_err(|e| io_err(part, e))?;
+        drop(file);
+        check(item, len, &hasher)?;
+        tokio::fs::rename(part, &item.path).await.map_err(|e| io_err(&item.path, e))
+    }
 }
 
+const RETRIES: u32 = 3;
+
+/// sha1 her zaman; sha512 yalnız istenirse hesaplanır.
+struct Hasher {
+    sha1: sha1::Sha1,
+    sha512: Option<sha2::Sha512>,
+}
+
+impl Hasher {
+    fn new(item: &DownloadItem) -> Self {
+        use sha1::Digest;
+        Self { sha1: sha1::Sha1::new(), sha512: item.sha512.as_ref().map(|_| sha2::Sha512::new()) }
+    }
+    fn update(&mut self, b: &[u8]) {
+        use sha1::Digest;
+        self.sha1.update(b);
+        if let Some(h) = &mut self.sha512 {
+            h.update(b);
+        }
+    }
+    fn finish(&self) -> (String, Option<String>) {
+        use sha1::Digest;
+        (hex::encode(self.sha1.clone().finalize()), self.sha512.clone().map(|h| hex::encode(h.finalize())))
+    }
+}
+
+/// Aynı yola eşzamanlı iki iş birbirinin yarım dosyasını bozmasın: süreç + sayaç ile benzersiz ad.
 fn part_path(path: &std::path::Path) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
     let mut s = path.as_os_str().to_owned();
-    s.push(".part");
+    s.push(format!(".{}-{}.part", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     PathBuf::from(s)
 }
 
@@ -104,36 +167,40 @@ fn io_err(path: &std::path::Path, source: std::io::Error) -> crate::Error {
     crate::Error::Io { path: path.display().to_string(), source }
 }
 
-fn check(item: &DownloadItem, len: u64, sha1: &str) -> Result<()> {
+fn check(item: &DownloadItem, len: u64, hasher: &Hasher) -> Result<()> {
     let path = item.path.display().to_string();
     if let Some(expected) = item.size
         && expected != len
     {
         return Err(crate::Error::Size { path, expected, actual: len });
     }
+    let (sha1, sha512) = hasher.finish();
     if let Some(expected) = &item.sha1
-        && !expected.eq_ignore_ascii_case(sha1)
+        && !expected.eq_ignore_ascii_case(&sha1)
     {
-        return Err(crate::Error::Hash { path, expected: expected.clone(), actual: sha1.to_string() });
+        return Err(crate::Error::Hash { path, expected: expected.clone(), actual: sha1 });
+    }
+    if let (Some(expected), Some(actual)) = (&item.sha512, sha512)
+        && !expected.eq_ignore_ascii_case(&actual)
+    {
+        return Err(crate::Error::Hash { path, expected: expected.clone(), actual });
     }
     Ok(())
 }
 
-/// Dosya var ve (verilmişse) boyutu + sha1'i tutuyor mu? Hash yoksa yalnız varlık ve boyut bakılır.
+/// Dosya var ve (verilmişse) boyutu + hash'leri tutuyor mu? Hash yoksa yalnız varlık ve boyut bakılır.
 async fn is_valid(item: &DownloadItem, existing: Existing) -> Result<bool> {
     let Ok(meta) = tokio::fs::metadata(&item.path).await else { return Ok(false) };
     if item.size.is_some_and(|s| s != meta.len()) {
         return Ok(false);
     }
-    if existing == Existing::Size {
+    if existing == Existing::Size || (item.sha1.is_none() && item.sha512.is_none()) {
         return Ok(true);
     }
-    let Some(expected) = item.sha1.clone() else { return Ok(true) };
-    let path = item.path.clone();
-    let actual = tokio::task::spawn_blocking(move || -> std::io::Result<String> {
-        use sha1::{Digest, Sha1};
-        let mut f = std::fs::File::open(&path)?;
-        let mut h = Sha1::new();
+    let it = item.clone();
+    let hasher = tokio::task::spawn_blocking(move || -> std::io::Result<Hasher> {
+        let mut f = std::fs::File::open(&it.path)?;
+        let mut h = Hasher::new(&it);
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             let n = std::io::Read::read(&mut f, &mut buf)?;
@@ -142,12 +209,12 @@ async fn is_valid(item: &DownloadItem, existing: Existing) -> Result<bool> {
             }
             h.update(&buf[..n]);
         }
-        Ok(hex::encode(h.finalize()))
+        Ok(h)
     })
     .await
     .expect("hash görevi")
     .map_err(|e| io_err(&item.path, e))?;
-    Ok(actual.eq_ignore_ascii_case(&expected))
+    Ok(check(item, meta.len(), &hasher).is_ok())
 }
 
 #[cfg(test)]
@@ -226,5 +293,103 @@ mod tests {
         let item = DownloadItem { sha512: None, url, path, sha1: Some(sha1_hex(b"ayni")), size: Some(4) };
         Net::new().unwrap().download_all(vec![item], 4, |_, _| {}).await.unwrap();
         assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn transient_server_error_is_retried() {
+        use crate::testsrv::{Reply, serve as serve_with};
+        let srv = serve_with(|i, _| if i < 2 { Reply::status(503, "") } else { Reply::json("veri") }).await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("r.bin");
+        let url = format!("http://127.0.0.1:{}/r", srv.port);
+        let item = DownloadItem { url, path: path.clone(), sha1: Some(sha1_hex(b"veri")), size: Some(4), sha512: None };
+        Net::new().unwrap().download_all(vec![item], 1, |_, _| {}).await.unwrap();
+        assert_eq!(srv.hits(), 3);
+        assert_eq!(std::fs::read(&path).unwrap(), b"veri");
+    }
+
+    #[tokio::test]
+    async fn not_found_is_not_retried() {
+        use crate::testsrv::{Reply, serve as serve_with};
+        let srv = serve_with(|_, _| Reply::status(404, "")).await;
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("http://127.0.0.1:{}/r", srv.port);
+        let item = DownloadItem { url, path: dir.path().join("n"), sha1: None, size: None, sha512: None };
+        assert!(Net::new().unwrap().download_all(vec![item], 1, |_, _| {}).await.is_err());
+        assert_eq!(srv.hits(), 1);
+    }
+
+    #[tokio::test]
+    async fn cancelled_download_stops_and_leaves_no_part() {
+        // Sunucu başlığı gönderip gövdeyi hiç bitirmez
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = s.read(&mut buf).await;
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\nbaslangic").await;
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                });
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let item = DownloadItem {
+            url: format!("http://127.0.0.1:{port}/big"),
+            path: dir.path().join("big.bin"),
+            sha1: None,
+            size: Some(1_000_000),
+            sha512: None,
+        };
+        let cancel = crate::CancellationToken::new();
+        let c = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            c.cancel();
+        });
+        let started = std::time::Instant::now();
+        let err = Net::new()
+            .unwrap()
+            .download_all_cancel(vec![item], 1, Existing::Hash, &cancel, |_, _| {})
+            .await
+            .unwrap_err();
+        assert!(matches!(err, crate::Error::Cancelled), "{err}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, ".part kalmamalı");
+    }
+
+    #[tokio::test]
+    async fn sha512_is_verified_when_given() {
+        use sha2::{Digest as _, Sha512};
+        let (url, _) = serve(b"paket").await;
+        let dir = tempfile::tempdir().unwrap();
+        let good = hex::encode(Sha512::digest(b"paket"));
+        let ok = DownloadItem { url: url.clone(), path: dir.path().join("ok"), sha1: None, size: None, sha512: Some(good) };
+        let bad = DownloadItem {
+            url,
+            path: dir.path().join("bad"),
+            sha1: None,
+            size: None,
+            sha512: Some(hex::encode(Sha512::digest(b"baska"))),
+        };
+        let net = Net::new().unwrap();
+        net.download_all(vec![ok.clone()], 1, |_, _| {}).await.unwrap();
+        assert!(ok.path.exists());
+        let err = net.download_all(vec![bad.clone()], 1, |_, _| {}).await.unwrap_err();
+        assert!(matches!(err, crate::Error::Hash { .. }), "{err}");
+        assert!(!bad.path.exists());
+        // Diskteki dosya sha512 ile denetlenir: bozulursa yeniden iner
+        std::fs::write(&ok.path, b"bozuk").unwrap();
+        assert!(!is_valid(&ok, Existing::Hash).await.unwrap());
+    }
+
+    #[test]
+    fn part_names_are_unique_per_job() {
+        let p = std::path::Path::new("/x/a.jar");
+        let (a, b) = (part_path(p), part_path(p));
+        assert_ne!(a, b);
+        assert!(a.to_string_lossy().ends_with(".part"));
+        assert_eq!(a.parent(), p.parent());
     }
 }
