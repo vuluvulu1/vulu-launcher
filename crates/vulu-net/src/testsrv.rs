@@ -45,6 +45,14 @@ pub async fn serve<F>(handler: F) -> Server
 where
     F: Fn(usize, &str) -> Reply + Send + Sync + 'static,
 {
+    serve_body(move |i, path, _| handler(i, path)).await
+}
+
+/// `serve` gibi; işleyici istek gövdesini de alır.
+pub async fn serve_body<F>(handler: F) -> Server
+where
+    F: Fn(usize, &str, &str) -> Reply + Send + Sync + 'static,
+{
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -92,10 +100,10 @@ where
                     .map(str::to_string);
                 let idx = {
                     let mut v = s.lock().unwrap();
-                    v.push(Seen { path: path.clone(), auth, body });
+                    v.push(Seen { path: path.clone(), auth, body: body.clone() });
                     v.len() - 1
                 };
-                let r = handler(idx, &path);
+                let r = handler(idx, &path, &body);
                 let head = format!(
                     "HTTP/1.1 {} X\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     r.status,

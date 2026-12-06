@@ -156,8 +156,10 @@ impl Net {
             return Ok(resp);
         }
         let mut result = self.build(&req, &req.url, true).send().await;
+        // Yalnız bağlantı hiç kurulamadıysa yinelenir: istek sunucuya ulaştıysa (okuma zaman aşımı, kopan cevap)
+        // yeniden göndermek tek kullanımlık işlemleri (ör. /auth/refresh rotasyonu) bozar.
         if let Err(e) = &result
-            && (e.is_connect() || e.is_timeout())
+            && e.is_connect()
             && !state.in_fallback()
         {
             state.enter_fallback();
@@ -175,7 +177,8 @@ impl Net {
                 Ok(resp)
             }
             Ok(resp) => Ok(self.via_relay(&state, &req).await.unwrap_or(resp)),
-            Err(e) => self.via_relay(&state, &req).await.ok_or(Error::Http(e)),
+            Err(e) if e.is_connect() => self.via_relay(&state, &req).await.ok_or(Error::Http(e)),
+            Err(e) => Err(Error::Http(e)),
         }
     }
 

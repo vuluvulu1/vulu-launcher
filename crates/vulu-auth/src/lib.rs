@@ -56,11 +56,18 @@ const CURRENT: &str = "_current";
 pub struct Auth<S: SecretStore> {
     net: Net,
     store: S,
+    lock: Option<std::path::PathBuf>,
 }
 
 impl<S: SecretStore> Auth<S> {
     pub fn new(net: Net, store: S) -> Self {
-        Self { net, store }
+        Self { net, store, lock: None }
+    }
+
+    /// Süreçler arası kilit dosyası: aynı anda iki yenileme aynı token'ı gönderip aileyi iptal ettirmesin.
+    pub fn with_lock(mut self, path: &std::path::Path) -> Self {
+        self.lock = Some(path.to_path_buf());
+        self
     }
 
     pub fn net(&self) -> &Net {
@@ -79,8 +86,27 @@ impl<S: SecretStore> Auth<S> {
         Ok(Account { username: username.to_string(), is_admin: t.is_admin })
     }
 
+    /// Kilit dosyasını alır (verilmişse); dönen dosya kapanınca kilit bırakılır.
+    async fn acquire(&self) -> Result<Option<std::fs::File>> {
+        let Some(path) = self.lock.clone() else { return Ok(None) };
+        let f = tokio::task::spawn_blocking(move || -> std::io::Result<std::fs::File> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
+            f.lock()?;
+            Ok(f)
+        })
+        .await
+        .map_err(|e| Error::Invalid(e.to_string()))?
+        .map_err(|e| Error::Invalid(format!("oturum kilidi alınamadı: {e}")))?;
+        Ok(Some(f))
+    }
+
     /// Kayıtlı yenileme token'ıyla şifresiz giriş. Token döner (rotasyon) ve yenisi saklanır.
+    /// Kilit alındıktan sonra keyring okunur: başka süreç az önce döndürdüyse onun yenisi kullanılır.
     pub async fn resume(&self) -> Result<Account> {
+        let _lock = self.acquire().await?;
         let username = self.store.get(CURRENT)?.ok_or(Error::NotLoggedIn)?;
         let refresh = self.store.get(&username)?.ok_or(Error::NotLoggedIn)?;
         let body = serde_json::json!({ "refreshToken": refresh });
@@ -104,6 +130,7 @@ impl<S: SecretStore> Auth<S> {
 
     /// Sunucudaki token ailesini siler (ağ yoksa yine de yerelde unutur).
     pub async fn logout(&self) -> Result<()> {
+        let _lock = self.acquire().await?;
         let Some(username) = self.store.get(CURRENT)? else { return Ok(()) };
         if let Some(refresh) = self.store.get(&username)? {
             let body = serde_json::json!({ "refreshToken": refresh });
@@ -213,6 +240,38 @@ mod tests {
         assert!(seen[0].body.contains("r9"));
         assert_eq!(auth.current().unwrap(), None);
         assert_eq!(auth.store.get("ali").unwrap(), None);
+    }
+
+    /// Gerçek rotasyon yapan sahte sunucu: yalnız güncel token geçer, eskisi gelirse aile iptal (vulu-api gibi).
+    fn rotating_server() -> impl Fn(usize, &str, &str) -> Reply + Send + Sync + 'static {
+        let state = std::sync::Mutex::new((1u32, false)); // (güncel sıra, aile iptal mi)
+        move |_, _, body| {
+            let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+            let token = v["refreshToken"].as_str().unwrap_or_default().to_string();
+            let mut st = state.lock().unwrap();
+            if !st.1 && token == format!("r{}", st.0) {
+                st.0 += 1;
+                return Reply::json(&format!(r#"{{"token":"jwt","refreshToken":"r{}"}}"#, st.0));
+            }
+            st.1 = true;
+            Reply::status(401, r#"{"error":"x","code":"reused"}"#)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_resumes_do_not_log_the_user_out() {
+        let srv = vulu_net::testsrv::serve_body(rotating_server()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("auth.lock");
+        let store = std::sync::Arc::new(MemoryStore::default());
+        store.set(CURRENT, "ali").unwrap();
+        store.set("ali", "r1").unwrap();
+        // İki ayrı "süreç": ayrı Net, ayrı Auth, aynı keyring ve aynı kilit dosyası
+        let a = Auth::new(local_net(srv.port), store.clone()).with_lock(&lock);
+        let b = Auth::new(local_net(srv.port), store.clone()).with_lock(&lock);
+        let (ra, rb) = tokio::join!(a.resume(), b.resume());
+        assert!(ra.is_ok() && rb.is_ok(), "{ra:?} {rb:?}");
+        assert_eq!(store.get("ali").unwrap().as_deref(), Some("r3"));
     }
 
     #[tokio::test]

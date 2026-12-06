@@ -13,6 +13,18 @@ pub trait SecretStore {
     fn delete(&self, key: &str) -> Result<()>;
 }
 
+impl<S: SecretStore + ?Sized> SecretStore for std::sync::Arc<S> {
+    fn get(&self, key: &str) -> Result<Option<String>> {
+        (**self).get(key)
+    }
+    fn set(&self, key: &str, value: &str) -> Result<()> {
+        (**self).set(key, value)
+    }
+    fn delete(&self, key: &str) -> Result<()> {
+        (**self).delete(key)
+    }
+}
+
 /// `vulu` servisi altında, hesap adına göre kayıtlar.
 pub struct KeyringStore {
     service: String,

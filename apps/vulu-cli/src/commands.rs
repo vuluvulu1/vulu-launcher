@@ -26,7 +26,7 @@ impl Ctx {
     }
 
     fn auth(&self) -> Auth<KeyringStore> {
-        Auth::new(self.net.clone(), KeyringStore::default())
+        Auth::new(self.net.clone(), KeyringStore::default()).with_lock(&self.paths.data.join("auth.lock"))
     }
 
     /// Kayıtlı oturumla şifresiz giriş; yoksa ne yapılacağını söyler.

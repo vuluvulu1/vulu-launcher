@@ -332,6 +332,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn request_that_reached_the_server_is_not_replayed() {
+        // Sunucu isteği okur, cevap vermeden bağlantıyı kapatır: istek ulaşmış olabilir (ör. /auth/refresh döndürüldü).
+        // Yeniden göndermek token ailesini iptal ettirir; ne doğrudan yinelenir ne Worker'a gider.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let h = hits.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                h.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = tokio::io::AsyncReadExt::read(&mut s, &mut buf).await;
+                drop(s);
+            }
+        });
+        let relay = serve(|_, _| Reply::json("{}")).await;
+        let net = Net::with_server(cfg(port, vec![format!("http://127.0.0.1:{}", relay.port)], None)).unwrap();
+        *net.state().direct_override.lock().unwrap() = Some(Some(vec![IpAddr::from(LOCAL)]));
+        let r = net.api_post::<serde_json::Value>("/auth/refresh", &serde_json::json!({"refreshToken": "r1"})).await;
+        assert!(r.is_err());
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "yinelenmemeli");
+        assert_eq!(relay.hits(), 0, "Worker'a da gitmemeli");
+    }
+
+    #[tokio::test]
     async fn total_failure_goes_to_relay() {
         let relay = serve(|_, _| Reply::json(r#"{"via":"relay"}"#)).await;
         // Sunucu adresi: dinlemeyen port; sabit IP de aynı yere çıkıyor
