@@ -29,8 +29,9 @@ pub enum SkinState {
 
 /// Oturumu ister. 403 (ör. `ownership-required`) → `Error::Forbidden`, oyun açılmamalı. Diğer her hata → skinsiz.
 pub async fn game_session(net: &Net, fallback_name: &str) -> Result<SkinState> {
-    let Some(base) = net.effective_base() else { return Ok(SkinState::Skinless("sunucu yapılandırılmamış".into())) };
-    let api_root = format!("{base}/api/yggdrasil");
+    if net.server().is_none() {
+        return Ok(SkinState::Skinless("sunucu yapılandırılmamış".into()));
+    }
     let v: serde_json::Value = match net.api_post("/users/me/game-session", &serde_json::json!({})).await {
         Ok(v) => v,
         Err(vulu_net::Error::Api { status: 403, message, .. }) => return Err(Error::Forbidden(message)),
@@ -42,6 +43,9 @@ pub async fn game_session(net: &Net, fallback_name: &str) -> Result<SkinState> {
         return Ok(SkinState::Skinless("sunucu geçersiz bir oyun oturumu döndürdü".into()));
     }
     let name = v["name"].as_str().unwrap_or(fallback_name).to_string();
+    // Kök istekten sonra hesaplanır: engel bu istekte fark edildiyse Worker etkin olur, oyun da oradan bağlanmalı
+    let base = net.effective_base().unwrap_or_default();
+    let api_root = format!("{base}/api/yggdrasil");
     let fetch = async {
         let r = net.send(Request::get(&api_root)).await?.error_for_status().map_err(vulu_net::Error::from)?;
         r.text().await.map_err(vulu_net::Error::from)
@@ -96,6 +100,27 @@ mod tests {
         assert_eq!(s.name, "Ali");
         assert!(s.metadata.contains("serverName"));
         assert_eq!(srv.seen.lock().unwrap()[0].auth.as_deref(), Some("Bearer jwt"));
+    }
+
+    #[tokio::test]
+    async fn api_root_follows_relay_discovered_by_the_session_request() {
+        let blocked = serve(|_, _| Reply::html("<html>engel</html>")).await;
+        let relay = serve(|_, path| match path {
+            "/api/users/me/game-session" => Reply::json(&format!(r#"{{"accessToken":"a","profileId":"{PID}"}}"#)),
+            "/api/yggdrasil" => Reply::json("{}"),
+            _ => Reply::status(404, "{}"),
+        })
+        .await;
+        let net = vulu_net::Net::with_server(vulu_net::ServerConfig {
+            base: format!("http://127.0.0.1:{}", blocked.port),
+            static_addrs: vec![],
+            doh: vec![],
+            relays: vec![format!("http://127.0.0.1:{}", relay.port)],
+            cache_path: None,
+        })
+        .unwrap();
+        let SkinState::Skins(s) = game_session(&net, "ali").await.unwrap() else { panic!("skinli olmalı") };
+        assert_eq!(s.api_root, format!("http://127.0.0.1:{}/api/yggdrasil", relay.port));
     }
 
     #[tokio::test]

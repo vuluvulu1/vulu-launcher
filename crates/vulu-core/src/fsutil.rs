@@ -20,7 +20,13 @@ pub fn resolve_inside(root: &Path, relative: &str) -> Option<PathBuf> {
     let mut parts: Vec<&str> = Vec::new();
     for c in Path::new(&normalized).components() {
         match c {
-            Component::Normal(s) => parts.push(s.to_str()?),
+            Component::Normal(s) => {
+                let s = s.to_str()?;
+                if !windows_safe(s) {
+                    return None;
+                }
+                parts.push(s)
+            }
             Component::CurDir => {}
             Component::ParentDir => {
                 parts.pop()?;
@@ -34,6 +40,21 @@ pub fn resolve_inside(root: &Path, relative: &str) -> Option<PathBuf> {
     let mut out = root.to_path_buf();
     out.extend(parts);
     Some(out)
+}
+
+/// Windows'ta aygıta açılan (CON, NUL, COM1…, uzantılı hâlleri dahil) ya da başka dosyaya denk gelen (sonu nokta/boşluk)
+/// adlar. Paketler her iki sistemde de aynı kalsın diye her yerde reddedilir.
+fn windows_safe(segment: &str) -> bool {
+    if segment.ends_with('.') || segment.ends_with(' ') {
+        return false;
+    }
+    let stem = segment.split('.').next().unwrap_or(segment).trim_end().to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit()
+            && stem.as_bytes()[3] != b'0');
+    !reserved
 }
 
 /// Zip bombası denetimi: girdi sayısı ve açılmış toplam boyut.
@@ -90,6 +111,17 @@ mod tests {
         assert_eq!(resolve_inside(root, "mods/../config/./y"), Some(PathBuf::from("/kok/inst/config/y")));
         for bad in ["", "  ", "mods/../../x", "../x", "/etc/passwd", "C:/Windows/x", "C:x", "mods/..", ".", "\\\\srv\\x"] {
             assert_eq!(resolve_inside(root, bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn resolve_inside_rejects_windows_device_names_and_trailing_dots() {
+        let root = Path::new("/kok");
+        for bad in ["config/CON.txt", "mods/nul", "aux", "COM1.log", "lpt9", "mods/x.jar.", "mods/x.jar ", "a./b"] {
+            assert_eq!(resolve_inside(root, bad), None, "{bad:?}");
+        }
+        for ok in ["console.txt", "con-x/a", "com10", "mods/.hidden", "nullable.jar"] {
+            assert!(resolve_inside(root, ok).is_some(), "{ok:?}");
         }
     }
 

@@ -53,6 +53,11 @@ struct Tokens {
 /// Keyring'de hangi hesabın girişli olduğunu tutan kayıt adı.
 const CURRENT: &str = "_current";
 
+/// Hesabın yenileme token'ı kaydı (kayıt adlarıyla çakışmasın diye ad alanlı).
+fn user_key(username: &str) -> String {
+    format!("user:{username}")
+}
+
 pub struct Auth<S: SecretStore> {
     net: Net,
     store: S,
@@ -75,15 +80,47 @@ impl<S: SecretStore> Auth<S> {
     }
 
     /// Kullanıcı adı + şifre → JWT (bellekte) + yenileme token'ı (keyring).
+    /// Başka hesap girişliyse onun token'ı sunucuda iptal edilip silinir.
     pub async fn login(&self, username: &str, password: &str) -> Result<Account> {
+        let _lock = self.acquire().await?;
         let body = serde_json::json!({ "username": username, "password": password, "refresh": true });
         let t: Tokens = self.net.api_post("/auth/login", &body).await?;
         let refresh = t.refresh_token.ok_or_else(|| Error::Invalid("yenileme token'ı gelmedi".into()))?;
-        // Keyring yazılamıyorsa giriş tamamlanmış sayılmaz (bir sonraki açılışta şifre yine sorulacağı için açık hata)
-        self.store.set(username, &refresh)?;
-        self.store.set(CURRENT, username)?;
+        let previous = self.store.get(CURRENT).ok().flatten().filter(|p| p != username);
+
+        // Keyring yazılamıyorsa giriş tamamlanmış sayılmaz: yarım kayıt silinir, yeni token sunucuda iptal edilir
+        if let Err(e) = self.store.set(&user_key(username), &refresh).and_then(|()| self.store.set(CURRENT, username)) {
+            let _ = self.store.delete(&user_key(username));
+            self.revoke(&refresh).await;
+            return Err(e);
+        }
+        if let Some(prev) = previous {
+            if let Ok((Some(old), _)) = self.stored_token(&prev) {
+                self.revoke(&old).await;
+            }
+            let _ = self.store.delete(&user_key(&prev));
+            let _ = self.store.delete(&prev);
+        }
         self.net.set_token(Some(t.token));
         Ok(Account { username: username.to_string(), is_admin: t.is_admin })
+    }
+
+    /// Sunucuda token ailesini siler; ağ hatası yok sayılır.
+    async fn revoke(&self, refresh: &str) {
+        let body = serde_json::json!({ "refreshToken": refresh });
+        let _ = self.net.api_post::<serde_json::Value>("/auth/logout", &body).await;
+    }
+
+    /// Hesabın token'ı ve eski (ad alanısız) kayıttan mı geldiği.
+    fn stored_token(&self, username: &str) -> Result<(Option<String>, bool)> {
+        if let Some(t) = self.store.get(&user_key(username))? {
+            return Ok((Some(t), false));
+        }
+        // `_current` kayıt adıyla çakışan eski adlandırmada kullanıcı adı token sanılmasın
+        if username == CURRENT {
+            return Ok((None, false));
+        }
+        Ok((self.store.get(username)?, true))
     }
 
     /// Kilit dosyasını alır (verilmişse); dönen dosya kapanınca kilit bırakılır.
@@ -108,7 +145,8 @@ impl<S: SecretStore> Auth<S> {
     pub async fn resume(&self) -> Result<Account> {
         let _lock = self.acquire().await?;
         let username = self.store.get(CURRENT)?.ok_or(Error::NotLoggedIn)?;
-        let refresh = self.store.get(&username)?.ok_or(Error::NotLoggedIn)?;
+        let (refresh, legacy) = self.stored_token(&username)?;
+        let refresh = refresh.ok_or(Error::NotLoggedIn)?;
         let body = serde_json::json!({ "refreshToken": refresh });
         let t: Tokens = match self.net.api_post("/auth/refresh", &body).await {
             Ok(t) => t,
@@ -123,7 +161,10 @@ impl<S: SecretStore> Auth<S> {
             Err(e) => return Err(e.into()),
         };
         let next = t.refresh_token.ok_or_else(|| Error::Invalid("yenileme token'ı gelmedi".into()))?;
-        self.store.set(&username, &next)?;
+        self.store.set(&user_key(&username), &next)?;
+        if legacy {
+            let _ = self.store.delete(&username);
+        }
         self.net.set_token(Some(t.token));
         Ok(Account { username, is_admin: t.is_admin })
     }
@@ -132,9 +173,8 @@ impl<S: SecretStore> Auth<S> {
     pub async fn logout(&self) -> Result<()> {
         let _lock = self.acquire().await?;
         let Some(username) = self.store.get(CURRENT)? else { return Ok(()) };
-        if let Some(refresh) = self.store.get(&username)? {
-            let body = serde_json::json!({ "refreshToken": refresh });
-            let _ = self.net.api_post::<serde_json::Value>("/auth/logout", &body).await;
+        if let (Some(refresh), _) = self.stored_token(&username)? {
+            self.revoke(&refresh).await;
         }
         self.forget(&username)?;
         self.net.set_token(None);
@@ -147,7 +187,10 @@ impl<S: SecretStore> Auth<S> {
     }
 
     fn forget(&self, username: &str) -> Result<()> {
-        self.store.delete(username)?;
+        self.store.delete(&user_key(username))?;
+        if username != CURRENT {
+            self.store.delete(username)?;
+        }
         self.store.delete(CURRENT)
     }
 }
@@ -181,7 +224,7 @@ mod tests {
         let acc = auth.login("ali", "sifre123").await.unwrap();
         assert_eq!(acc, Account { username: "ali".into(), is_admin: true });
         assert_eq!(auth.net().token().as_deref(), Some("jwt-a"));
-        assert_eq!(auth.store.get("ali").unwrap().as_deref(), Some("r1"));
+        assert_eq!(auth.store.get("user:ali").unwrap().as_deref(), Some("r1"));
         let login_body: serde_json::Value = serde_json::from_str(&srv.seen.lock().unwrap()[0].body).unwrap();
         assert_eq!(login_body["refresh"], true);
         // Şifre depoya hiç girmez
@@ -190,7 +233,7 @@ mod tests {
         let acc = auth.resume().await.unwrap();
         assert_eq!(acc.username, "ali");
         assert_eq!(auth.net().token().as_deref(), Some("jwt-b"));
-        assert_eq!(auth.store.get("ali").unwrap().as_deref(), Some("r2"));
+        assert_eq!(auth.store.get("user:ali").unwrap().as_deref(), Some("r2"));
         let refresh_body: serde_json::Value = serde_json::from_str(&srv.seen.lock().unwrap()[1].body).unwrap();
         assert_eq!(refresh_body["refreshToken"], "r1");
     }
@@ -214,6 +257,7 @@ mod tests {
         assert!(matches!(auth.resume().await.unwrap_err(), Error::SessionExpired));
         assert_eq!(auth.current().unwrap(), None);
         assert_eq!(auth.store.get("ali").unwrap(), None);
+        assert_eq!(auth.store.get("user:ali").unwrap(), None);
     }
 
     #[tokio::test]
@@ -240,6 +284,7 @@ mod tests {
         assert!(seen[0].body.contains("r9"));
         assert_eq!(auth.current().unwrap(), None);
         assert_eq!(auth.store.get("ali").unwrap(), None);
+        assert_eq!(auth.store.get("user:ali").unwrap(), None);
     }
 
     /// Gerçek rotasyon yapan sahte sunucu: yalnız güncel token geçer, eskisi gelirse aile iptal (vulu-api gibi).
@@ -271,7 +316,56 @@ mod tests {
         let b = Auth::new(local_net(srv.port), store.clone()).with_lock(&lock);
         let (ra, rb) = tokio::join!(a.resume(), b.resume());
         assert!(ra.is_ok() && rb.is_ok(), "{ra:?} {rb:?}");
-        assert_eq!(store.get("ali").unwrap().as_deref(), Some("r3"));
+        assert_eq!(store.get("user:ali").unwrap().as_deref(), Some("r3"));
+        assert_eq!(store.get("ali").unwrap(), None, "eski adlı kayıt taşınır");
+    }
+
+    #[tokio::test]
+    async fn login_as_another_user_revokes_previous_account() {
+        let srv = vulu_net::testsrv::serve_body(|_, path, _| match path {
+            "/api/auth/login" => Reply::json(r#"{"token":"j","refreshToken":"r-bob"}"#),
+            _ => Reply::json(r#"{"ok":true}"#),
+        })
+        .await;
+        let store = std::sync::Arc::new(MemoryStore::default());
+        store.set(CURRENT, "ali").unwrap();
+        store.set("user:ali", "r-ali").unwrap();
+        let auth = Auth::new(local_net(srv.port), store.clone());
+        auth.login("bob", "p").await.unwrap();
+        let seen = srv.seen.lock().unwrap().clone();
+        assert!(seen.iter().any(|s| s.path == "/api/auth/logout" && s.body.contains("r-ali")), "{seen:?}");
+        assert_eq!(store.get("user:ali").unwrap(), None);
+        assert_eq!(store.get(CURRENT).unwrap().as_deref(), Some("bob"));
+        assert_eq!(store.get("user:bob").unwrap().as_deref(), Some("r-bob"));
+    }
+
+    #[tokio::test]
+    async fn half_written_login_revokes_new_token() {
+        let srv = vulu_net::testsrv::serve_body(|_, path, _| match path {
+            "/api/auth/login" => Reply::json(r#"{"token":"j","refreshToken":"r-yeni"}"#),
+            _ => Reply::json(r#"{"ok":true}"#),
+        })
+        .await;
+        let store = std::sync::Arc::new(MemoryStore::failing_on(CURRENT));
+        let auth = Auth::new(local_net(srv.port), store.clone());
+        assert!(matches!(auth.login("ali", "p").await.unwrap_err(), Error::Keyring(_)));
+        let seen = srv.seen.lock().unwrap().clone();
+        assert!(seen.iter().any(|s| s.path == "/api/auth/logout" && s.body.contains("r-yeni")), "{seen:?}");
+        assert_eq!(store.get("user:ali").unwrap(), None, "yarım kayıt kalmaz");
+        assert_eq!(auth.net().token(), None);
+    }
+
+    #[tokio::test]
+    async fn username_that_looks_like_the_current_record_works() {
+        let srv = serve(|_, path| match path {
+            "/api/auth/login" => Reply::json(r#"{"token":"j","refreshToken":"r1"}"#),
+            _ => Reply::json(r#"{"token":"j2","refreshToken":"r2"}"#),
+        })
+        .await;
+        let auth = Auth::new(local_net(srv.port), MemoryStore::default());
+        auth.login(CURRENT, "p").await.unwrap();
+        assert_eq!(auth.resume().await.unwrap().username, CURRENT);
+        assert!(srv.seen.lock().unwrap()[1].body.contains("\"r1\""), "yenilemeye token gitmeli, kullanıcı adı değil");
     }
 
     #[tokio::test]

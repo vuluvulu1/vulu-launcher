@@ -86,12 +86,19 @@ impl SecretStore for KeyringStore {
 pub struct MemoryStore {
     map: Mutex<HashMap<String, String>>,
     broken: bool,
+    /// Yalnız bu kayda yazarken hata (yarım kalan giriş testi).
+    fail_key: Option<String>,
 }
 
 impl MemoryStore {
     /// Her işlemde hata veren depo (keyring yok durumu).
     pub fn broken() -> Self {
-        Self { map: Default::default(), broken: true }
+        Self { map: Default::default(), broken: true, fail_key: None }
+    }
+
+    /// Yalnız `key` kaydına yazarken hata veren depo.
+    pub fn failing_on(key: &str) -> Self {
+        Self { fail_key: Some(key.to_string()), ..Default::default() }
     }
 
     #[cfg(test)]
@@ -111,6 +118,9 @@ impl SecretStore for MemoryStore {
     }
     fn set(&self, key: &str, value: &str) -> Result<()> {
         self.check()?;
+        if self.fail_key.as_deref() == Some(key) {
+            return Err(Error::Keyring("yazılamadı".into()));
+        }
         self.map.lock().unwrap().insert(key.into(), value.into());
         Ok(())
     }

@@ -41,8 +41,9 @@ pub fn apply(instance_dir: &Path, json: &[u8]) -> std::io::Result<()> {
         return Ok(());
     }
     let path = instance_dir.join("options.txt");
-    let mut lines: Vec<String> = match std::fs::read_to_string(&path) {
-        Ok(s) => s.lines().map(str::to_string).collect(),
+    // C# ReadAllLines gibi: UTF-8 olmayan baytlar değiştirilir, kurulum durmaz
+    let mut lines: Vec<String> = match std::fs::read(&path) {
+        Ok(b) => String::from_utf8_lossy(&b).lines().map(str::to_string).collect(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(e),
     };
@@ -183,6 +184,16 @@ mod tests {
         apply(d.path(), b"{bozuk").unwrap();
         apply(d.path(), b"{}").unwrap();
         assert!(opts(d.path()).starts_with("fov:0.5\n"));
+    }
+
+    #[test]
+    fn non_utf8_options_file_does_not_stop_install() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("options.txt"), b"lastServer:caf\xe9\nfov:0.5\n").unwrap();
+        apply(d.path(), br#"{"resourcePacks":["vanilla"]}"#).unwrap();
+        let o = opts(d.path());
+        assert!(o.starts_with("lastServer:caf"), "{o}");
+        assert!(o.contains("fov:0.5\n") && o.contains("resourcePacks:[\"vanilla\"]"), "{o}");
     }
 
     #[test]

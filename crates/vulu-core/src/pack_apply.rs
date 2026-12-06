@@ -67,6 +67,11 @@ pub fn allowed_source(url: &str) -> bool {
     matches!(host.as_str(), "cdn.modrinth.com" | "edge.forgecdn.net" | "mediafilez.forgecdn.net")
 }
 
+/// İki içerik yolu aynı dosyayı mı gösteriyor (C# OrdinalIgnoreCase yalnız Windows'ta doğru).
+fn same_file(a: &str, b: &str) -> bool {
+    if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b }
+}
+
 fn manual_page_ok(url: &str) -> bool {
     url.strip_prefix("https://www.curseforge.com").is_some_and(|r| r.is_empty() || r.starts_with('/'))
 }
@@ -144,7 +149,7 @@ pub async fn apply(net: &Net, store: &InstanceStore, pack: &SharedPack, meta: &m
             meta.content.iter().position(|c| c.project_id == m.project_id && same_source(c.source.as_deref(), m.source.as_deref()))
         {
             let own = meta.content.remove(i);
-            if !own.file.eq_ignore_ascii_case(&m.file) {
+            if !same_file(&own.file, &m.file) {
                 delete_content_file(&dir, &own.file);
             }
         }
@@ -287,16 +292,21 @@ pub fn extract(zip_path: &Path, dir: &Path) -> Result<()> {
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
         let Ok(name) = entry.name().map(|n| n.to_string()) else { continue };
-        if name.ends_with('/') || name.eq_ignore_ascii_case("instance.json") {
+        if name.ends_with('/') {
             continue;
         }
-        if name == pack_options::FILE_NAME {
+        // Özel dosyalar çözülmüş yola göre tanınır (`./instance.json`, `x/../vulu-pack.json`)
+        let Some(path) = resolve_inside(dir, &name) else { continue };
+        let rel = path.strip_prefix(dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+        if rel.eq_ignore_ascii_case(crate::instances::META_FILE) {
+            continue;
+        }
+        if rel == pack_options::FILE_NAME {
             let mut json = Vec::new();
             std::io::Read::read_to_end(&mut entry, &mut json).map_err(|e| Error::io(zip_path, e))?;
             pack_options::apply(dir, &json).map_err(|e| Error::io(&dir.join("options.txt"), e))?;
             continue;
         }
-        let Some(path) = resolve_inside(dir, &name) else { continue };
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
         }
@@ -418,7 +428,7 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, b"eski").unwrap();
         };
-        for f in ["mods/a-1.jar", "mods/b-1.jar", "mods/c-1.jar.disabled", "mods/kendi.jar", "mods/p-kendi.jar"] {
+        for f in ["mods/a-1.jar", "mods/b-1.jar", "mods/c-1.jar.disabled", "mods/kendi.jar", "mods/P-1.JAR"] {
             put(f);
         }
         meta.content = vec![
@@ -426,7 +436,7 @@ mod tests {
             content("B", "1", "mods/b-1.jar", true),
             content("C", "1", "mods/c-1.jar", true),
             content("U", "1", "mods/kendi.jar", false),
-            content("P", "0", "mods/p-kendi.jar", false),
+            content("P", "0", "mods/P-1.JAR", false),
         ];
         meta.shared_pack_id = Some("p1".into());
         store.save(&meta).unwrap();
@@ -454,7 +464,10 @@ mod tests {
         assert!(!exists("mods/b-1.jar") && exists("mods/b-2.jar"), "sürümü değişen yenilenir");
         assert!(!exists("mods/c-1.jar.disabled"), "paketten çıkan (kapatılmış hâli dahil) silinir");
         assert!(exists("mods/kendi.jar"), "kullanıcının modu kalır");
-        assert!(!exists("mods/p-kendi.jar") && exists("mods/p-1.jar"), "paket aynı projeyi getirince onunki yerini alır");
+        assert!(exists("mods/p-1.jar"), "paket aynı projeyi getirince onunki yerini alır");
+        if !cfg!(windows) {
+            assert!(!exists("mods/P-1.JAR"), "Linux'ta harf farkı ayrı dosya: kullanıcınınki silinir");
+        }
         assert_eq!(std::fs::read(dir.join("mods/n-1.jar")).unwrap(), b"yeni");
         assert_eq!(std::fs::read_to_string(dir.join("config/ayar.toml")).unwrap(), "x=1");
         assert!(!tmp.path().join("kacis.txt").exists(), "zip'teki .. yolu yazılmaz");
@@ -532,6 +545,34 @@ mod tests {
         extract(&zp, &dir).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("instance.json")).unwrap(), "asil");
         assert_eq!(std::fs::read_to_string(dir.join("a/b.txt")).unwrap(), "ok");
+    }
+
+    #[test]
+    fn extract_checks_resolved_paths_for_special_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("inst");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("instance.json"), "asil").unwrap();
+        let zp = tmp.path().join("o.zip");
+        std::fs::write(
+            &zp,
+            zip(&[
+                ("./instance.json", b"zip"),
+                ("x/../instance.json", b"zip"),
+                ("./vulu-pack.json", br#"{"resourcePacks":["file/p.zip"]}"#),
+            ]),
+        )
+        .unwrap();
+        extract(&zp, &dir).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("instance.json")).unwrap(), "asil");
+        assert!(!dir.join("vulu-pack.json").exists(), "seçenek dosyası düz dosya olarak yazılmaz");
+        assert!(std::fs::read_to_string(dir.join("options.txt")).unwrap().contains("file/p.zip"));
+    }
+
+    #[test]
+    fn same_file_is_case_sensitive_off_windows() {
+        assert!(same_file("mods/a.jar", "mods/a.jar"));
+        assert_eq!(same_file("mods/Sodium.jar", "mods/sodium.jar"), cfg!(windows));
     }
 
     #[test]

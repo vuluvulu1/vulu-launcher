@@ -96,14 +96,12 @@ impl Net {
         if let Some(dir) = item.path.parent() {
             tokio::fs::create_dir_all(dir).await.map_err(|e| io_err(&item.path, e))?;
         }
-        let part = part_path(&item.path);
+        // İş hata, iptal ya da kuyruğun bırakmasıyla (başka dosya hata verdi) yarıda kalırsa `.part` silinir
+        let part = PartGuard(part_path(&item.path));
         let result = tokio::select! {
             _ = cancel.cancelled() => Err(crate::Error::Cancelled),
-            r = self.fetch_to(item, &part) => r,
+            r = self.fetch_to(item, &part.0) => r,
         };
-        if result.is_err() {
-            let _ = tokio::fs::remove_file(&part).await;
-        }
         result.map(|()| item.size.unwrap_or(0))
     }
 
@@ -130,6 +128,15 @@ impl Net {
 }
 
 const RETRIES: u32 = 3;
+
+/// Bırakılınca yarım dosyayı siler (başarıda dosya zaten yerine taşınmış olur).
+struct PartGuard(PathBuf);
+
+impl Drop for PartGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
 
 /// sha1 her zaman; sha512 yalnız istenirse hesaplanır.
 struct Hasher {
@@ -357,6 +364,41 @@ mod tests {
         assert!(matches!(err, crate::Error::Cancelled), "{err}");
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, ".part kalmamalı");
+    }
+
+    #[tokio::test]
+    async fn failed_batch_leaves_no_part_files_from_other_jobs() {
+        // /yavas: başlık + biraz gövde, sonra bekler; /yok: 404. 404 kuyruğu durdurunca yavaş iş bırakılır.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    if String::from_utf8_lossy(&buf[..n]).contains("/yok") {
+                        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n").await;
+                    } else {
+                        let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\nbaslangic").await;
+                        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    }
+                });
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mk = |p: &str| DownloadItem {
+            url: format!("http://127.0.0.1:{port}/{p}"),
+            path: dir.path().join(p),
+            sha1: None,
+            size: None,
+            sha512: None,
+        };
+        let err = Net::new().unwrap().download_all(vec![mk("yavas"), mk("yok")], 2, |_, _| {}).await;
+        assert!(err.is_err());
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(left.is_empty(), "kalan: {left:?}");
     }
 
     #[tokio::test]
