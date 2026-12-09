@@ -124,9 +124,15 @@ fn main() -> anyhow::Result<()> {
                 if !h.borrow().instances.is_empty()
                     && std::env::var_os("VULU_DEV_CLOSE").is_some()
                     && !DEV_CLOSED.with(|c| c.replace(true))
-                    && let Some(ui) = w.upgrade()
                 {
-                    ui.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
+                    // VULU_DEV_CLOSE=<sn>: o kadar sonra (ör. oyun açıkken kapatma denemesi)
+                    let secs = std::env::var("VULU_DEV_CLOSE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+                    let w2 = w.clone();
+                    slint::Timer::single_shot(Duration::from_secs(secs), move || {
+                        if let Some(ui) = w2.upgrade() {
+                            ui.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
+                        }
+                    });
                 }
                 if !h.borrow().instances.is_empty() && autoplay.swap(false, std::sync::atomic::Ordering::SeqCst) {
                     let cmd = h.borrow_mut().on_play();
@@ -153,7 +159,7 @@ fn main() -> anyhow::Result<()> {
             });
         });
     });
-    let tx = controller::spawn(&rt, paths.clone(), sink)?;
+    let (tx, shutdown) = controller::spawn(&rt, paths.clone(), sink)?;
     let _ = tx_cell.set(tx.clone());
 
     // Arayüz düğmeleri: durum burada değişir, gerekirse denetleyiciye komut gider
@@ -381,6 +387,8 @@ fn main() -> anyhow::Result<()> {
     // pencere gizlenince (tepsi) döngü sürer; çıkış yalnız quit_event_loop ile
     slint::run_event_loop_until_quit()?;
     TRAY.with(|t| t.borrow_mut().take());
+    // süren kurulum iptal edilip yarım instance temizlenir; açık oyun sürer
+    shutdown.run(&rt);
     drop(rt);
     Ok(())
 }

@@ -74,16 +74,20 @@ pub fn zip_guard<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>,
     Ok(())
 }
 
-/// `.part` dosyasına yazıp yerine taşır.
+/// Yazıma özel geçici dosyaya yazıp yerine taşır (aynı dosyaya eşzamanlı iki yazım birbirinin yarım dosyasını taşımaz).
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
     }
     let mut part = path.as_os_str().to_owned();
-    part.push(".part");
+    part.push(format!(".part-{}-{}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let part = PathBuf::from(part);
     std::fs::write(&part, bytes).map_err(|e| Error::io(&part, e))?;
-    std::fs::rename(&part, path).map_err(|e| Error::io(path, e))
+    std::fs::rename(&part, path).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        Error::io(path, e)
+    })
 }
 
 /// Salt okunur dosyanın üzerine yazılabilsin (Windows; C# `MakeWritable`).
@@ -102,6 +106,27 @@ pub fn make_writable(path: &Path) {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn concurrent_atomic_writes_never_fail_or_tear() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let bodies: Vec<Vec<u8>> = (0..8u8).map(|i| vec![b'a' + i; 64 * 1024]).collect();
+        std::thread::scope(|s| {
+            for b in &bodies {
+                let path = &path;
+                s.spawn(move || {
+                    for _ in 0..30 {
+                        write_atomic(path, b).expect("eşzamanlı yazım hata vermemeli");
+                    }
+                });
+            }
+        });
+        let got = std::fs::read(&path).unwrap();
+        assert!(bodies.contains(&got), "dosya iki yazımın karışımı olmamalı");
+        let leftovers = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(leftovers, 1, "geçici dosya kalmamalı");
+    }
 
     #[test]
     fn resolve_inside_rejects_escapes() {

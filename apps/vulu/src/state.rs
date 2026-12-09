@@ -345,8 +345,9 @@ impl Home {
         }
         let cur = self.current()?.clone();
         if self.idle_button() == PlayButton::OfflineBlocked {
+            // "İnternete bağlanınca tekrar dene": OYNA yeniden bağlanmayı dener
             self.play = PlayButton::OfflineBlocked;
-            return None;
+            return Some(Cmd::Reconnect);
         }
         if !cur.pending_manual.is_empty() {
             self.modal = Modal::Manual;
@@ -675,7 +676,7 @@ mod tests {
         h.apply(Update::LoggedIn { user: "ali".into(), online: false, can_offline: false });
         h.apply(Update::Instances(vec![inst("a")]));
         assert_eq!(h.play, PlayButton::OfflineBlocked);
-        assert!(h.on_play().is_none());
+        assert!(matches!(h.on_play(), Some(Cmd::Reconnect)), "oyun değil, yeniden bağlanma");
         h.apply(Update::LoggedIn { user: "ali".into(), online: false, can_offline: true });
         assert_eq!(h.play, PlayButton::Play);
         assert!(matches!(h.on_play(), Some(Cmd::Play { update: false, .. })), "güncelleme sorusu çevrimdışında sorulmaz");
@@ -812,5 +813,15 @@ mod tests {
         h.settings.apply_to(&mut s);
         assert_eq!((s.game_width, s.game_height), (1280, 720));
         assert_eq!(SettingsForm::from_settings(&s), h.settings);
+    }
+
+    #[test]
+    fn offline_blocked_play_asks_to_reconnect() {
+        let mut h = Home::default();
+        h.apply(Update::LoggedIn { user: "ali".into(), online: false, can_offline: false });
+        h.apply(Update::Instances(vec![inst("a")]));
+        assert!(matches!(h.on_play(), Some(Cmd::Reconnect)), "OYNA yeniden bağlanmayı denemeli");
+        h.apply(Update::LoggedIn { user: "ali".into(), online: true, can_offline: false });
+        assert!(matches!(h.on_play(), Some(Cmd::Play { .. })));
     }
 }

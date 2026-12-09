@@ -41,6 +41,8 @@ pub enum Cmd {
     /// Dosya seçiciyle Java seç.
     PickJava,
     OpenLogs,
+    /// Çevrimdışıyken yeniden bağlanmayı dene (kayıtlı oturumla).
+    Reconnect,
 }
 
 pub type Sink = Arc<dyn Fn(Update) + Send + Sync>;
@@ -66,12 +68,17 @@ pub fn open_url(target: &str) {
     }
 }
 
-/// Ağ yok mu (bağlantı kurulamadı / zaman aşımı): kayıtlı hesapla çevrimdışı açılır.
+/// Sunucuya şu an ulaşılamıyor mu (bağlantı, zaman aşımı, 5xx, 429): kayıtlı hesapla çevrimdışı açılır.
 pub fn is_offline_error(e: &vulu_auth::Error) -> bool {
     match e {
-        vulu_auth::Error::Net(vulu_net::Error::Http(h)) => h.is_connect() || h.is_timeout() || h.is_request(),
+        vulu_auth::Error::Net(n) => n.is_transient(),
         _ => false,
     }
+}
+
+/// Oturum sunucuda geçersiz (süresi doldu, hesap kapandı): giriş kartına dönülür.
+fn session_lost(e: &vulu_auth::Error) -> bool {
+    matches!(e, vulu_auth::Error::SessionExpired | vulu_auth::Error::Net(vulu_net::Error::Api { status: 401, .. }))
 }
 
 /// Giriş/oturum hatasının kullanıcıya gösterilen metni (bilinenler geçerli dilde, gerisi sunucunun metni).
@@ -90,26 +97,55 @@ struct Worker {
     user: Mutex<Option<String>>,
     online: Mutex<bool>,
     job: Mutex<Option<CancellationToken>>,
+    /// settings.json / ui-state.json oku-değiştir-yaz sırası (eşzamanlı yazımlar birbirini ezmesin).
+    files: Mutex<()>,
 }
 
 /// İşçiyi başlatır; açılışta kayıtlı oturumla şifresiz giriş dener.
-pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink) -> anyhow::Result<mpsc::UnboundedSender<Cmd>> {
+pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink) -> anyhow::Result<(mpsc::UnboundedSender<Cmd>, Shutdown)> {
     let net = Net::with_server(ServerConfig::vulu(Some(paths.server_address())))?;
     let w = Worker::new(paths, net, sink);
-    let (tx, mut rx) = mpsc::unbounded_channel::<Cmd>();
+    let (tx, rx) = mpsc::unbounded_channel::<Cmd>();
+    let w2 = w.clone();
     rt.spawn(async move {
-        w.clone().startup().await;
-        while let Some(cmd) = rx.recv().await {
-            let w = w.clone();
+        w2.clone().startup().await;
+        run_loop(w2, rx).await;
+    });
+    Ok((tx, Shutdown(w)))
+}
+
+/// Komut döngüsü: dosya yazan kısa komutlar sırayla (gönderildiği sırada) işlenir, uzun işler ayrı görevde.
+async fn run_loop(w: Arc<Worker>, mut rx: mpsc::UnboundedReceiver<Cmd>) {
+    while let Some(cmd) = rx.recv().await {
+        let w = w.clone();
+        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob) {
+            w.handle(cmd).await;
+        } else {
             tokio::spawn(async move { w.handle(cmd).await });
         }
-    });
-    Ok(tx)
+    }
+}
+
+/// Çıkışta süren kurulumu iptal edip temizliğini bekler.
+pub struct Shutdown(Arc<Worker>);
+
+impl Shutdown {
+    pub fn run(&self, rt: &tokio::runtime::Runtime) {
+        rt.block_on(self.0.shutdown(std::time::Duration::from_secs(5)));
+    }
 }
 
 impl Worker {
     fn new(paths: Paths, net: Net, sink: Sink) -> Arc<Self> {
-        Arc::new(Worker { paths, net, sink, user: Mutex::new(None), online: Mutex::new(true), job: Mutex::new(None) })
+        Arc::new(Worker {
+            paths,
+            net,
+            sink,
+            user: Mutex::new(None),
+            online: Mutex::new(true),
+            job: Mutex::new(None),
+            files: Mutex::new(()),
+        })
     }
 
     fn auth(&self) -> Auth<KeyringStore> {
@@ -118,6 +154,17 @@ impl Worker {
 
     fn send(&self, u: Update) {
         (self.sink)(u)
+    }
+
+    /// Kurulum sürüyorsa iptal eder, yarım instance temizlenene kadar (en çok `limit`) bekler.
+    async fn shutdown(&self, limit: std::time::Duration) {
+        if let Some(t) = self.job.lock().unwrap().as_ref() {
+            t.cancel();
+        }
+        let until = std::time::Instant::now() + limit;
+        while self.job.lock().unwrap().is_some() && std::time::Instant::now() < until {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
     }
 
     fn ui_state(&self) -> UiState {
@@ -155,16 +202,21 @@ impl Worker {
     async fn logged_in(&self, user: String) {
         *self.online.lock().unwrap() = true;
         *self.user.lock().unwrap() = Some(user.clone());
-        let mut st = self.ui_state();
-        match vulu_auth::me(&self.net).await {
-            Ok(me) => {
-                st.set_owner(&user, me.owns_minecraft);
-                if let Err(e) = st.save(&self.paths.ui_state()) {
-                    tracing::warn!("ui-state yazılamadı: {e}");
+        let me = vulu_auth::me(&self.net).await;
+        let st = {
+            let _f = self.files.lock().unwrap();
+            let mut st = self.ui_state();
+            match me {
+                Ok(me) => {
+                    st.set_owner(&user, me.owns_minecraft);
+                    if let Err(e) = st.save(&self.paths.ui_state()) {
+                        tracing::warn!("ui-state yazılamadı: {e}");
+                    }
                 }
+                Err(e) => tracing::warn!("profil alınamadı: {e}"),
             }
-            Err(e) => tracing::warn!("profil alınamadı: {e}"),
-        }
+            st
+        };
         self.send(Update::LoggedIn { user: user.clone(), online: true, can_offline: crate::state::offline_allowed(&st, &user) });
         self.refresh_instances().await;
         match vulu_auth::announcement(&self.net).await {
@@ -211,6 +263,7 @@ impl Worker {
                 }
             }
             Cmd::Select(folder) => {
+                let _f = self.files.lock().unwrap();
                 let mut st = self.ui_state();
                 st.selected = Some(folder);
                 let _ = st.save(&self.paths.ui_state());
@@ -247,6 +300,7 @@ impl Worker {
                 self.refresh_instances().await;
             }
             Cmd::SaveSettings(form) => {
+                let _f = self.files.lock().unwrap();
                 let path = self.paths.settings();
                 let mut s = Settings::load_or_default(&path);
                 form.apply_to(&mut s);
@@ -255,6 +309,7 @@ impl Worker {
                 }
             }
             Cmd::SeenAnnouncement(id) => {
+                let _f = self.files.lock().unwrap();
                 let mut st = self.ui_state();
                 st.seen_announcement = Some(id);
                 if let Err(e) = st.save(&self.paths.ui_state()) {
@@ -263,29 +318,27 @@ impl Worker {
             }
             Cmd::LoadProfile => self.load_profile().await,
             Cmd::ChangePassword { current, new } => {
-                let (ok, text) = match self.auth().change_password(&current, &new).await {
-                    Ok(()) => (true, t(Msg::PasswordChanged).to_string()),
-                    Err(e) => (false, auth_error_text(&e)),
-                };
-                self.send(Update::AccountMsg { ok, text });
+                let r = self.auth().change_password(&current, &new).await.map(|_| t(Msg::PasswordChanged).to_string());
+                self.account_done(r, false).await;
             }
             Cmd::PickSkin { slim } => {
                 let r = match pick_file(t(Msg::PickSkin), "PNG", &["png"]).await {
                     None => Ok(String::new()),
                     Some(path) => self.upload_skin(&path, slim).await,
                 };
-                self.account_done(r).await;
+                self.account_done(r, true).await;
             }
             Cmd::ResetSkin => {
                 let r = vulu_auth::reset_skin(&self.net).await.map(|_| t(Msg::SkinReset).to_string());
-                self.account_done(r.map_err(|e| e.to_string())).await;
+                self.account_done(r, true).await;
             }
             Cmd::SetSkinModel(slim) => {
                 let r = vulu_auth::set_skin_model(&self.net, slim).await.map(|_| String::new());
-                self.account_done(r.map_err(|e| e.to_string())).await;
+                self.account_done(r, true).await;
             }
             Cmd::PickJava => {
                 if let Some(path) = pick_file(t(Msg::PickJava), "Java", if cfg!(windows) { &["exe"] } else { &[] }).await {
+                    let _f = self.files.lock().unwrap();
                     let p = self.paths.settings();
                     let mut s = Settings::load_or_default(&p);
                     s.java_mode = Some("custom".into());
@@ -297,6 +350,7 @@ impl Worker {
                 }
             }
             Cmd::OpenLogs => open_url(&self.paths.logs().display().to_string()),
+            Cmd::Reconnect => self.clone().startup().await,
         }
     }
 
@@ -310,6 +364,10 @@ impl Worker {
                 };
                 Profile { skin, slim: me.slim }
             }
+            Err(e) if session_lost(&e) => {
+                self.send(Update::NeedLogin(Some(t(Msg::SessionExpired).into())));
+                return;
+            }
             Err(e) => {
                 tracing::warn!("profil alınamadı: {e}");
                 Profile::default()
@@ -318,23 +376,27 @@ impl Worker {
         self.send(Update::Profile(profile));
     }
 
-    async fn upload_skin(&self, path: &std::path::Path, slim: bool) -> Result<String, String> {
-        let png = std::fs::read(path).map_err(|e| format!("{}: {e}", t(Msg::FileUnreadable)))?;
-        vulu_auth::check_skin(&png).map_err(|e| e.to_string())?;
-        vulu_auth::upload_skin(&self.net, png.into(), slim).await.map_err(|e| e.to_string())?;
+    async fn upload_skin(&self, path: &std::path::Path, slim: bool) -> vulu_auth::Result<String> {
+        let png = std::fs::read(path).map_err(|e| vulu_auth::Error::Invalid(format!("{}: {e}", t(Msg::FileUnreadable))))?;
+        vulu_auth::check_skin(&png)?;
+        vulu_auth::upload_skin(&self.net, png.into(), slim).await?;
         Ok(t(Msg::SkinUploaded).into())
     }
 
-    /// Hesap işi bitti: sonucu bildir, profili yenile.
-    async fn account_done(&self, r: Result<String, String>) {
-        let reload = r.is_ok();
-        let (ok, text) = match r {
-            Ok(t) => (true, t),
-            Err(e) => (false, e),
-        };
-        self.send(Update::AccountMsg { ok, text });
-        if reload {
-            self.load_profile().await;
+    /// Hesap işi bitti: sonucu bildir (oturum geçersizse giriş kartına dön), gerekirse profili yenile.
+    async fn account_done(&self, r: vulu_auth::Result<String>, reload: bool) {
+        match r {
+            Ok(text) => {
+                self.send(Update::AccountMsg { ok: true, text });
+                if reload {
+                    self.load_profile().await;
+                }
+            }
+            Err(e) if session_lost(&e) => {
+                self.send(Update::AccountMsg { ok: false, text: String::new() });
+                self.send(Update::NeedLogin(Some(t(Msg::SessionExpired).into())));
+            }
+            Err(e) => self.send(Update::AccountMsg { ok: false, text: auth_error_text(&e) }),
         }
     }
 
@@ -532,7 +594,10 @@ mod tests {
         let err = vulu_auth::Auth::new(net, store).resume().await.unwrap_err();
         assert!(is_offline_error(&err), "{err:?}");
         assert!(!is_offline_error(&vulu_auth::Error::SessionExpired));
-        assert!(!is_offline_error(&vulu_auth::Error::Net(vulu_net::Error::Api { status: 500, message: "x".into(), code: None })));
+        assert!(!is_offline_error(&vulu_auth::Error::Net(vulu_net::Error::Api { status: 400, message: "x".into(), code: None })));
+        // sunucu yeniden başlarken (502/503) ya da hız sınırında kayıtlı hesap giriş kartına düşmemeli
+        assert!(is_offline_error(&vulu_auth::Error::Net(vulu_net::Error::Api { status: 503, message: "x".into(), code: None })));
+        assert!(is_offline_error(&vulu_auth::Error::Net(vulu_net::Error::Api { status: 429, message: "x".into(), code: None })));
     }
 
     #[tokio::test]
@@ -572,5 +637,51 @@ mod tests {
         let (w, _) = worker(port, dir.path());
         w.clone().handle(Cmd::SeenAnnouncement("d2".into())).await;
         assert_eq!(UiState::load(&w.paths.ui_state()).seen_announcement.as_deref(), Some("d2"));
+    }
+
+    fn closed_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn file_commands_apply_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, _) = worker(closed_port(), dir.path());
+        let (tx, rx) = mpsc::unbounded_channel();
+        let lp = tokio::spawn(run_loop(w.clone(), rx));
+        for i in 1..=60u32 {
+            let form = SettingsForm { width: i, ..SettingsForm::default() };
+            tx.send(Cmd::SaveSettings(form)).unwrap();
+        }
+        drop(tx);
+        lp.await.unwrap();
+        let s = Settings::load(&w.paths.settings()).unwrap();
+        assert_eq!(s.game_width, 60, "son yazılan değer kalmalı");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn expired_session_on_account_call_returns_to_login() {
+        let srv = serve(|_, _| Reply::status(401, r#"{"error":"oturum geçersiz"}"#)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(srv.port, dir.path());
+        w.clone().handle(Cmd::LoadProfile).await;
+        w.clone().handle(Cmd::ResetSkin).await;
+        let ups = got.lock().unwrap();
+        let n = ups.iter().filter(|u| matches!(u, Update::NeedLogin(Some(_)))).count();
+        assert_eq!(n, 2, "{ups:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn shutdown_cancels_install_and_cleans_up() {
+        let port = pack_server(std::time::Duration::from_secs(3)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(port, dir.path());
+        let w2 = w.clone();
+        let job = tokio::spawn(async move { w2.handle(Cmd::InstallPack("p1".into())).await });
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        w.shutdown(std::time::Duration::from_secs(5)).await;
+        assert!(InstanceStore::new(&dir.path().join("instances")).list().is_empty(), "yarım instance silinmeli");
+        assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::Job(JobUpdate::Cancelled))));
+        job.await.unwrap();
     }
 }
