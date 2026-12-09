@@ -78,10 +78,14 @@ pub fn update_available(meta: &InstanceMeta, pack: &SharedPack) -> bool {
     meta.shared_pack_id.as_deref() == Some(pack.id.as_str()) && pack.revision > meta.shared_pack_revision
 }
 
-/// Çevrimdışı oynama yalnız sahipliği kayıtlı hesaba.
+/// Çevrimdışı oynanabilir mi (kural açıksa yalnız sahipliği kayıtlı hesap).
 pub fn offline_allowed(st: &UiState, user: &str) -> bool {
-    st.can_play_offline(user)
+    !OFFLINE_NEEDS_OWNERSHIP || st.can_play_offline(user)
 }
+
+/// Çevrimdışı oynama için Minecraft sahipliği kaydı aransın mı. Kapalı (kullanıcı kararı 2026-12-10: hesabı
+/// Microsoft'a bağlamanın bir yolu yok, herkes oynayabilsin). Açılınca kayıt yine `ui-state.json`'dan okunur.
+const OFFLINE_NEEDS_OWNERSHIP: bool = false;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayButton {
@@ -668,10 +672,6 @@ mod tests {
 
     #[test]
     fn offline_blocked_without_owner_record() {
-        let mut st = UiState::default();
-        assert!(!offline_allowed(&st, "ali"));
-        st.set_owner("ali", true);
-        assert!(offline_allowed(&st, "ali"));
         let mut h = Home::default();
         h.apply(Update::LoggedIn { user: "ali".into(), online: false, can_offline: false });
         h.apply(Update::Instances(vec![inst("a")]));
@@ -823,5 +823,14 @@ mod tests {
         assert!(matches!(h.on_play(), Some(Cmd::Reconnect)), "OYNA yeniden bağlanmayı denemeli");
         h.apply(Update::LoggedIn { user: "ali".into(), online: true, can_offline: false });
         assert!(matches!(h.on_play(), Some(Cmd::Play { .. })));
+    }
+
+    #[test]
+    fn offline_play_allowed_without_owner_record() {
+        // kullanıcı kararı 2026-12-10: hesabı Microsoft'a bağlamanın yolu yok, çevrimdışı herkes oynar
+        assert!(offline_allowed(&UiState::default(), "ali"));
+        let mut st = UiState::default();
+        st.set_owner("ali", false);
+        assert!(offline_allowed(&st, "ali"));
     }
 }
