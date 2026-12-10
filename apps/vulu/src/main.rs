@@ -58,6 +58,10 @@ fn main() -> anyhow::Result<()> {
         modes::Mode::Run { updated_from, rolled_back } => {
             // Her şeyden önce (pencere ve tek kopya kilidinden önce): önceki güncelleme sağlıksız kaldıysa eski
             // sürüm yerine konur ve o başlatılır. Kurulu olmayan exe'ye dokunulmaz.
+            // günlük en başta açılır: geri dönüş hataları da yazılsın
+            if let Some(p) = Paths::dev() {
+                logging::init(&p.logs());
+            }
             let installed = vulu_update::install::installed_dir(&exe).is_some();
             let mut pending_health = false;
             // İstisna: başka kopya çalışıyorsa (sağlık süresinde ikinci çift tık) geri dönüş yapılmaz; ikinci
@@ -518,7 +522,11 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                         HEALTH_PENDING.with(|p| p.set(true));
                     }
                     if let Some(exe) = health {
-                        slint::Timer::single_shot(HEALTH_AFTER_SHOW, move || vulu_update::swap::mark_healthy(&exe));
+                        slint::Timer::single_shot(HEALTH_AFTER_SHOW, move || {
+                            // zamanlayıcı işaretledi: çıkışta yinelenmez (sonradan yerine konan sürümün yedeği silinmesin)
+                            HEALTH_PENDING.with(|p| p.set(false));
+                            vulu_update::swap::mark_healthy(&exe);
+                        });
                     }
                     let uw2 = uw.clone();
                     slint::Timer::single_shot(Duration::from_millis(30), move || {
@@ -537,7 +545,11 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     // pencere gizlenince (tepsi) döngü sürer; çıkış yalnız quit_event_loop ile
     slint::run_event_loop_until_quit()?;
     // 10 sn dolmadan temiz çıkış: pencere göründüyse yeni sürüm sağlıklıdır (yoksa çalışan sürüm geri alınırdı)
-    if let (true, Some(exe)) = (HEALTH_PENDING.with(|p| p.get()), install_exe.as_ref()) {
+    let restart_set = RESTART.with(|r| r.borrow().is_some());
+    if let (true, Some(exe)) = (
+        modes::mark_healthy_on_exit(HEALTH_PENDING.with(|p| p.get()), restart_set, controller::swapped()),
+        install_exe.as_ref(),
+    ) {
         vulu_update::swap::mark_healthy(exe);
     }
     TRAY.with(|t| t.borrow_mut().take());

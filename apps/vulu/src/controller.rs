@@ -69,6 +69,14 @@ impl Updater {
     }
 }
 
+/// Bu oturumda yeni sürüm yerine kondu (UpdateApplied arayüze ulaşmadan da doğrudur): çıkışta sağlık işareti
+/// konmamalı, yoksa yeni sürümün geri dönüş yedeği silinir.
+static SWAPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn swapped() -> bool {
+    SWAPPED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Güncelleme denetim aralığı.
 pub const UPDATE_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
 
@@ -359,15 +367,19 @@ impl Worker {
                 let mut s = Settings::load_or_default(&path);
                 let before = s.update_channel.clone();
                 form.apply_to(&mut s);
-                if self.updater.is_some() && before != s.update_channel {
-                    // kanal değişti: eski kanalda bulunan sürüm artık geçerli değil; yenisi arka planda aranır
+                let channel_changed = self.updater.is_some() && before != s.update_channel;
+                if channel_changed {
+                    // kanal değişti: eski kanalda bulunan sürüm artık geçerli değil
                     *self.found.lock().unwrap() = None;
                     self.send(Update::UpdateCleared);
-                    let w = self.clone();
-                    tokio::spawn(async move { w.check_update().await });
                 }
                 if let Err(e) = s.save(&path) {
                     tracing::error!("ayarlar kaydedilemedi: {e}");
+                }
+                if channel_changed {
+                    // yenisi arka planda aranır; kayıttan sonra, yoksa eski kanal okunurdu
+                    let w = self.clone();
+                    tokio::spawn(async move { w.check_update().await });
                 }
             }
             Cmd::SeenAnnouncement(id) => {
@@ -497,7 +509,10 @@ impl Worker {
         let (exe, staged2) = (u.exe.clone(), staged.clone());
         let applied = tokio::task::spawn_blocking(move || vulu_update::swap::apply(&exe, &staged2)).await;
         match applied {
-            Ok(Ok(())) => Ok(()),
+            Ok(Ok(())) => {
+                SWAPPED.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
             Ok(Err(e)) => {
                 let _ = std::fs::remove_file(&staged);
                 Err(e.to_string())
@@ -1049,5 +1064,15 @@ mod tests {
         w.clone().handle(Cmd::CheckUpdate).await;
         assert!(w.found.lock().unwrap().is_none());
         assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::UpdateCleared)));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn successful_swap_sets_swapped_flag() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&key, "99.0.0", None, b"YENI", b"YENI").await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, _) = worker_with(dir.path(), Some(updater(dir.path(), srv.port, &key, "0.1.0")));
+        w.clone().handle(Cmd::ApplyUpdate).await;
+        assert!(swapped(), "yerine koyma başarılı olunca UpdateApplied'dan önce bayrak kalkar");
     }
 }

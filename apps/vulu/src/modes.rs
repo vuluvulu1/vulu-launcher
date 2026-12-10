@@ -20,6 +20,12 @@ pub enum Mode {
     Portable,
 }
 
+/// Çıkışta sağlık işareti konsun mu: pencere göründü ama 10 sn'lik zamanlayıcı henüz işaretlemedi (`pending`) ve
+/// ne yeniden başlatma bekliyor ne de bu oturumda yeni sürüm yerine kondu (yoksa o sürümün geri dönüş yedeği silinirdi).
+pub fn mark_healthy_on_exit(pending: bool, restart_set: bool, swapped: bool) -> bool {
+    pending && !restart_set && !swapped
+}
+
 /// `--finish-uninstall <klasör> [--delete-data] [--parent-pid <n>]`: Windows'ta kaldırıcının geçici kopyası klasörü siler.
 /// Hiçbir yol komut satırından silme hedefi olarak alınmaz: veri klasörü `Paths`'ten yeniden hesaplanır.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,5 +261,37 @@ mod tests {
         let f = |delete_data| FinishUninstall { dir: "/k".into(), delete_data, parent_pid: None };
         assert_eq!(finish_data_path(&f(false), &paths), None);
         assert_eq!(finish_data_path(&f(true), &paths), Some(PathBuf::from("/veri")));
+    }
+
+    #[test]
+    fn exit_health_mark_rules() {
+        // pencere göründü, çabuk çıkış: işaretlenir
+        assert!(mark_healthy_on_exit(true, false, false));
+        // sağlık zamanlayıcısı zaten işaretledi / hiç beklemiyordu
+        assert!(!mark_healthy_on_exit(false, false, false));
+        // yeniden başlatma bekliyor ya da bu oturumda yeni sürüm yerine kondu: yedek korunur
+        assert!(!mark_healthy_on_exit(true, true, false));
+        assert!(!mark_healthy_on_exit(true, false, true));
+    }
+
+    #[test]
+    fn chained_update_keeps_backup_on_exit() {
+        use vulu_update::swap;
+        let d = tempfile::tempdir().unwrap();
+        let exe = d.path().join("vulu");
+        std::fs::write(&exe, "V2").unwrap();
+        std::fs::write(swap::stage_path(&exe), "V3").unwrap();
+        swap::apply(&exe, &swap::stage_path(&exe)).unwrap();
+        // v2 bu oturumda sağlıklı işaretlenmişti (HEALTH_PENDING=false); v3 yerine kondu
+        if mark_healthy_on_exit(false, true, true) {
+            swap::mark_healthy(&exe);
+        }
+        assert!(swap::old_path(&exe).exists(), "v3 sağlıksız çıkarsa dönülecek yedek silinmemeli");
+        // çabuk çıkış (v2 hâlâ beklemede, güncelleme yok): yedek silinir
+        std::fs::write(&exe, "V2").unwrap();
+        if mark_healthy_on_exit(true, false, false) {
+            swap::mark_healthy(&exe);
+        }
+        assert!(!swap::old_path(&exe).exists());
     }
 }
