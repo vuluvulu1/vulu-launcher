@@ -2,6 +2,10 @@
 pub mod feed;
 pub mod fetch;
 pub mod install;
+#[cfg(unix)]
+pub mod integ_linux;
+// Saf yardımcılar her platformda derlenir; kayıt/kısayol işleri yalnız Windows'ta.
+pub mod integ_windows;
 pub mod place;
 pub mod swap;
 pub mod verify;
