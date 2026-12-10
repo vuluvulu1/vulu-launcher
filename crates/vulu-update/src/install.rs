@@ -99,9 +99,53 @@ fn remove_file_if_exists(p: &Path) -> Result<()> {
     }
 }
 
+fn canon(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// Veri silme yolunun tehlikeli olmadığını doğrular (boş/göreli, kök, ev klasörü, kurulum klasörü ve üstleri).
+fn check_data_path(data: &Path, dir: &Path, home: Option<&Path>) -> Result<()> {
+    let refuse = |why: &str| {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("veri klasörü silinmez ({why}): {}", data.display()),
+        )
+        .into())
+    };
+    if data.as_os_str().is_empty() || data.is_relative() {
+        return refuse("boş ya da göreli yol");
+    }
+    let d = canon(data);
+    if d.parent().is_none() {
+        return refuse("dosya sistemi kökü");
+    }
+    if home.is_some_and(|h| canon(h) == d) {
+        return refuse("kullanıcı ev klasörü");
+    }
+    if canon(dir).starts_with(&d) {
+        return refuse("kurulum klasörü ya da üst klasörü");
+    }
+    Ok(())
+}
+
 /// Kaldırır: entegrasyon, exe, `install.json`, güncelleme artıkları; klasör boşsa kendisi de.
 /// `delete_data` verilirse o veri klasörü de silinir.
 pub fn uninstall(dir: &Path, delete_data: Option<&Path>, integ: &dyn Integration) -> Result<()> {
+    let home =
+        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    uninstall_with_home(dir, delete_data, integ, home.as_deref())
+}
+
+/// `uninstall`; kullanıcı ev klasörü dışarıdan verilir (testlerde).
+pub fn uninstall_with_home(
+    dir: &Path,
+    delete_data: Option<&Path>,
+    integ: &dyn Integration,
+    home: Option<&Path>,
+) -> Result<()> {
+    if let Some(data) = delete_data {
+        check_data_path(data, dir, home)?;
+    }
     integ.remove()?;
     let exe = dir.join(EXE_NAME);
     for p in [
@@ -111,6 +155,7 @@ pub fn uninstall(dir: &Path, delete_data: Option<&Path>, integ: &dyn Integration
         swap::old_path(&exe),
         swap::bad_path(&exe),
         swap::try_path(&exe),
+        dir.join(format!("{EXE_NAME}.kurulum")),
     ] {
         remove_file_if_exists(&p)?;
     }
@@ -221,6 +266,7 @@ mod tests {
             swap::old_path(&exe),
             swap::bad_path(&exe),
             swap::try_path(&exe),
+            dir.join(format!("{EXE_NAME}.kurulum")),
         ] {
             std::fs::write(p, "x").unwrap();
         }
@@ -259,5 +305,51 @@ mod tests {
         std::fs::write(data.join("dunya"), "d").unwrap();
         uninstall(&dir, Some(&data), &NoopIntegration).unwrap();
         assert!(!data.exists() && !dir.exists());
+    }
+
+    fn data_dir(t: &Path, name: &str) -> PathBuf {
+        let d = t.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("dunya"), "d").unwrap();
+        d
+    }
+
+    #[test]
+    fn delete_data_refuses_home() {
+        let t = tempfile::tempdir().unwrap();
+        let (dir, exe) = installed(t.path());
+        let home = data_dir(t.path(), "ev");
+        let r = uninstall_with_home(&dir, Some(&home), &NoopIntegration, Some(&home));
+        assert!(r.is_err());
+        assert!(home.join("dunya").exists());
+        assert!(exe.exists(), "hata durumunda hiçbir şey silinmemeli");
+    }
+
+    #[test]
+    fn delete_data_refuses_install_dir_and_ancestors() {
+        let t = tempfile::tempdir().unwrap();
+        let (dir, _) = installed(t.path());
+        let home = t.path().join("baska-ev");
+        for bad in [dir.clone(), t.path().to_path_buf(), dir.join("../vulu")] {
+            let r = uninstall_with_home(&dir, Some(&bad), &NoopIntegration, Some(&home));
+            assert!(r.is_err(), "{bad:?}");
+            assert!(dir.join("install.json").exists());
+        }
+    }
+
+    #[test]
+    fn delete_data_refuses_root_empty_and_relative() {
+        let t = tempfile::tempdir().unwrap();
+        let (dir, _) = installed(t.path());
+        let root = if cfg!(windows) {
+            Path::new("C:\\")
+        } else {
+            Path::new("/")
+        };
+        for bad in [root, Path::new(""), Path::new("veri/goreli")] {
+            let r = uninstall_with_home(&dir, Some(bad), &NoopIntegration, None);
+            assert!(r.is_err(), "{bad:?}");
+            assert!(dir.join("install.json").exists());
+        }
     }
 }
