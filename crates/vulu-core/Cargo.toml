@@ -17,6 +17,9 @@ hex.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
 [dev-dependencies]
 tempfile.workspace = true
 vulu-net = { workspace = true, features = ["test-server"] }

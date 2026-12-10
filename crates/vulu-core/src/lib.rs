@@ -2,6 +2,7 @@
 
 pub mod fsutil;
 pub mod instances;
+pub mod migrate;
 pub mod pack_apply;
 pub mod pack_options;
 pub mod packs;

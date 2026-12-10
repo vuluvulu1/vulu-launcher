@@ -177,3 +177,49 @@ pub async fn launch_instance(ctx: &Ctx, o: LaunchOpts) -> Result<()> {
     }
     Ok(())
 }
+
+/// Yolu çözer: var olan en derin üst klasörü `canonicalize` eder, kalanı ekler (henüz olmayan hedefler için).
+fn resolve_loose(p: &std::path::Path) -> std::path::PathBuf {
+    let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut rest = Vec::new();
+    let mut cur = abs.as_path();
+    loop {
+        if let Ok(c) = cur.canonicalize() {
+            return rest.iter().rev().fold(c, |acc, part| acc.join(part));
+        }
+        match (cur.parent(), cur.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_owned());
+                cur = parent;
+            }
+            _ => return abs,
+        }
+    }
+}
+
+/// Gizli dev komutu: C# düzenindeki bir KOPYAYI Rust düzenine devralır. Gerçek launcher verisine asla uygulanmaz.
+pub fn migrate(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
+    use vulu_core::migrate;
+    if let Some(real) = Paths::legacy() {
+        let real = resolve_loose(&real.data);
+        for (ad, p) in [("--from", from), ("--to", to)] {
+            if resolve_loose(p).starts_with(&real) {
+                bail!("{ad} gerçek launcher verisinde ({}): bu komut yalnız kopyalarda çalışır", real.display());
+            }
+        }
+    }
+    let src = migrate::Source { data: from.to_path_buf(), game: from.to_path_buf() };
+    let dst = Paths::under(to);
+    let steps = migrate::plan(&src, &dst);
+    println!("{} adım", steps.len());
+    // dev komutu: anahtarlığa bakmaz; kimlik dosyası hep yerinde kalır
+    let report = migrate::run(&steps, &dst, &mut || false)?;
+    for p in &report.moved {
+        println!("taşındı: {}", p.display());
+    }
+    for s in &report.skipped {
+        println!("atlandı: {s}");
+    }
+    println!("{} taşındı, {} atlandı", report.moved.len(), report.skipped.len());
+    Ok(())
+}

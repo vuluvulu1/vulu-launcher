@@ -38,6 +38,8 @@ struct Opts {
     ram: Option<u32>,
     world: Option<String>,
     instance: Option<String>,
+    from: Option<PathBuf>,
+    to: Option<PathBuf>,
     loader: Option<String>,
     smoke: bool,
     verify: bool,
@@ -60,6 +62,8 @@ fn parse() -> Result<Opts> {
             "--ram" => o.ram = Some(val()?.parse().context("--ram sayı olmalı")?),
             "--world" => o.world = Some(val()?),
             "--instance" => o.instance = Some(val()?),
+            "--from" => o.from = Some(val()?.into()),
+            "--to" => o.to = Some(val()?.into()),
             "--loader" => o.loader = Some(val()?),
             "--smoke" => o.smoke = true,
             "--verify" => o.verify = true,
@@ -94,6 +98,10 @@ async fn main() -> Result<()> {
             };
             commands::legacy(&legacy)
         }
+        ["migrate"] => match (&o.from, &o.to) {
+            (Some(from), Some(to)) => commands::migrate(from, to),
+            _ => bail!("migrate: --from <dizin> ve --to <dizin> gerekli"),
+        },
         ["launch"] if o.instance.is_some() => {
             let opts = LaunchOpts { folder: o.instance.clone().unwrap(), smoke: o.smoke, verify: o.verify, world: o.world.clone() };
             commands::launch_instance(&Ctx::new(paths)?, opts).await

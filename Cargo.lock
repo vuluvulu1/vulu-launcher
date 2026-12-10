@@ -6470,6 +6470,7 @@ dependencies = [
  "tokio",
  "unicode-normalization",
  "vulu-net",
+ "winreg",
  "zip",
 ]
 
