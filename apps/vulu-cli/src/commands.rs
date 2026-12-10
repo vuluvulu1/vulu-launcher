@@ -201,16 +201,11 @@ fn resolve_loose(p: &std::path::Path) -> std::path::PathBuf {
 pub fn migrate(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
     use vulu_core::migrate;
     if let Some(real) = Paths::legacy() {
-        let real = resolve_loose(&real.data);
-        for (ad, p) in [("--from", from), ("--to", to)] {
-            if resolve_loose(p).starts_with(&real) {
-                bail!("{ad} gerçek launcher verisinde ({}): bu komut yalnız kopyalarda çalışır", real.display());
-            }
-        }
+        check_roots(&real.data, from, to)?;
     }
     let src = migrate::Source { data: from.to_path_buf(), game: from.to_path_buf() };
     let dst = Paths::under(to);
-    let steps = migrate::plan(&src, &dst);
+    let steps = migrate::plan(&src, &dst)?;
     println!("{} adım", steps.len());
     // dev komutu: anahtarlığa bakmaz; kimlik dosyası hep yerinde kalır
     let report = migrate::run(&steps, &dst, &mut || false)?;
@@ -222,4 +217,101 @@ pub fn migrate(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
     }
     println!("{} taşındı, {} atlandı", report.moved.len(), report.skipped.len());
     Ok(())
+}
+
+/// --from/--to güvenlik denetimi: gerçek veriye, üstüne ya da altına, C# kökü olmayan kaynağa, iç içe yollara izin verilmez.
+fn check_roots(real: &std::path::Path, from: &std::path::Path, to: &std::path::Path) -> Result<()> {
+    use std::path::Component;
+    for (ad, p) in [("--from", from), ("--to", to)] {
+        if p.components().any(|c| c == Component::ParentDir) {
+            bail!("{ad}: `..` içeren yol kabul edilmez ({})", p.display());
+        }
+    }
+    let real = resolve_loose(real);
+    let (rf, rt) = (resolve_loose(from), resolve_loose(to));
+    for (ad, p) in [("--from", &rf), ("--to", &rt)] {
+        if p.starts_with(&real) || real.starts_with(p) {
+            bail!("{ad} gerçek launcher verisine ({}) dokunuyor: bu komut yalnız kopyalarda çalışır", real.display());
+        }
+    }
+    if !rf.join("settings.json").is_file() && !rf.join("instances").is_dir() {
+        bail!("--from bir C# launcher veri kökü gibi görünmüyor (settings.json ya da instances/ yok)");
+    }
+    if rt.starts_with(&rf) || rf.starts_with(&rt) {
+        bail!("--from ve --to iç içe olamaz");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    struct Fx {
+        _t: tempfile::TempDir,
+        real: std::path::PathBuf,
+        from: std::path::PathBuf,
+        to: std::path::PathBuf,
+    }
+
+    fn fx() -> Fx {
+        let t = tempfile::tempdir().unwrap();
+        let real = t.path().join("xdg/vuluLauncher");
+        let from = t.path().join("kopya");
+        fs::create_dir_all(&real).unwrap();
+        fs::create_dir_all(&from).unwrap();
+        fs::write(from.join("settings.json"), "{}").unwrap();
+        let to = t.path().join("hedef");
+        Fx { _t: t, real, from, to }
+    }
+
+    #[test]
+    fn ok_for_plain_copy() {
+        let f = fx();
+        check_roots(&f.real, &f.from, &f.to).unwrap();
+    }
+
+    #[test]
+    fn dotdot_after_missing_dir_is_refused() {
+        let f = fx();
+        let sneaky = f._t.path().join("nope/../xdg/vuluLauncher/x");
+        assert!(check_roots(&f.real, &f.from, &sneaky).is_err());
+        assert!(check_roots(&f.real, &f.from, &f.to.join("a/../b")).is_err());
+    }
+
+    #[test]
+    fn real_root_inside_or_equal_refused() {
+        let f = fx();
+        assert!(check_roots(&f.real, &f.real, &f.to).is_err());
+        assert!(check_roots(&f.real, &f.from, &f.real.join("alt")).is_err());
+    }
+
+    #[test]
+    fn ancestor_of_real_root_refused() {
+        let f = fx();
+        let parent = f.real.parent().unwrap();
+        fs::write(parent.join("settings.json"), "{}").unwrap();
+        assert!(check_roots(&f.real, parent, &f.to).is_err());
+        assert!(check_roots(&f.real, &f.from, parent).is_err());
+    }
+
+    #[test]
+    fn from_must_look_like_csharp_root() {
+        let f = fx();
+        fs::remove_file(f.from.join("settings.json")).unwrap();
+        assert!(check_roots(&f.real, &f.from, &f.to).is_err());
+        fs::create_dir(f.from.join("instances")).unwrap();
+        check_roots(&f.real, &f.from, &f.to).unwrap();
+    }
+
+    #[test]
+    fn nested_from_and_to_refused() {
+        let f = fx();
+        assert!(check_roots(&f.real, &f.from, &f.from.join("icerde")).is_err());
+        assert!(check_roots(&f.real, &f.from, &f.from).is_err());
+        let outer = f._t.path().join("kopya-ust");
+        fs::create_dir_all(&outer).unwrap();
+        assert!(check_roots(&f.real, &f.from, f.from.parent().unwrap()).is_err());
+    }
 }

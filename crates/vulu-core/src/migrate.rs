@@ -93,18 +93,20 @@ fn move_step(from: PathBuf, to: PathBuf) -> Step {
 }
 
 /// Kaynak düzeninden adım listesi çıkarır (dosya sistemini yalnız okur). Ad sırasıyla, kimlik bilgisi adımı sonda.
-pub fn plan(src: &Source, dst: &Paths) -> Vec<Step> {
+/// Okunamayan kök ya da girdi hata sayılır; UTF-8 olmayan adlar da taşınır.
+pub fn plan(src: &Source, dst: &Paths) -> Result<Vec<Step>> {
     let mut steps = Vec::new();
-    let mut names: Vec<String> = std::fs::read_dir(&src.data)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| !EXCLUDED.contains(&n.as_str()) && n != JOURNAL && !n.ends_with(".migrating"))
-        .collect();
+    let mut names: Vec<std::ffi::OsString> = Vec::new();
+    for e in std::fs::read_dir(&src.data).map_err(|e| Error::io(&src.data, e))? {
+        names.push(e.map_err(|e| Error::io(&src.data, e))?.file_name());
+    }
+    names.retain(|n| {
+        let t = n.to_string_lossy();
+        !EXCLUDED.contains(&t.as_ref()) && t != JOURNAL && !t.ends_with(".migrating")
+    });
     names.sort();
     for n in names {
-        let to = if GAME_DIRS.contains(&n.as_str()) { dst.base.join(&n) } else { dst.data.join(&n) };
+        let to = if GAME_DIRS.iter().any(|g| n == *g) { dst.base.join(&n) } else { dst.data.join(&n) };
         let from = src.data.join(&n);
         if !same_place(&from, &to) {
             steps.push(move_step(from, to));
@@ -124,7 +126,7 @@ pub fn plan(src: &Source, dst: &Paths) -> Vec<Step> {
     if exists(&cred) && !same_place(&src.data, &dst.data) {
         steps.push(Step::Credentials { from: cred });
     }
-    steps
+    Ok(steps)
 }
 
 fn step_key(s: &Step) -> String {
@@ -134,11 +136,12 @@ fn step_key(s: &Step) -> String {
     }
 }
 
-/// Günlük: `done\t<anahtar>` biten adım; `copied\t<anahtar>` kopya hedefe yerleşti ama kaynak henüz silinmedi.
+/// Günlük: `done\t<anahtar>` biten adım; `staging\t<anahtar>` kopya yerine adlandırılmak üzere (niyet); `copied\t<anahtar>` kopya hedefe yerleşti ama kaynak henüz silinmedi.
 #[derive(Default)]
 struct Journal {
     done: std::collections::HashSet<String>,
     copied: std::collections::HashSet<String>,
+    staging: std::collections::HashSet<String>,
 }
 
 fn read_journal(path: &Path) -> Journal {
@@ -147,6 +150,9 @@ fn read_journal(path: &Path) -> Journal {
         match line.split_once('\t') {
             Some(("done", k)) => {
                 j.done.insert(k.to_string());
+            }
+            Some(("staging", k)) => {
+                j.staging.insert(k.to_string());
             }
             Some(("copied", k)) => {
                 j.copied.insert(k.to_string());
@@ -188,8 +194,12 @@ pub fn run(steps: &[Step], dst: &Paths, has_session: &mut dyn FnMut() -> bool) -
                 }
             }
             Step::MoveDir { from, to } | Step::MoveFile { from, to } => {
-                if journal.copied.contains(&key) && exists(to) {
-                    // kopya yerleşmiş, yalnız kaynağı silmek kalmıştı
+                // kopya yerleşmiş, kaynağı silmek kalmıştı; "staging" niyeti varsa hedef ancak kaynakla
+                // aynı büyüklükteyse bizimdir
+                let ours = journal.copied.contains(&key)
+                    || (journal.staging.contains(&key) && (!exists(from) || tree_size(from)? == tree_size(to)?));
+                if ours && exists(to) {
+                    append_journal(&jpath, "copied", &key)?;
                     remove_any(from)?;
                     append_journal(&jpath, "done", &key)?;
                     report.moved.push(to.clone());
@@ -202,7 +212,7 @@ pub fn run(steps: &[Step], dst: &Paths, has_session: &mut dyn FnMut() -> bool) -
                     report.skipped.push(format!("{}: hedefte zaten var, ezilmedi", from.display()));
                     continue;
                 }
-                relocate(from, to, false, &mut || append_journal(&jpath, "copied", &key))?;
+                relocate(from, to, false, &mut |stage| append_journal(&jpath, stage, &key))?;
                 append_journal(&jpath, "done", &key)?;
                 report.moved.push(to.clone());
             }
@@ -223,12 +233,12 @@ fn remove_any(p: &Path) -> Result<()> {
 /// `force_copy`: rename denemeden doğrudan kopyala+doğrula+sil (testler için).
 #[cfg(test)]
 fn move_dir(from: &Path, to: &Path, force_copy: bool) -> Result<()> {
-    relocate(from, to, force_copy, &mut || Ok(()))
+    relocate(from, to, force_copy, &mut |_| Ok(()))
 }
 
 /// Önce rename; farklı dosya sistemindeyse `<to>.migrating`e kopyala, girdi sayısı + bayt toplamını doğrula, yerine
-/// adlandır, `after_copy` çağır, kaynağı sil.
-fn relocate(from: &Path, to: &Path, force_copy: bool, after_copy: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+/// adlandır, kaynağı sil. `mark("staging")` yer değiştirmeden önce, `mark("copied")` sonra çağrılır.
+fn relocate(from: &Path, to: &Path, force_copy: bool, mark: &mut dyn FnMut(&str) -> Result<()>) -> Result<()> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
     }
@@ -249,9 +259,33 @@ fn relocate(from: &Path, to: &Path, force_copy: bool, after_copy: &mut dyn FnMut
         let _ = remove_any(&staging);
         return Err(Error::Invalid(format!("kopya doğrulanamadı ({}): {a:?} != {b:?}", from.display())));
     }
+    mark("staging")?;
     std::fs::rename(&staging, to).map_err(|e| Error::io(to, e))?;
-    after_copy()?;
+    if let Some(parent) = to.parent() {
+        sync_path(parent)?; // yeni ad diske işlensin, sonra kaynak silinir
+    }
+    mark("copied")?;
     remove_any(from)
+}
+
+#[cfg(test)]
+thread_local!(static SYNCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+/// Dosya/klasörü diske yazılmış sayar (fsync). Unix'te klasörler de; Windows'ta yalnız dosyalar, en iyi çabayla.
+fn sync_path(p: &Path) -> Result<()> {
+    #[cfg(test)]
+    SYNCED.with(|c| c.set(c.get() + 1));
+    #[cfg(unix)]
+    {
+        std::fs::File::open(p).and_then(|f| f.sync_all()).map_err(|e| Error::io(p, e))
+    }
+    #[cfg(not(unix))]
+    {
+        if p.is_file() {
+            let _ = std::fs::OpenOptions::new().write(true).open(p).and_then(|f| f.sync_all());
+        }
+        Ok(())
+    }
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<()> {
@@ -262,11 +296,12 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
             let e = e.map_err(|e| Error::io(from, e))?;
             copy_tree(&e.path(), &to.join(e.file_name()))?;
         }
-        Ok(())
+        sync_path(to)
     } else if meta.file_type().is_symlink() {
         copy_symlink(from, to)
     } else {
-        std::fs::copy(from, to).map(|_| ()).map_err(|e| Error::io(from, e))
+        std::fs::copy(from, to).map_err(|e| Error::io(from, e))?;
+        sync_path(to)
     }
 }
 
@@ -333,7 +368,7 @@ mod tests {
     #[test]
     fn plan_lists_csharp_layout() {
         let (_t, src, dst) = fixture();
-        let steps = plan(&src, &dst);
+        let steps = plan(&src, &dst).unwrap();
         let has = |name: &str, dir: bool| {
             steps.iter().any(|s| match s {
                 Step::MoveDir { from, to } => dir && from == &src.data.join(name) && to == &dst.data.join(name),
@@ -354,7 +389,7 @@ mod tests {
     #[test]
     fn run_moves_and_journals() {
         let (_t, src, dst) = fixture();
-        let steps = plan(&src, &dst);
+        let steps = plan(&src, &dst).unwrap();
         let r = run(&steps, &dst, &mut no_session()).unwrap();
         assert_eq!(fs::read_to_string(dst.settings()).unwrap(), "{\"ram\":4}");
         assert!(dst.instances().join("a/options.txt").is_file());
@@ -369,7 +404,7 @@ mod tests {
     #[test]
     fn rerun_after_crash_resumes() {
         let (_t, src, dst) = fixture();
-        let steps = plan(&src, &dst);
+        let steps = plan(&src, &dst).unwrap();
         // ilk iki adım yapıldı, sonra "çöktü"
         run(&steps[..2], &dst, &mut no_session()).unwrap();
         let first = fs::read_to_string(dst.data.join("migrate.journal")).unwrap();
@@ -399,7 +434,7 @@ mod tests {
         let (_t, src, dst) = fixture();
         put(&dst.settings(), "YENI");
         put(&dst.instances().join("b/x"), "b");
-        let r = run(&plan(&src, &dst), &dst, &mut no_session()).unwrap();
+        let r = run(&plan(&src, &dst).unwrap(), &dst, &mut no_session()).unwrap();
         assert_eq!(fs::read_to_string(dst.settings()).unwrap(), "YENI");
         assert!(src.data.join("settings.json").is_file(), "kaynak yerinde kalır");
         assert!(src.data.join("instances/a/options.txt").is_file());
@@ -411,7 +446,7 @@ mod tests {
     #[test]
     fn credentials_removed_only_with_session() {
         let (_t, src, dst) = fixture();
-        let r = run(&plan(&src, &dst), &dst, &mut || true).unwrap();
+        let r = run(&plan(&src, &dst).unwrap(), &dst, &mut || true).unwrap();
         assert!(!src.data.join("credentials.json").exists());
         assert!(!dst.data.join("credentials.json").exists());
         assert!(!r.skipped.iter().any(|s| s.contains("credentials")));
@@ -420,7 +455,7 @@ mod tests {
     #[test]
     fn credentials_kept_without_session() {
         let (_t, src, dst) = fixture();
-        let r = run(&plan(&src, &dst), &dst, &mut no_session()).unwrap();
+        let r = run(&plan(&src, &dst).unwrap(), &dst, &mut no_session()).unwrap();
         assert_eq!(fs::read_to_string(src.data.join("credentials.json")).unwrap(), "SECRET");
         assert!(!dst.data.join("credentials.json").exists());
         assert!(r.skipped.iter().any(|s| s.contains("credentials.json")));
@@ -429,7 +464,7 @@ mod tests {
     #[test]
     fn microsoft_json_untouched() {
         let (_t, src, dst) = fixture();
-        run(&plan(&src, &dst), &dst, &mut no_session()).unwrap();
+        run(&plan(&src, &dst).unwrap(), &dst, &mut no_session()).unwrap();
         assert_eq!(fs::read_to_string(src.data.join("microsoft.json")).unwrap(), "ms");
         assert!(!dst.data.join("microsoft.json").exists());
     }
@@ -440,7 +475,7 @@ mod tests {
         put(&src.data.join("dm-keys.json"), "KEY");
         put(&src.data.join("playtime.json"), "{}");
         put(&src.data.join("backgrounds/b.png"), "png");
-        run(&plan(&src, &dst), &dst, &mut no_session()).unwrap();
+        run(&plan(&src, &dst).unwrap(), &dst, &mut no_session()).unwrap();
         assert_eq!(fs::read_to_string(dst.data.join("dm-keys.json")).unwrap(), "KEY");
         assert!(dst.data.join("playtime.json").is_file());
         assert!(dst.data.join("backgrounds/b.png").is_file());
@@ -453,7 +488,7 @@ mod tests {
         for n in ["cache", "shot-cache", "install-location"] {
             put(&src.data.join(n), "x");
         }
-        run(&plan(&src, &dst), &dst, &mut no_session()).unwrap();
+        run(&plan(&src, &dst).unwrap(), &dst, &mut no_session()).unwrap();
         for n in ["launcher/vulu.exe", "logs/l.txt", "microsoft.json", "cache", "shot-cache", "install-location"] {
             assert!(src.data.join(n).exists(), "{n} yerinde kalmalı");
             assert!(!dst.data.join(n).exists(), "{n} taşınmamalı");
@@ -464,7 +499,7 @@ mod tests {
     fn same_directory_is_noop() {
         let (_t, src, _dst) = fixture();
         let same = Paths::under(&src.data);
-        let steps = plan(&src, &same);
+        let steps = plan(&src, &same).unwrap();
         assert!(steps.is_empty(), "{steps:?}");
         assert!(src.data.join("settings.json").is_file());
     }
@@ -480,7 +515,7 @@ mod tests {
         put(&game.join("unrelated.txt"), "u");
         let src = Source { data: data.clone(), game: game.clone() };
         let dst = Paths { data: t.path().join("d"), base: t.path().join("b") };
-        run(&plan(&src, &dst), &dst, &mut no_session()).unwrap();
+        run(&plan(&src, &dst).unwrap(), &dst, &mut no_session()).unwrap();
         assert!(dst.data.join("settings.json").is_file());
         assert!(dst.base.join("instances/a/x").is_file());
         assert!(game.join("vulu.exe").is_file() && game.join("unrelated.txt").is_file());
@@ -490,7 +525,7 @@ mod tests {
     #[test]
     fn copied_but_source_left_is_cleaned() {
         let (_t, src, dst) = fixture();
-        let steps = plan(&src, &dst);
+        let steps = plan(&src, &dst).unwrap();
         // kopya yerleşti, kaynak silinmeden çöktü: hedef var, günlükte "copied"
         let Step::MoveDir { from, to } = steps.iter().find(|s| matches!(s, Step::MoveDir { from, .. } if from.ends_with("java"))).unwrap().clone() else {
             panic!()
@@ -502,5 +537,62 @@ mod tests {
         run(&steps, &dst, &mut no_session()).unwrap();
         assert!(!from.exists());
         assert!(to.join("17/bin/java").is_file());
+    }
+
+    #[test]
+    fn staging_intent_finishes_after_crash() {
+        let (_t, src, dst) = fixture();
+        let steps = plan(&src, &dst).unwrap();
+        let st = steps.iter().find(|s| matches!(s, Step::MoveDir { from, .. } if from.ends_with("java"))).unwrap().clone();
+        let Step::MoveDir { from, to } = st.clone() else { panic!() };
+        // rename yapıldı, "copied" satırı yazılamadan çöktü
+        copy_tree(&from, &to).unwrap();
+        put(&dst.data.join("migrate.journal"), &format!("staging\t{}\n", step_key(&st)));
+        let r = run(&steps, &dst, &mut no_session()).unwrap();
+        assert!(!from.exists(), "kaynak temizlenmeli");
+        assert!(to.join("17/bin/java").is_file());
+        assert!(!r.skipped.iter().any(|s| s.contains("java")), "{:?}", r.skipped);
+    }
+
+    #[test]
+    fn staging_intent_with_different_target_is_not_adopted() {
+        let (_t, src, dst) = fixture();
+        let steps = plan(&src, &dst).unwrap();
+        let st = steps.iter().find(|s| matches!(s, Step::MoveDir { from, .. } if from.ends_with("java"))).unwrap().clone();
+        let Step::MoveDir { from, to } = st.clone() else { panic!() };
+        put(&to.join("baska"), "kullanicinin");
+        put(&dst.data.join("migrate.journal"), &format!("staging\t{}\n", step_key(&st)));
+        let r = run(&steps, &dst, &mut no_session()).unwrap();
+        assert!(from.join("17/bin/java").is_file(), "kaynak silinmemeli");
+        assert!(r.skipped.iter().any(|s| s.contains("java")));
+    }
+
+    #[test]
+    fn cross_device_copy_syncs_files_and_dirs() {
+        let (t, _src, dst) = fixture();
+        SYNCED.with(|c| c.set(0));
+        move_dir(&t.path().join("src/instances"), &dst.data.join("instances"), true).unwrap();
+        // dosya + a/ + staging kökü + hedefin üst klasörü; kalıcılığın kendisi birim testle denenemez
+        assert!(SYNCED.with(|c| c.get()) >= 4, "{}", SYNCED.with(|c| c.get()));
+        assert_eq!(fs::read_to_string(dst.data.join("instances/a/options.txt")).unwrap(), "o");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_names_are_not_dropped() {
+        use std::os::unix::ffi::OsStrExt;
+        let (_t, src, dst) = fixture();
+        let name = std::ffi::OsStr::from_bytes(b"gizli-\xff.dat");
+        fs::write(src.data.join(name), "x").unwrap();
+        run(&plan(&src, &dst).unwrap(), &dst, &mut no_session()).unwrap();
+        assert!(dst.data.join(name).is_file());
+        assert!(!src.data.join(name).exists());
+    }
+
+    #[test]
+    fn unreadable_root_is_an_error() {
+        let t = tempfile::tempdir().unwrap();
+        let src = Source { data: t.path().join("yok"), game: t.path().join("yok") };
+        assert!(plan(&src, &Paths::under(&t.path().join("d"))).is_err());
     }
 }

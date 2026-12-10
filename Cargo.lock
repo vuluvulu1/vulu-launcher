@@ -6448,6 +6448,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "rpassword",
+ "tempfile",
  "tokio",
  "vulu-auth",
  "vulu-core",
