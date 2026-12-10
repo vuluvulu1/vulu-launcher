@@ -1,17 +1,19 @@
-// Kütüphane temasının sade hali: kâğıt zemin, koyu mürekkep, kiremit vurgu. Görünüm değişiklikleri buradan.
+// vulu teması, loş hali: gece masa lambası altında koyu ceviz zemin, kemik rengi yazı, kısık kehribar vurgu.
+// Hiçbir renk tam beyaz ya da doygun değil; göz yormasın. Görünüm değişiklikleri buradan.
+// (Adlar Kütüphane'den kaldı: paper = zemin, card = kart, ink = yazı, rule = çizgi.)
 export global Theme {
-    out property <color> paper: #f4efe4;
-    out property <color> paper-deep: #ebe3d3;
-    out property <color> card: #fffdf8;
-    out property <color> ink: #1d1a16;
-    out property <color> muted: #6f665a;
-    out property <color> accent: #7a3b2e;
-    out property <color> accent-soft: #7a3b2e22;
-    out property <color> accent-ink: #fbf7ef;
-    out property <color> rule: #d8ccb6;
-    out property <color> danger: #9b2c2c;
-    out property <color> ok: #3d6b3a;
-    out property <color> scrim: #1d1a1699;
+    out property <color> paper: #17130f;
+    out property <color> paper-deep: #110e0b;
+    out property <color> card: #201a15;
+    out property <color> ink: #e6dccd;
+    out property <color> muted: #9a8d7c;
+    out property <color> accent: #c08a4a;
+    out property <color> accent-soft: #c08a4a26;
+    out property <color> accent-ink: #1a1208;
+    out property <color> rule: #2f2720;
+    out property <color> danger: #c4674f;
+    out property <color> ok: #8aa57a;
+    out property <color> scrim: #0a0806cc;
     // Slint genel "serif" adını çözmüyor; Rust tarafı platforma göre ayarlar (Windows: Georgia).
     in-out property <string> serif: "Noto Serif";
     // konsol (Windows: Consolas)

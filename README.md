@@ -17,6 +17,12 @@ Eski C# sürümü ayrı repoda kalır.
 | `apps/vulu-admin` | *(F7'de eklenecek)* süssüz admin uygulaması: paket güncelleme ve yayınlama |
 | `tools/vulu-sign` | Sürüm imzalayıcı — mevcut anahtarı kullanır, **asla yeni anahtar üretmez** |
 
+## Aşamalar
+
+F0 hazırlık · F1 başlatma motoru · F2 çekirdek servisler · F3 arayüz MVP · F4 kurulum ve güncelleme ·
+F5 CurseForge ve mod araçları · F6 topluluk ve küçükler · F7 vulu Admin · F8 beta ve geçiş ·
+**F9 arayüz çalışmaları** (UI/UX son hâline getirilir). Repo bütün aşamalar bitince GitHub'a gönderilir.
+
 ## Derleme
 
 ```bash
