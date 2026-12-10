@@ -1,14 +1,19 @@
-//! vulu-update — F0 iskeleti; içerik sonraki aşamalarda gelecek.
+//! vulu-update — sürüm beslemesi, sürüm karşılaştırma ve imza doğrulama.
+pub mod feed;
+pub mod verify;
+pub mod version;
 
-/// Crate adı (iskelet testi için).
-pub fn crate_name() -> &'static str {
-    env!("CARGO_PKG_NAME")
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_name_matches() {
-        assert_eq!(super::crate_name(), "vulu-update");
-    }
+/// Güncelleme hataları.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("imza geçersiz: {0}")]
+    Signature(String),
+    #[error("eksik: {0}")]
+    Missing(String),
+    #[error("özet (sha256) tutmuyor")]
+    Hash,
+    #[error(transparent)]
+    Net(#[from] vulu_net::Error),
+    #[error("disk hatası: {0}")]
+    Io(#[from] std::io::Error),
 }
