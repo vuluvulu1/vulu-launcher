@@ -6531,10 +6531,15 @@ name = "vulu-update"
 version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
+ "hex",
  "p256",
+ "rand_core",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "vulu-net",
 ]
 

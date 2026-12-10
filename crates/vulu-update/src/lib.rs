@@ -1,5 +1,6 @@
 //! vulu-update — sürüm beslemesi, sürüm karşılaştırma ve imza doğrulama.
 pub mod feed;
+pub mod fetch;
 pub mod verify;
 pub mod version;
 
@@ -17,3 +18,5 @@ pub enum Error {
     #[error("disk hatası: {0}")]
     Io(#[from] std::io::Error),
 }
+
+pub type Result<T> = std::result::Result<T, Error>;
