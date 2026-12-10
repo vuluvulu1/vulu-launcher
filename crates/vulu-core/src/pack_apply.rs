@@ -30,9 +30,19 @@ pub async fn install(net: &Net, store: &InstanceStore, key: &str, job: &Job<'_>)
         return Err(Error::Invalid(format!("{} zaten kurulu.", pack.name)));
     }
     let mut meta = store.create(&pack.name, &pack.mc_version, &pack.loader, pack.loader_version.as_deref())?;
-    (job.log)(&format!("{} kuruluyor...", pack.name));
-    if let Err(e) = apply(net, store, &pack, &mut meta, job).await {
-        let _ = store.delete(&meta.folder);
+    // İşaret apply'dan önce konur; çökerse açılışta klasör süpürülür. Başarıda en son kalkar.
+    let result = match store.mark_installing(&meta.folder) {
+        Ok(()) => {
+            (job.log)(&format!("{} kuruluyor...", pack.name));
+            match apply(net, store, &pack, &mut meta, job).await {
+                Ok(()) => store.finish_install(&meta.folder),
+                Err(e) => Err(e),
+            }
+        }
+        Err(e) => Err(e),
+    };
+    if let Err(e) = result {
+        let _ = store.discard(&meta.folder);
         return Err(e);
     }
     Ok(meta)
@@ -523,9 +533,15 @@ mod tests {
         assert!(res.is_err());
         assert!(logs.lock().unwrap().iter().any(|l| l.contains("asıl kaynağından deneniyor")), "{:?}", logs.lock().unwrap());
         assert!(store.list().is_empty());
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0, "hatada işaretli klasör de silinir");
 
         let port = pack_server(base_pack(vec![manual]), HashMap::new(), zip(&[])).await;
         let meta = install(&net(port), &store, "deneme-paketi", &job(&cancel)).await.unwrap();
+        assert!(
+            !store.path_of(&meta.folder).join(crate::instances::INSTALLING_MARKER).exists(),
+            "başarılı kurulumda işaret kalmaz"
+        );
+        assert!(store.try_load(&meta.folder).is_some());
         assert_eq!(meta.pending_manual.len(), 1);
         let p = &meta.pending_manual[0];
         assert_eq!((p.folder.as_str(), p.file_name.as_str()), ("resourcepacks", "m.zip"));
@@ -533,6 +549,27 @@ mod tests {
         // İkinci kurulum reddedilir
         let err = install(&net(port), &store, "p1", &job(&cancel)).await.unwrap_err();
         assert!(err.to_string().contains("zaten kurulu"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn successful_install_removes_marker() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(tmp.path());
+        let body = b"mod";
+        let port = pack_server(
+            base_pack(vec![pmod("A", "1", "mods/a-1.jar", body)]),
+            HashMap::from([(sha1(body), body.to_vec())]),
+            zip(&[]),
+        )
+        .await;
+        let cancel = CancellationToken::new();
+        let meta = install(&net(port), &store, "p1", &job(&cancel)).await.unwrap();
+        let dir = store.path_of(&meta.folder);
+        assert!(!dir.join(crate::instances::INSTALLING_MARKER).exists());
+        assert!(dir.join("mods/a-1.jar").exists());
+        assert_eq!(store.list().len(), 1);
+        assert!(store.sweep_unfinished().is_empty());
+        assert!(dir.exists(), "başarılı kurulum süpürülmez");
     }
 
     #[test]

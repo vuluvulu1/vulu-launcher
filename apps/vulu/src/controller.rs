@@ -108,6 +108,11 @@ pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink) -> anyhow::
     let (tx, rx) = mpsc::unbounded_channel::<Cmd>();
     let w2 = w.clone();
     rt.spawn(async move {
+        // Çökmüş kurulumların yarım instance'ları: yalnız burada, hiçbir komut işlenmeden ve liste ilk gönderilmeden
+        // önce süpürülür (Reconnect'in startup'ı sürerken kurulum olabilir, orada süpürülmez).
+        for folder in w2.store().sweep_unfinished() {
+            tracing::info!("yarım kurulum klasörü silindi: {folder}");
+        }
         w2.clone().startup().await;
         run_loop(w2, rx).await;
     });

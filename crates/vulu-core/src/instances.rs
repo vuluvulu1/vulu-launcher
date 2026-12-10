@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::{Error, Result};
 
 pub const META_FILE: &str = "instance.json";
+/// Paket kurulumu sürerken instance klasörüne konur, başarıda silinir; çökmüş kurulumun izi.
+pub const INSTALLING_MARKER: &str = ".installing";
 pub const LOADERS: [&str; 5] = ["vanilla", "fabric", "quilt", "forge", "neoforge"];
 /// Launcher'la gelen hazır paketlerin klasörleri; kullanıcı instance'ı bunları kullanamaz.
 const RESERVED: [&str; 1] = ["Vanilla"];
@@ -134,8 +136,53 @@ impl InstanceStore {
         out
     }
 
-    pub fn try_load(&self, folder: &str) -> Option<InstanceMeta> {
+    /// Klasörde kurulum işareti var mı (sembolik bağ izlenmez).
+    fn is_marked(&self, folder: &str) -> bool {
+        std::fs::symlink_metadata(self.path_of(folder).join(INSTALLING_MARKER)).is_ok()
+    }
+
+    /// Kurulum başlarken işaret koyar.
+    pub fn mark_installing(&self, folder: &str) -> Result<()> {
+        let p = self.path_of(folder).join(INSTALLING_MARKER);
+        std::fs::write(&p, b"").map_err(|e| Error::io(&p, e))
+    }
+
+    /// Kurulum bitince işareti kaldırır; instance listede görünür olur.
+    pub fn finish_install(&self, folder: &str) -> Result<()> {
+        let p = self.path_of(folder).join(INSTALLING_MARKER);
+        std::fs::remove_file(&p).map_err(|e| Error::io(&p, e))
+    }
+
+    /// Yarım kalan kurulumun klasörünü (işaretli de olsa) siler; yalnız kurulumun kendi hata temizliği için.
+    pub(crate) fn discard(&self, folder: &str) -> Result<()> {
         if !valid_folder(folder) || is_reserved(folder) {
+            return Err(Error::Invalid("Geçersiz instance klasörü.".into()));
+        }
+        let p = self.path_of(folder);
+        std::fs::remove_dir_all(&p).map_err(|e| Error::io(&p, e))
+    }
+
+    /// Açılışta: kurulum işareti taşıyan (çökmüş kurulum) klasörleri siler, adlarını döndürür.
+    /// Yalnız doğrudan altındaki gerçek klasörlere bakar; sembolik bağları izlemez. Kurulum sürerken çağrılmamalı.
+    pub fn sweep_unfinished(&self) -> Vec<String> {
+        let Ok(rd) = std::fs::read_dir(&self.root) else { return vec![] };
+        let mut swept = Vec::new();
+        for e in rd.flatten() {
+            let Some(name) = e.file_name().to_str().map(str::to_string) else { continue };
+            if !e.file_type().is_ok_and(|t| t.is_dir()) || !valid_folder(&name) || !self.is_marked(&name) {
+                continue;
+            }
+            // Silinemeyen klasör işaretli kalır, gizli durur; bir sonraki açılışta yeniden denenir
+            if std::fs::remove_dir_all(e.path()).is_ok() {
+                swept.push(name);
+            }
+        }
+        swept.sort();
+        swept
+    }
+
+    pub fn try_load(&self, folder: &str) -> Option<InstanceMeta> {
+        if !valid_folder(folder) || is_reserved(folder) || self.is_marked(folder) {
             return None;
         }
         let bytes = std::fs::read(self.path_of(folder).join(META_FILE)).ok()?;
@@ -325,5 +372,55 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("bozuk")).unwrap();
         std::fs::write(dir.path().join("bozuk").join(META_FILE), "{").unwrap();
         assert_eq!(store.list().len(), 1);
+    }
+
+    #[test]
+    fn marked_instance_is_hidden_and_swept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(dir.path());
+        let ok = store.create("Tamam", "1.21.1", "vanilla", None).unwrap();
+        let half = store.create("Yarim", "1.21.1", "vanilla", None).unwrap();
+        std::fs::write(store.path_of(&half.folder).join(INSTALLING_MARKER), b"").unwrap();
+        // İç içe işaret ve işaretsiz, instance.json'suz klasör dokunulmaz
+        let nested = dir.path().join(&ok.folder).join("alt");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join(INSTALLING_MARKER), b"").unwrap();
+        std::fs::create_dir_all(dir.path().join("baska")).unwrap();
+
+        assert_eq!(store.list().iter().map(|m| m.folder.as_str()).collect::<Vec<_>>(), ["Tamam"]);
+        assert!(store.try_load("Yarim").is_none());
+        assert!(store.get("Yarim").is_err());
+        assert!(store.delete("Yarim").is_err(), "yarım kurulum arayüzden silinemez");
+
+        assert_eq!(store.sweep_unfinished(), ["Yarim"]);
+        assert!(!store.path_of("Yarim").exists());
+        assert!(store.path_of("Tamam").join("alt").join(INSTALLING_MARKER).exists(), "özyineleme yok");
+        assert!(dir.path().join("baska").exists());
+        assert!(store.sweep_unfinished().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sweep_never_follows_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join(INSTALLING_MARKER), b"").unwrap();
+        std::fs::write(outside.path().join("onemli.txt"), b"x").unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("baglanti")).unwrap();
+        let store = InstanceStore::new(dir.path());
+        assert!(store.sweep_unfinished().is_empty());
+        assert!(outside.path().join("onemli.txt").exists());
+    }
+
+    #[test]
+    fn marked_instance_is_not_found_by_pack() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(dir.path());
+        let mut m = store.create("Paket", "1.21.1", "vanilla", None).unwrap();
+        m.shared_pack_id = Some("p1".into());
+        store.save(&m).unwrap();
+        assert!(store.find_by_pack("p1").is_some());
+        std::fs::write(store.path_of(&m.folder).join(INSTALLING_MARKER), b"").unwrap();
+        assert!(store.find_by_pack("p1").is_none(), "çökmüş kurulum yeniden kurulumu engellemez");
     }
 }
