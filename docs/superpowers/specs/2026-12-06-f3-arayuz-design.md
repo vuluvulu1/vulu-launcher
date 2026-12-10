@@ -35,7 +35,7 @@ kopya açılmaz; arayüz Türkçe ve İngilizce.
 Çerçevesiz, küçük (~360×360), ekran ortasında (platform izin verirse). vulu logosu abartılı bir giriş animasyonu yapar
 (ör. harfler sırayla düşüp zıplar, parıltı). Arkada çekirdek hazırlanır: ayarlar, keyring'den `resume()`, paket listesi.
 Ana pencere hazır olunca açılış penceresi kendi çıkış animasyonunu (≤ 400 ms) oynatıp kapanır; ana pencere giriş
-animasyonuyla açılır. `resume()` ağ yüzünden uzarsa açılış en fazla ~2 sn bekler, sonra ana pencere "bağlanıyor" durumunda açılır.
+animasyonuyla açılır. `resume()` ağ yüzünden uzarsa açılış en fazla ~2 sn bekler (10.12.2026: imza açılışıyla en az 2,7, en fazla 3,4 sn; src/splash.rs), sonra ana pencere "bağlanıyor" durumunda açılır.
 
 ### Giriş (ana pencerede, tek kart)
 Kullanıcı adı, şifre, Giriş. Altında "Hesabın yok mu? Kayıt ol" → siteye bağlantı (kayıt siteye taşındı). Hata metni

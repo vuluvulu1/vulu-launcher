@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
-/// Logonun ilk vuruşu; çekirdek bundan önce hazır olsa da açılış bu kadar görünür (kayıtlı oturumun ağ isteği
-/// zaten bu sürede biter, açılış uzamaz).
-pub const MIN_SPLASH: Duration = Duration::from_millis(700);
+/// İmzanın atılması: gösterildikten 0,3 sn sonra kalem başlar, harfler ve kuyruk ~2 sn (signature.rs DONE_MS), son
+/// harfin mürekkebi ve kısa bir duruş. Çekirdek bundan önce hazır olsa da açılış bu kadar görünür; imza yarıda kesilmez.
+pub const MIN_SPLASH: Duration = Duration::from_millis(2700);
 /// Çekirdek yavaşsa (ağ) en geç bu sürede ana pencereye geçilir ("Bağlanıyor…").
-pub const MAX_SPLASH: Duration = Duration::from_millis(2000);
+pub const MAX_SPLASH: Duration = Duration::from_millis(3400);
 /// Açılış penceresinin çıkış animasyonu.
 pub const EXIT_ANIM: Duration = Duration::from_millis(380);
 
@@ -30,20 +30,30 @@ mod tests {
     const MS: fn(u64) -> Duration = Duration::from_millis;
 
     #[test]
-    fn splash_hands_off_within_2s_when_core_slow() {
-        // çekirdek hiç hazır olmadıysa en geç 2 sn
-        assert_eq!(handoff_delay(None), MS(2000));
-        assert_eq!(handoff_delay(Some(MS(3500))), MS(2000));
-        // erken hazırsa logonun ilk vuruşu kadar (açılışı uzatmaz: ağ isteği zaten bu sürede)
+    fn splash_hands_off_within_3_4s_when_core_slow() {
+        // çekirdek hiç hazır olmadıysa en geç 3,4 sn
+        assert_eq!(handoff_delay(None), MS(3400));
+        assert_eq!(handoff_delay(Some(MS(3500))), MS(3400));
+        // erken hazırsa imza bitene kadar
         assert_eq!(handoff_delay(Some(MS(100))), MIN_SPLASH);
-        assert_eq!(handoff_delay(Some(MS(1200))), MS(1200));
+        assert_eq!(handoff_delay(Some(MS(3000))), MS(3000));
     }
 
     #[test]
     fn should_leave_follows_delay() {
         assert!(!should_leave(MS(500), None));
-        assert!(should_leave(MS(2000), None));
-        assert!(!should_leave(MS(600), Some(MS(100))));
-        assert!(should_leave(MS(700), Some(MS(100))));
+        assert!(should_leave(MS(3400), None));
+        assert!(!should_leave(MS(2600), Some(MS(100))));
+        assert!(should_leave(MS(2700), Some(MS(100))));
+    }
+}
+
+#[cfg(test)]
+mod signature_fits {
+    /// Açılış, imza bitmeden (kalem + son mürekkep) devretmez.
+    #[test]
+    fn min_splash_covers_the_signature() {
+        let need = super::super::SIGN_AFTER_SHOW_MS + crate::signature::DONE_MS + crate::signature::INK_MS;
+        assert!(super::MIN_SPLASH.as_secs_f32() * 1000.0 >= need, "{need} ms gerekli");
     }
 }

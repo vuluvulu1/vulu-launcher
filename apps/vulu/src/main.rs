@@ -6,6 +6,8 @@ mod logging;
 mod messages;
 mod single;
 mod skin;
+mod signature;
+mod signature_paths;
 mod splash;
 mod state;
 mod tray;
@@ -15,7 +17,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 use vulu_core::Paths;
 use vulu_core::ui_state::UiState;
 
@@ -63,18 +65,43 @@ fn main() -> anyhow::Result<()> {
 
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
 
-    // Açılış penceresi önce: harfler düşerken çekirdek hazırlanır
+    // Açılış penceresi önce: imza yazılırken çekirdek hazırlanır
     let splash = SplashWindow::new()?;
     if cfg!(windows) {
         splash.global::<Theme>().set_serif("Georgia".into());
     }
     splash.show()?;
+    // İmza: pencere ekrana gelince (ilk kare çizilene kadar kısa bir bekleme) kalem yazmaya başlar; her karede iz güncellenir
+    let signing = slint::Timer::default();
     {
         let sw = splash.as_weak();
-        slint::Timer::single_shot(Duration::from_millis(16), move || {
-            if let Some(s) = sw.upgrade() {
-                s.set_started(true);
+        let sig = signature::Signature::new();
+        let ink = std::rc::Rc::new(slint::VecModel::from(vec![0.0f32; signature_paths::LETTERS.len()]));
+        if let Some(s) = sw.upgrade() {
+            s.set_ink(slint::ModelRc::from(ink.clone()));
+        }
+        let shown = Instant::now();
+        let mut done = false;
+        signing.start(slint::TimerMode::Repeated, Duration::from_millis(16), move || {
+            let Some(s) = sw.upgrade() else { return };
+            let ms = shown.elapsed().as_secs_f32() * 1000.0 - SIGN_AFTER_SHOW_MS;
+            if ms < 0.0 || done {
+                return;
             }
+            s.set_started(true);
+            let f = sig.frame(ms);
+            s.set_pen_commands(f.pen.into());
+            for (i, k) in f.ink.iter().enumerate() {
+                if ink.row_data(i) != Some(*k) {
+                    ink.set_row_data(i, *k);
+                }
+            }
+            s.set_pen_on(f.tip.is_some());
+            if let Some((x, y)) = f.tip {
+                s.set_tip_x(x);
+                s.set_tip_y(y);
+            }
+            done = ms > signature::DONE_MS + signature::INK_MS;
         });
     }
 
@@ -405,6 +432,10 @@ fn apply_language(code: &str) {
 
 /// Ölçüm: VULU_STARTUP_PROBE=1 → açılış penceresinin ve ana pencerenin ilk karesinin süresini yazar, sonra çıkar.
 /// Not: notifier içinde pencere durumu değiştirilemez (RefCell); çıkış bir sonraki tura bırakılır.
+/// Açılış penceresi gösterildikten sonra kalemin yazmaya başlaması: ilk kare (Xwayland'de yazılım çizici ~250 ms) çizilmeden
+/// başlarsa imzanın başı görünmeden geçer.
+const SIGN_AFTER_SHOW_MS: f32 = 300.0;
+
 fn startup_probe(splash: &SplashWindow, ui: &MainWindow, started: Instant) {
     if std::env::var_os("VULU_STARTUP_PROBE").is_none() {
         return;
