@@ -54,6 +54,18 @@ pub enum Msg {
     Ownership,
     TrayShow,
     TrayQuit,
+    PickInstallDir,
+    IssueNotWritable,
+    IssueNeedsAdmin,
+    IssueLowSpace,
+    IssueNotEmpty,
+    IssueSynced,
+    IssueNetwork,
+    IssueNonAscii,
+    IssueSpaces,
+    IssueLongPath,
+    InstallFailed,
+    UninstallFailed,
 }
 
 #[cfg(test)]
@@ -83,6 +95,18 @@ pub const ALL: &[Msg] = &[
     Msg::Ownership,
     Msg::TrayShow,
     Msg::TrayQuit,
+    Msg::PickInstallDir,
+    Msg::IssueNotWritable,
+    Msg::IssueNeedsAdmin,
+    Msg::IssueLowSpace,
+    Msg::IssueNotEmpty,
+    Msg::IssueSynced,
+    Msg::IssueNetwork,
+    Msg::IssueNonAscii,
+    Msg::IssueSpaces,
+    Msg::IssueLongPath,
+    Msg::InstallFailed,
+    Msg::UninstallFailed,
 ];
 
 pub fn text(key: Msg, lang: Lang) -> &'static str {
@@ -121,6 +145,33 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         ),
         Msg::TrayShow => ("Göster", "Show"),
         Msg::TrayQuit => ("Çık", "Quit"),
+        Msg::PickInstallDir => ("Kurulum klasörünü seç", "Choose the install folder"),
+        Msg::IssueNotWritable => ("Bu klasöre yazılamıyor.", "This folder is not writable."),
+        Msg::IssueNeedsAdmin => (
+            "Bu klasör yönetici izni ister; kendi kullanıcı klasörünü seç.",
+            "This folder needs administrator rights; pick a folder in your user profile.",
+        ),
+        Msg::IssueLowSpace => ("Boş alan yetersiz (en az 1 GB gerekir).", "Not enough free space (at least 1 GB needed)."),
+        Msg::IssueNotEmpty => (
+            "Klasörde başka dosyalar var; boş bir klasör seç.",
+            "The folder contains other files; pick an empty folder.",
+        ),
+        Msg::IssueSynced => (
+            "Eşitlenen bir klasör (bulut yedeği): oyun dosyaları büyük, eşitleme takılabilir.",
+            "A synced (cloud backup) folder: game files are large and syncing may stall.",
+        ),
+        Msg::IssueNetwork => ("Ağ sürücüsü: yavaş ve kararsız olabilir.", "Network drive: may be slow and unreliable."),
+        Msg::IssueNonAscii => (
+            "Yolda Türkçe ya da başka özel karakter var; Java ve bazı modlar sorun çıkarabilir.",
+            "The path has non-ASCII characters; Java and some mods may have trouble.",
+        ),
+        Msg::IssueSpaces => (
+            "Yolda boşluk var; bazı modlar sorun çıkarabilir.",
+            "The path contains spaces; some mods may have trouble.",
+        ),
+        Msg::IssueLongPath => ("Yol çok uzun; Windows sınırına yaklaşıyor.", "The path is very long and close to the Windows limit."),
+        Msg::InstallFailed => ("Kurulamadı", "Install failed"),
+        Msg::UninstallFailed => ("Kaldırılamadı", "Uninstall failed"),
     };
     match lang {
         Lang::Tr => tr,

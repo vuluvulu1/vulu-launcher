@@ -9,10 +9,13 @@ import { SettingsBody } from "settings.slint";
 import { AccountBody } from "account.slint";
 import { AnnounceBody } from "announce.slint";
 import { ConsoleBody } from "console.slint";
-export { Theme, InstanceRow, SplashWindow, PackRow, ManualRow }
+import { SetupWindow } from "setup.slint";
+import { UninstallWindow } from "uninstall.slint";
+export { Theme, InstanceRow, SplashWindow, PackRow, ManualRow, SetupWindow, UninstallWindow }
 
 export component MainWindow inherits Window {
     title: "vulu";
+    icon: @image-url("../../../crates/vulu-update/assets/vulu.png");
     // Sabit boyut: Window'a width/height verilince yeniden boyutlandırılamaz.
     width: 720px; height: 440px;
     background: Theme.paper;

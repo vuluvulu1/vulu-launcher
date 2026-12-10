@@ -1,0 +1,83 @@
+import { Theme } from "theme.slint";
+import { Field, PrimaryButton, GhostButton, Check } from "widgets.slint";
+
+/// Kurulum penceresi: kendini kuran tek dosya açıldığında (kurulum yoksa) gelir. Yer seçimi canlı denetlenir:
+/// engelleyici varsa Kur kapalı, uyarılar yalnız bilgi verir.
+export component SetupWindow inherits Window {
+    title: "vulu";
+    icon: @image-url("../../../crates/vulu-update/assets/vulu.png");
+    width: 720px; height: 440px;
+    background: Theme.paper;
+    default-font-size: 14px;
+
+    in property <string> version;
+    in-out property <string> path;
+    in-out property <bool> desktop: true;
+    in-out property <bool> menu: true;
+    in-out property <bool> launch: true;
+    /// kırmızı: kurulumu engelleyenler; kehribar: yalnız uyarılar (Rust `place::check` sonucu)
+    in property <[string]> blockers;
+    in property <[string]> warnings;
+    /// kurulum sürüyor
+    in property <bool> busy;
+    /// bitti ekranı
+    in property <bool> done;
+    in property <string> error;
+    out property <bool> can-install: root.path != "" && root.blockers.length == 0 && !root.busy;
+    callback browse();
+    callback path-edited(string);
+    callback install();
+    callback open-app();
+    callback quit();
+
+    changed path => { root.path-edited(root.path); }
+
+    VerticalLayout {
+        padding: 28px; spacing: 14px;
+        HorizontalLayout {
+            spacing: 14px;
+            Image { source: @image-url("../../../crates/vulu-update/assets/vulu.png"); width: 48px; height: 48px; }
+            VerticalLayout {
+                alignment: center;
+                Text { text: @tr("vulu Launcher kurulumu"); font-family: Theme.serif; font-size: 22px; color: Theme.ink; }
+                Text { text: @tr("sürüm {}", root.version); font-size: 12px; color: Theme.muted; }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.rule; }
+
+        if !root.done: VerticalLayout {
+            spacing: 10px;
+            Text { text: @tr("Kurulum yeri"); color: Theme.muted; font-size: 12px; }
+            HorizontalLayout {
+                spacing: 8px;
+                Field { text <=> root.path; placeholder: @tr("Kurulum klasörü"); }
+                GhostButton { text: @tr("Gözat…"); enabled: !root.busy; clicked => { root.browse(); } }
+            }
+            VerticalLayout {
+                spacing: 3px;
+                for b in root.blockers: Text { text: "✕ " + b; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+                for w in root.warnings: Text { text: "! " + w; color: Theme.accent; font-size: 12px; wrap: word-wrap; }
+            }
+            Check { text: @tr("Masaüstüne kısayol koy"); checked <=> root.desktop; enabled: !root.busy; }
+            Check { text: @tr("Uygulama menüsüne ekle"); checked <=> root.menu; enabled: !root.busy; }
+            Check { text: @tr("Kurulunca vulu'yu aç"); checked <=> root.launch; enabled: !root.busy; }
+            if root.error != "": Text { text: root.error; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+        }
+        if root.done: VerticalLayout {
+            spacing: 8px;
+            Text { text: @tr("vulu kuruldu"); font-family: Theme.serif; font-size: 20px; color: Theme.ok; }
+            Text { text: root.path; font-size: 13px; color: Theme.muted; wrap: word-wrap; }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+        if root.busy: Text { text: @tr("Kuruluyor…"); color: Theme.muted; font-size: 13px; }
+        // düğmeler `if` dışında sabit konumda: ilk yerleşimden önce de erişilebilirlik ağacında bulunurlar
+        Rectangle {
+            height: 38px;
+            PrimaryButton { x: parent.width - self.width; width: 120px; visible: !root.done; text: @tr("Kur"); enabled: root.can-install; clicked => { root.install(); } }
+            GhostButton { x: parent.width - 120px - 10px - self.width; width: 90px; visible: !root.done; text: @tr("Çık"); enabled: !root.busy; clicked => { root.quit(); } }
+            PrimaryButton { x: parent.width - self.width; width: 120px; visible: root.done; text: @tr("Aç"); clicked => { root.open-app(); } }
+            GhostButton { x: parent.width - 120px - 10px - self.width; width: 90px; visible: root.done; text: @tr("Kapat"); clicked => { root.quit(); } }
+        }
+    }
+}

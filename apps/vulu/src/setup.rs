@@ -1,0 +1,342 @@
+//! Kurulum ve kaldırma pencereleri; sessiz kurulum. Kurulumun kendisi `vulu-update` içinde.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use vulu_core::Paths;
+use vulu_update::feed::Channel;
+use vulu_update::install::{self, InstallOptions, Integration, NoopIntegration};
+use vulu_update::place::{self, Issue, PlaceReport};
+
+use crate::messages::{Msg, t};
+use crate::{SetupWindow, Theme, UninstallWindow, single};
+
+/// Bu platformun kısayol/kayıt bütünleşmesi (gerçek kullanıcı klasörleri).
+pub fn integration() -> Box<dyn Integration> {
+    #[cfg(unix)]
+    if let Some(i) = vulu_update::integ_linux::LinuxIntegration::system() {
+        return Box::new(i);
+    }
+    #[cfg(windows)]
+    return Box::new(vulu_update::integ_windows::WindowsIntegration::default());
+    #[allow(unreachable_code)]
+    Box::new(NoopIntegration)
+}
+
+/// Varsayılan kurulum yeri: Windows `%LOCALAPPDATA%\Programs\vulu`, Linux `<XDG_DATA_HOME ya da ~/.local/share>/vulu`.
+pub fn default_install_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Programs").join("vulu"));
+    }
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
+    Some(data.join("vulu"))
+}
+
+fn issue_text(i: &Issue) -> String {
+    match i {
+        Issue::NotWritable => t(Msg::IssueNotWritable).into(),
+        Issue::NeedsAdmin => t(Msg::IssueNeedsAdmin).into(),
+        Issue::LowSpace { .. } => t(Msg::IssueLowSpace).into(),
+        Issue::NotEmpty => t(Msg::IssueNotEmpty).into(),
+        Issue::Synced(name) => format!("{} ({name})", t(Msg::IssueSynced)),
+        Issue::Network => t(Msg::IssueNetwork).into(),
+        Issue::NonAscii => t(Msg::IssueNonAscii).into(),
+        Issue::Spaces => t(Msg::IssueSpaces).into(),
+        Issue::LongPath => t(Msg::IssueLongPath).into(),
+    }
+}
+
+fn strings(v: &[Issue]) -> ModelRc<SharedString> {
+    ModelRc::from(Rc::new(VecModel::from(v.iter().map(|i| SharedString::from(issue_text(i))).collect::<Vec<_>>())))
+}
+
+/// Yer denetimi sonucunu pencereye yazar (engelleyiciler Kur'u kapatır).
+pub fn apply_report(ui: &SetupWindow, report: &PlaceReport) {
+    ui.set_blockers(strings(&report.blockers));
+    ui.set_warnings(strings(&report.warnings));
+}
+
+/// Seçilen yeri denetler ve sonucu yazar.
+pub fn refresh(ui: &SetupWindow) {
+    let path = ui.get_path();
+    let path = path.trim();
+    if path.is_empty() {
+        apply_report(ui, &PlaceReport::default());
+    } else {
+        apply_report(ui, &place::check(Path::new(path)));
+    }
+}
+
+/// Kaldırmada silinecek veri klasörü: yalnız kullanıcı istediyse.
+pub fn data_to_delete(delete_data: bool, paths: &Paths) -> Option<PathBuf> {
+    delete_data.then(|| paths.data.clone())
+}
+
+fn options(desktop: bool, menu: bool) -> InstallOptions {
+    InstallOptions { version: vulu_core::VERSION.to_string(), channel: Channel::Stable, desktop, menu, bin_link: false }
+}
+
+/// Pencere olmadan, varsayılan seçeneklerle kurar (`--install --quiet`; tek satır kurulum).
+pub fn run_quiet_install(exe: &Path) -> anyhow::Result<()> {
+    let dir = default_install_dir().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
+    let report = place::check(&dir);
+    if !report.blockers.is_empty() {
+        anyhow::bail!("{}: {}", dir.display(), report.blockers.iter().map(issue_text).collect::<Vec<_>>().join(" "));
+    }
+    let installed = install::install(exe, &dir, &options(true, true), integration().as_ref())?;
+    eprintln!("kuruldu: {}", installed.display());
+    Ok(())
+}
+
+pub fn run_setup(exe: &Path) -> anyhow::Result<()> {
+    let ui = SetupWindow::new()?;
+    if cfg!(windows) {
+        ui.global::<Theme>().set_serif("Georgia".into());
+    }
+    ui.set_version(vulu_core::VERSION.into());
+    if let Some(d) = default_install_dir() {
+        ui.set_path(d.to_string_lossy().as_ref().into());
+    }
+    refresh(&ui);
+
+    ui.on_path_edited({
+        let w = ui.as_weak();
+        move |_| {
+            if let Some(ui) = w.upgrade() {
+                refresh(&ui);
+            }
+        }
+    });
+    ui.on_browse({
+        let w = ui.as_weak();
+        move || {
+            let start = w.upgrade().map(|u| PathBuf::from(u.get_path().as_str()));
+            let mut d = rfd::AsyncFileDialog::new().set_title(t(Msg::PickInstallDir));
+            if let Some(dir) = start.as_ref().and_then(|p| p.ancestors().find(|a| a.is_dir())) {
+                d = d.set_directory(dir);
+            }
+            let w = w.clone();
+            let _ = slint::spawn_local(async move {
+                if let Some(f) = d.pick_folder().await
+                    && let Some(ui) = w.upgrade()
+                {
+                    ui.set_path(f.path().to_string_lossy().as_ref().into());
+                }
+            });
+        }
+    });
+    let installed_exe: Rc<RefCell<Option<PathBuf>>> = Rc::default();
+    ui.on_install({
+        let w = ui.as_weak();
+        let exe = exe.to_path_buf();
+        let installed_exe = installed_exe.clone();
+        move || {
+            let Some(ui) = w.upgrade() else { return };
+            if !ui.get_can_install() {
+                return;
+            }
+            ui.set_busy(true);
+            ui.set_error("".into());
+            let dir = PathBuf::from(ui.get_path().trim());
+            let opts = options(ui.get_desktop(), ui.get_menu());
+            let launch = ui.get_launch();
+            let (exe, w, installed_exe) = (exe.clone(), w.clone(), installed_exe.clone());
+            // kopyalama arayüzü dondurmasın
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let r = install::install(&exe, &dir, &opts, integration().as_ref()).map_err(|e| e.to_string());
+                let _ = tx.send(r);
+            });
+            let timer = Rc::new(slint::Timer::default());
+            let t2 = timer.clone();
+            timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(80), move || {
+                let Ok(r) = rx.try_recv() else { return };
+                t2.stop();
+                let Some(ui) = w.upgrade() else { return };
+                ui.set_busy(false);
+                match r {
+                    Ok(installed) => {
+                        if launch {
+                            launch_installed(&installed);
+                            let _ = slint::quit_event_loop();
+                        } else {
+                            *installed_exe.borrow_mut() = Some(installed);
+                            ui.set_done(true);
+                        }
+                    }
+                    Err(e) => ui.set_error(format!("{}: {e}", t(Msg::InstallFailed)).into()),
+                }
+            });
+        }
+    });
+    ui.on_open_app({
+        let installed_exe = installed_exe.clone();
+        move || {
+            if let Some(p) = installed_exe.borrow().as_ref() {
+                launch_installed(p);
+            }
+            let _ = slint::quit_event_loop();
+        }
+    });
+    ui.on_quit(|| {
+        let _ = slint::quit_event_loop();
+    });
+    ui.window().on_close_requested(|| {
+        let _ = slint::quit_event_loop();
+        slint::CloseRequestResponse::HideWindow
+    });
+    ui.show()?;
+    slint::run_event_loop_until_quit()?;
+    Ok(())
+}
+
+/// Kurulan vulu'yu ayrı süreç olarak başlatır.
+fn launch_installed(exe: &Path) {
+    if let Err(e) = std::process::Command::new(exe).current_dir(exe.parent().unwrap_or(Path::new("."))).spawn() {
+        tracing::warn!("kurulan vulu açılamadı: {e}");
+    }
+}
+
+pub fn run_uninstall(exe: &Path, paths: &Paths) -> anyhow::Result<()> {
+    let Some(dir) = install::installed_dir(exe) else {
+        anyhow::bail!("bu vulu bir kurulumun içinde değil: {}", exe.display());
+    };
+    let ui = UninstallWindow::new()?;
+    if cfg!(windows) {
+        ui.global::<Theme>().set_serif("Georgia".into());
+    }
+    // vulu açıksa tek kopya kilidi alınamaz; kilit kaldırma boyunca tutulur (arada yeni kopya açılamaz)
+    let guard: Rc<RefCell<Option<single::Guard>>> = Rc::default();
+    let check = {
+        let (w, guard, data) = (ui.as_weak(), guard.clone(), paths.data.clone());
+        Rc::new(move || {
+            if guard.borrow().is_some() {
+                return;
+            }
+            if let single::Instance::First(g) = single::acquire(&data, || {}) {
+                *guard.borrow_mut() = Some(g);
+            }
+            if let Some(ui) = w.upgrade() {
+                ui.set_running(guard.borrow().is_none());
+            }
+        })
+    };
+    check();
+    ui.on_recheck({
+        let check = check.clone();
+        move || check()
+    });
+    ui.on_quit(|| {
+        let _ = slint::quit_event_loop();
+    });
+    ui.on_uninstall({
+        let w = ui.as_weak();
+        let (exe, dir, paths) = (exe.to_path_buf(), dir, paths.clone());
+        move || {
+            let Some(ui) = w.upgrade() else { return };
+            if !ui.get_can_uninstall() {
+                return;
+            }
+            let data = data_to_delete(ui.get_delete_data(), &paths);
+            ui.set_busy(true);
+            match finish_uninstall(&exe, &dir, data.as_deref()) {
+                Ok(()) => ui.set_done(true),
+                Err(e) => ui.set_error(format!("{}: {e}", t(Msg::UninstallFailed)).into()),
+            }
+            ui.set_busy(false);
+        }
+    });
+    ui.window().on_close_requested(|| {
+        let _ = slint::quit_event_loop();
+        slint::CloseRequestResponse::HideWindow
+    });
+    ui.show()?;
+    slint::run_event_loop_until_quit()?;
+    drop(guard);
+    Ok(())
+}
+
+/// Windows: çalışan exe kendini silemez → geçici kopya bitirir. Diğer sistemlerde doğrudan kaldırılır.
+fn finish_uninstall(exe: &Path, dir: &Path, data: Option<&Path>) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        crate::modes::spawn_finish_uninstall(exe, dir, data)?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = exe;
+        install::uninstall(dir, data, integration().as_ref())?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use i_slint_backend_testing::ElementHandle;
+    use slint::Model;
+
+    fn button(ui: &impl ComponentHandle, label: &str) -> ElementHandle {
+        ElementHandle::find_by_accessible_label(ui, label)
+            .find(|e| e.type_name().as_deref() != Some("Text"))
+            .unwrap_or_else(|| panic!("öğe yok: {label}"))
+    }
+
+    #[test]
+    fn setup_blocks_install_on_blocker() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = SetupWindow::new().unwrap();
+        ui.show().unwrap();
+        ui.set_path("/tmp/vulu-deneme".into());
+        apply_report(&ui, &PlaceReport::default());
+        assert_eq!(button(&ui, "Kur").accessible_enabled(), Some(true));
+        // uyarı yalnız bilgi verir
+        apply_report(&ui, &PlaceReport { blockers: vec![], warnings: vec![Issue::Spaces] });
+        assert_eq!(button(&ui, "Kur").accessible_enabled(), Some(true));
+        assert_eq!(ui.get_warnings().row_count(), 1);
+        // engelleyici varken Kur kapalı
+        apply_report(&ui, &PlaceReport { blockers: vec![Issue::NotEmpty], warnings: vec![] });
+        assert!(!ui.get_can_install());
+        assert_eq!(button(&ui, "Kur").accessible_enabled(), Some(false));
+        assert_eq!(ui.get_blockers().row_count(), 1);
+    }
+
+    #[test]
+    fn setup_checks_real_place_on_edit() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = SetupWindow::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("baska.txt"), "x").unwrap();
+        ui.set_path(dir.path().to_string_lossy().as_ref().into());
+        refresh(&ui);
+        assert!(ui.get_blockers().row_count() >= 1, "dolu klasör engellenmeli");
+        assert!(!ui.get_can_install());
+    }
+
+    #[test]
+    fn uninstall_default_keeps_data() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = UninstallWindow::new().unwrap();
+        assert!(!ui.get_delete_data());
+        let paths = Paths::under(Path::new("/k/veri"));
+        assert_eq!(data_to_delete(ui.get_delete_data(), &paths), None);
+        assert_eq!(data_to_delete(true, &paths), Some(PathBuf::from("/k/veri")));
+        ui.show().unwrap();
+        assert_eq!(button(&ui, "Kaldır").accessible_enabled(), Some(true));
+        ui.set_running(true);
+        assert_eq!(button(&ui, "Kaldır").accessible_enabled(), Some(false));
+    }
+
+    #[test]
+    fn default_dir_follows_xdg_on_linux() {
+        if cfg!(unix) {
+            assert!(default_install_dir().unwrap().ends_with("vulu"));
+        }
+    }
+}

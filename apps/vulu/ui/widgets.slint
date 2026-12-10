@@ -136,3 +136,35 @@ export component NumberField inherits Rectangle {
     }
     if root.text == "" && !input.has-focus: Text { text: @tr("oto"); color: Theme.muted; font-size: 12px; }
 }
+
+/// Onay kutusu (kurulum ve kaldırma pencereleri).
+export component Check inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    height: 28px;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checked: root.checked;
+    accessible-checkable: true;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.checked = !root.checked; root.toggled(root.checked); } }
+    HorizontalLayout {
+        spacing: 10px;
+        Rectangle {
+            width: 18px; height: 18px; y: (parent.height - self.height) / 2;
+            border-width: 1px; border-radius: 3px;
+            border-color: root.checked ? Theme.accent : touch.has-hover ? Theme.muted : Theme.rule;
+            background: root.checked ? Theme.accent : Theme.card;
+            animate background { duration: Theme.quick; }
+            if root.checked: Text { text: "✓"; color: Theme.accent-ink; font-size: 13px; font-weight: 700; }
+        }
+        Text { text: root.text; color: Theme.ink; font-size: 14px; vertical-alignment: center; opacity: root.enabled ? 1 : 0.5; }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.checked = !root.checked; root.toggled(root.checked); }
+        mouse-cursor: pointer;
+    }
+}

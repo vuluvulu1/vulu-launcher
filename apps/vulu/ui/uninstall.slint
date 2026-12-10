@@ -1,0 +1,52 @@
+import { Theme } from "theme.slint";
+import { PrimaryButton, GhostButton, Check } from "widgets.slint";
+
+/// Kaldırma penceresi: oyun verisi varsayılan olarak korunur.
+export component UninstallWindow inherits Window {
+    title: "vulu";
+    icon: @image-url("../../../crates/vulu-update/assets/vulu.png");
+    width: 520px; height: 320px;
+    background: Theme.paper;
+    default-font-size: 14px;
+
+    in-out property <bool> delete-data: false;
+    /// vulu şu an açık (tek kopya kilidi alınamadı): önce kapatılmalı
+    in property <bool> running;
+    in property <bool> busy;
+    in property <bool> done;
+    in property <string> error;
+    out property <bool> can-uninstall: !root.running && !root.busy;
+    callback uninstall();
+    callback recheck();
+    callback quit();
+
+    VerticalLayout {
+        padding: 28px; spacing: 14px;
+        HorizontalLayout {
+            spacing: 14px;
+            Image { source: @image-url("../../../crates/vulu-update/assets/vulu.png"); width: 40px; height: 40px; }
+            Text { text: @tr("vulu'yu kaldır"); font-family: Theme.serif; font-size: 22px; color: Theme.ink; vertical-alignment: center; }
+        }
+        Rectangle { height: 1px; background: Theme.rule; }
+        if !root.done: VerticalLayout {
+            spacing: 12px;
+            Text { text: @tr("vulu bu bilgisayardan kaldırılacak."); color: Theme.ink; font-size: 14px; wrap: word-wrap; }
+            Check { text: @tr("Oyun verilerimi de sil (instance'lar, dünyalar, ayarlar)"); checked <=> root.delete-data; enabled: !root.busy; }
+            if root.running: HorizontalLayout {
+                spacing: 10px;
+                Text { text: @tr("vulu şu an açık. Önce kapat, sonra tekrar dene."); color: Theme.accent; font-size: 13px; wrap: word-wrap; vertical-alignment: center; }
+                GhostButton { text: @tr("Tekrar dene"); clicked => { root.recheck(); } }
+            }
+            if root.error != "": Text { text: root.error; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+        }
+        if root.done: Text { text: @tr("vulu kaldırıldı."); font-family: Theme.serif; font-size: 20px; color: Theme.ok; }
+        Rectangle { vertical-stretch: 1; }
+        if root.busy: Text { text: @tr("Kaldırılıyor…"); color: Theme.muted; font-size: 13px; }
+        Rectangle {
+            height: 38px;
+            PrimaryButton { x: parent.width - self.width; width: 120px; visible: !root.done; text: @tr("Kaldır"); enabled: root.can-uninstall; clicked => { root.uninstall(); } }
+            GhostButton { x: parent.width - 120px - 10px - self.width; width: 90px; visible: !root.done; text: @tr("Vazgeç"); enabled: !root.busy; clicked => { root.quit(); } }
+            PrimaryButton { x: parent.width - self.width; width: 120px; visible: root.done; text: @tr("Kapat"); clicked => { root.quit(); } }
+        }
+    }
+}

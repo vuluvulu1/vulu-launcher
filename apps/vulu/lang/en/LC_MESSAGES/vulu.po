@@ -252,3 +252,63 @@ msgstr "Play for now"
 
 msgid "Şu an duyuru yok."
 msgstr "No announcements right now."
+
+msgid "Aç"
+msgstr "Open"
+
+msgid "Çık"
+msgstr "Exit"
+
+msgid "Gözat…"
+msgstr "Browse…"
+
+msgid "Kaldır"
+msgstr "Uninstall"
+
+msgid "Kaldırılıyor…"
+msgstr "Uninstalling…"
+
+msgid "Kurulum klasörü"
+msgstr "Install folder"
+
+msgid "Kurulum yeri"
+msgstr "Install location"
+
+msgid "Kurulunca vulu'yu aç"
+msgstr "Open vulu when done"
+
+msgid "Kuruluyor…"
+msgstr "Installing…"
+
+msgid "Masaüstüne kısayol koy"
+msgstr "Add a desktop shortcut"
+
+msgid "Oyun verilerimi de sil (instance'lar, dünyalar, ayarlar)"
+msgstr "Also delete my game data (instances, worlds, settings)"
+
+msgid "sürüm {}"
+msgstr "version {}"
+
+msgid "Tekrar dene"
+msgstr "Try again"
+
+msgid "Uygulama menüsüne ekle"
+msgstr "Add to the app menu"
+
+msgid "vulu bu bilgisayardan kaldırılacak."
+msgstr "vulu will be removed from this computer."
+
+msgid "vulu kaldırıldı."
+msgstr "vulu was uninstalled."
+
+msgid "vulu kuruldu"
+msgstr "vulu is installed"
+
+msgid "vulu Launcher kurulumu"
+msgstr "vulu Launcher setup"
+
+msgid "vulu şu an açık. Önce kapat, sonra tekrar dene."
+msgstr "vulu is running. Close it first, then try again."
+
+msgid "vulu'yu kaldır"
+msgstr "Uninstall vulu"

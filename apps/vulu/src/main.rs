@@ -4,6 +4,8 @@
 mod controller;
 mod logging;
 mod messages;
+mod modes;
+mod setup;
 mod single;
 mod skin;
 mod signature;
@@ -40,6 +42,31 @@ thread_local! {
 }
 
 fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Windows kaldırma artığı: pencere yok, klasörü siler
+    if let Some(f) = modes::parse_finish_uninstall(&args) {
+        return modes::run_finish_uninstall(&f);
+    }
+    let exe = std::env::current_exe()?;
+    match modes::decide(&args, &exe) {
+        modes::Mode::Run { updated_from } => {
+            if let Some(v) = updated_from {
+                tracing::info!("güncellendi: önceki sürüm {v}");
+            }
+            run_launcher()
+        }
+        // kurulmadan çalışır: geliştirme ve deneme
+        modes::Mode::Portable => run_launcher(),
+        modes::Mode::Install { quiet: true } => setup::run_quiet_install(&exe),
+        modes::Mode::Install { quiet: false } => setup::run_setup(&exe),
+        modes::Mode::Uninstall => {
+            let paths = Paths::dev().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
+            setup::run_uninstall(&exe, &paths)
+        }
+    }
+}
+
+fn run_launcher() -> anyhow::Result<()> {
     let started = Instant::now();
     let paths = Paths::dev().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
     logging::init(&paths.logs());
