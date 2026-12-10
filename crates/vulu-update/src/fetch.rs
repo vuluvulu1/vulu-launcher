@@ -297,10 +297,9 @@ mod tests {
         assert!(matches!(e, Error::Signature(_)), "{e:?}");
     }
 
-    async fn feed_server(k: &SigningKey, signer: &SigningKey, ver: &str) -> vulu_net::testsrv::Server {
+    async fn feed_server(signer: &SigningKey, ver: &str) -> vulu_net::testsrv::Server {
         let f = feed_json(ver, b"abc");
         let sig = sign(signer, f.as_bytes());
-        let _ = k;
         serve(move |_, p| match p {
             "/rs/feed.json" => Reply::json(&f),
             "/rs/feed.json.sig" => Reply::json(&sig),
@@ -316,8 +315,8 @@ mod tests {
     #[tokio::test]
     async fn bad_signature_then_good_mirror_is_found_from_mirror() {
         let (k, other) = (key(), key());
-        let bad = feed_server(&k, &other, "1.0.0").await;
-        let good = feed_server(&k, &k, "1.2.0").await;
+        let bad = feed_server(&other, "1.0.0").await;
+        let good = feed_server(&k, "1.2.0").await;
         let net = Net::new().unwrap();
         let urls = [u(bad.port), u(good.port)];
         let l = latest_from_urls(&net, &urls, false, k.verifying_key()).await.unwrap().unwrap();
@@ -328,7 +327,7 @@ mod tests {
     #[tokio::test]
     async fn network_error_then_good_mirror_is_found() {
         let k = key();
-        let good = feed_server(&k, &k, "1.2.0").await;
+        let good = feed_server(&k, "1.2.0").await;
         let net = Net::new().unwrap();
         let urls = ["http://127.0.0.1:1/rs/feed.json".to_string(), u(good.port)];
         let l = latest_from_urls(&net, &urls, false, k.verifying_key()).await.unwrap().unwrap();
@@ -338,8 +337,19 @@ mod tests {
     #[tokio::test]
     async fn all_sources_bad_signature_is_signature_error() {
         let (k, other) = (key(), key());
-        let a = feed_server(&k, &other, "1.0.0").await;
-        let b = feed_server(&k, &other, "1.0.0").await;
+        let a = feed_server(&other, "1.0.0").await;
+        let b = feed_server(&other, "1.0.0").await;
+        let net = Net::new().unwrap();
+        let urls = [u(a.port), u(b.port)];
+        let e = latest_from_urls(&net, &urls, false, k.verifying_key()).await.unwrap_err();
+        assert!(matches!(e, Error::Signature(_)), "{e:?}");
+    }
+
+    #[tokio::test]
+    async fn network_error_plus_bad_signatures_is_signature_error() {
+        let (k, other) = (key(), key());
+        let a = feed_server(&other, "1.0.0").await;
+        let b = feed_server(&other, "1.0.0").await;
         let net = Net::new().unwrap();
         // ilk kaynak ağ hatası olsa da imza hatası öncelikli
         let urls = ["http://127.0.0.1:1/rs/feed.json".to_string(), u(a.port), u(b.port)];
