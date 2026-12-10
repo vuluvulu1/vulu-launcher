@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# vulu Rust launcher'ın yeni sürümünü derler, imzalı beslemeleri yazar ve (izin verilirse) yayınlar.
+#
+#   tools/publish-release.sh --version 0.40.0 --notes-file notlar.md --local
+#   tools/publish-release.sh --version 0.40.2-beta.1 --notes-file notlar.md --beta --local --linux-only
+#   VULU_ALLOW_PUBLISH=1 tools/publish-release.sh --version 0.41.0 --notes-file notlar.md --publish
+#
+# Çıktı: artifacts/release/<sürüm>/ (varlıklar + beslemeler + .sig) ve artifacts/release/latest/ (yayındaki klasör;
+# sabit bağlantılarla). Kararlı sürüm hem kararlı hem beta beslemelerini yazar, --beta yalnız `-beta` beslemelerini.
+# Varlıklar: vulu-<sürüm>-x86_64 (Linux) ve vulu-<sürüm>.exe (Windows).
+#
+# --linux-only: Windows derlemesini ve .exe/besleme çıktısını atlar (yalnız yerel deneme; --publish ile kullanılamaz).
+# --skip-tests: `cargo test --workspace` atlanır (yalnız --local).
+# --publish: VDS `releases/rs/` (scp; hedef klasör VULU_RS_DIR, sunucu VULU_RELEASE_HOST) + GitHub release.
+#            F8'e kadar VULU_ALLOW_PUBLISH=1 olmadan reddedilir.
+#
+# Derleme VULU_VERSION=<sürüm> ile yapılır (çalışan sürümün tek kaynağı: vulu-core::VERSION).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SERVER="${VULU_RELEASE_HOST:-root@185.157.46.169}"
+REPO="vuluvulu1/vulu-launcher"
+
+VERSION="" NOTES_FILE="" BETA=0 LOCAL=0 PUBLISH=0 LINUX_ONLY=0 SKIP_TESTS=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --version) VERSION="${2:-}"; shift ;;
+        --notes-file) NOTES_FILE="${2:-}"; shift ;;
+        --beta) BETA=1 ;;
+        --local) LOCAL=1 ;;
+        --publish) PUBLISH=1 ;;
+        --linux-only) LINUX_ONLY=1 ;;
+        --skip-tests) SKIP_TESTS=1 ;;
+        *) echo "bilinmeyen seçenek: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+[ -n "$VERSION" ] || { echo "--version gerekli" >&2; exit 2; }
+[ -n "$NOTES_FILE" ] && [ -f "$NOTES_FILE" ] || { echo "--notes-file gerekli ve dosya olmalı" >&2; exit 2; }
+[ $((LOCAL + PUBLISH)) -eq 1 ] || { echo "--local ya da --publish (yalnız biri) gerekli" >&2; exit 2; }
+echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$' || { echo "sürüm biçimi 0.x.y ya da 0.x.y-beta.N olmalı: $VERSION" >&2; exit 2; }
+case "$VERSION" in
+    *-beta.*) [ $BETA -eq 1 ] || { echo "beta sürümü için --beta gerekli" >&2; exit 2; } ;;
+    *) [ $BETA -eq 0 ] || { echo "--beta ile sürüm adı -beta.N içermeli" >&2; exit 2; } ;;
+esac
+if [ $PUBLISH -eq 1 ]; then
+    # F8'e kadar canlıya hiçbir şey gitmez; yanlışlıkla çalıştırmaya karşı en başta, hiçbir iş yapmadan reddedilir.
+    if [ "${VULU_ALLOW_PUBLISH:-}" != "1" ]; then
+        echo "--publish reddedildi: canlı yayın F8'e kadar kapalı (VULU_ALLOW_PUBLISH=1 gerekir)." >&2
+        exit 3
+    fi
+    [ $LINUX_ONLY -eq 0 ] || { echo "--linux-only ile --publish olmaz" >&2; exit 2; }
+    [ $SKIP_TESTS -eq 0 ] || { echo "--skip-tests ile --publish olmaz" >&2; exit 2; }
+    [ -n "${VULU_RS_DIR:-}" ] || { echo "VULU_RS_DIR (sunucudaki releases/rs klasörü) gerekli" >&2; exit 2; }
+fi
+
+cd "$ROOT"
+export PATH="$HOME/.cargo/bin:$PATH"
+# Bilgisayar donmasın: ağır işler en düşük disk/işlemci önceliğinde (.cargo/config.toml da aynısını yapar)
+LOW="ionice -c3 nice -n 19"
+OUT="$ROOT/artifacts/release/$VERSION"
+LATEST="$ROOT/artifacts/release/latest"
+LOGS="$ROOT/artifacts/logs"
+mkdir -p "$LOGS"
+rm -rf "$OUT"; mkdir -p "$OUT"
+
+if [ $SKIP_TESTS -eq 0 ]; then
+    echo "==> cargo test --workspace"
+    $LOW cargo test --workspace > "$LOGS/test-$VERSION.log" 2>&1 || { tail -30 "$LOGS/test-$VERSION.log"; echo "testler kırmızı" >&2; exit 1; }
+    grep -E '^test result' "$LOGS/test-$VERSION.log" | awk '{p+=$4; f+=$6} END {print "testler: geçen=" p " kalan=" f}'
+fi
+
+export VULU_VERSION="$VERSION"
+echo "==> Linux derlemesi (VULU_VERSION=$VERSION)"
+$LOW cargo build --release -p vulu -p vulu-sign
+cp target/release/vulu "$OUT/vulu-$VERSION-x86_64"
+chmod 755 "$OUT/vulu-$VERSION-x86_64"
+if [ $LINUX_ONLY -eq 0 ]; then
+    echo "==> Windows derlemesi"
+    $LOW tools/build-windows.sh
+    cp target/x86_64-pc-windows-msvc/release/vulu.exe "$OUT/vulu-$VERSION.exe"
+fi
+
+SIGN="$ROOT/target/release/vulu-sign"
+platforms="linux"; [ $LINUX_ONLY -eq 1 ] || platforms="linux windows"
+feeds=""
+for p in $platforms; do
+    asset="$OUT/vulu-$VERSION-x86_64"; [ "$p" = linux ] || asset="$OUT/vulu-$VERSION.exe"
+    names="vulu-$p-beta.json"; [ $BETA -eq 1 ] || names="vulu-$p.json vulu-$p-beta.json"
+    for f in $names; do
+        "$SIGN" feed --version "$VERSION" --notes-file "$NOTES_FILE" --asset "$asset" --out "$OUT/$f"
+        "$SIGN" sign "$OUT/$f"
+        feeds="$feeds $f $f.sig"
+    done
+done
+assets="vulu-$VERSION-x86_64"; [ $LINUX_ONLY -eq 1 ] || assets="$assets vulu-$VERSION.exe"
+cp "$NOTES_FILE" "$OUT/notes.md"
+
+echo ""
+echo "Hazır: $OUT"
+for f in $assets $feeds; do printf '  %-40s %s\n' "$f" "$(du -h "$OUT/$f" | cut -f1)"; done
+
+if [ $LOCAL -eq 1 ]; then
+    # latest/ = yayındaki klasör: yeni dosyalar sabit bağlantıyla (kopya yok) konur, hiçbir besleme göstermediği eski
+    # varlıklar silinir. Beta yayını kararlı beslemelere dokunmaz.
+    mkdir -p "$LATEST"
+    for f in $assets $feeds; do ln -f "$OUT/$f" "$LATEST/$f"; done
+    for a in "$LATEST"/vulu-*-x86_64 "$LATEST"/vulu-*.exe; do
+        [ -e "$a" ] || continue
+        grep -qF "\"$(basename "$a")\"" "$LATEST"/*.json || rm -f "$a"
+    done
+    echo ""
+    echo "Yerel en son: artifacts/release/latest. Yayınlamak için: tools/local-test.sh"
+    exit 0
+fi
+
+echo "==> VDS'e yükleniyor ($SERVER:$VULU_RS_DIR)"
+# Önce varlıklar, besleme en son (yarım yüklenmiş sürümü kimse görmesin); beslemeden önce .sig yüklenir.
+for f in $assets; do scp "$OUT/$f" "$SERVER:$VULU_RS_DIR/$f"; done
+[ $BETA -eq 1 ] || scp "$ROOT/tools/install.sh" "$SERVER:$VULU_RS_DIR/install.sh"
+for f in $feeds; do
+    case "$f" in *.sig) scp "$OUT/$f" "$SERVER:$VULU_RS_DIR/$f" ;; esac
+done
+for f in $feeds; do
+    case "$f" in *.sig) ;; *) scp "$OUT/$f" "$SERVER:$VULU_RS_DIR/$f" ;; esac
+done
+pre=""; [ $BETA -eq 0 ] || pre="--prerelease"
+# shellcheck disable=SC2086
+gh release create "v$VERSION" $(for f in $assets $feeds; do printf '%s ' "$OUT/$f"; done) \
+    --repo "$REPO" --title "vulu v$VERSION" --notes-file "$NOTES_FILE" $pre
+echo "Yayında: v$VERSION"
