@@ -56,6 +56,15 @@ pub fn acquire(data: &Path, on_show: impl Fn() + Send + 'static) -> Instance {
     Instance::First(Guard { _lock: lock })
 }
 
+/// Başka bir kopya kilidi tutuyor mu (kilit alınmadan yoklanır; hemen bırakılır).
+/// Güncelleme geri dönüşü bunu görürse çalışan sürümü "sağlıksız" sanıp geri almaz.
+pub fn another_running(data: &Path) -> bool {
+    let Ok(f) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(data.join("vulu.lock")) else {
+        return false;
+    };
+    f.try_lock().is_err()
+}
+
 fn signal(port_file: &Path) {
     let Some(port) = std::fs::read_to_string(port_file).ok().and_then(|s| s.trim().parse::<u16>().ok()) else { return };
     if let Ok(mut s) = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(2)) {
@@ -105,5 +114,15 @@ mod tests {
         std::fs::write(dir.path().join("vulu.lock"), "").unwrap();
         std::fs::write(dir.path().join("vulu.port"), "1").unwrap();
         assert!(matches!(acquire(dir.path(), || {}), Instance::First(_)));
+    }
+
+    #[test]
+    fn another_running_sees_held_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!another_running(dir.path()), "kilit yok");
+        let first = acquire(dir.path(), || {});
+        assert!(another_running(dir.path()), "kilit tutuluyor");
+        drop(first);
+        assert!(!another_running(dir.path()), "bırakılınca yok");
     }
 }

@@ -357,7 +357,15 @@ impl Worker {
                 let _f = self.files.lock().unwrap();
                 let path = self.paths.settings();
                 let mut s = Settings::load_or_default(&path);
+                let before = s.update_channel.clone();
                 form.apply_to(&mut s);
+                if self.updater.is_some() && before != s.update_channel {
+                    // kanal değişti: eski kanalda bulunan sürüm artık geçerli değil; yenisi arka planda aranır
+                    *self.found.lock().unwrap() = None;
+                    self.send(Update::UpdateCleared);
+                    let w = self.clone();
+                    tokio::spawn(async move { w.check_update().await });
+                }
                 if let Err(e) = s.save(&path) {
                     tracing::error!("ayarlar kaydedilemedi: {e}");
                 }
@@ -434,7 +442,13 @@ impl Worker {
                 *self.found.lock().unwrap() = Some(l.clone());
                 Some(l)
             }
-            Ok(_) => None,
+            Ok(_) => {
+                // daha yeni yok: eski bulgu ve şerit kalkar (ör. beta bulunmuştu, kanal kararlıya döndü)
+                if self.found.lock().unwrap().take().is_some() {
+                    self.send(Update::UpdateCleared);
+                }
+                None
+            }
             Err(e) => {
                 tracing::warn!("güncelleme denetlenemedi: {e}");
                 None
@@ -1001,5 +1015,39 @@ mod tests {
         assert!(InstanceStore::new(&dir.path().join("instances")).list().is_empty(), "yarım instance silinmeli");
         assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::Job(JobUpdate::Cancelled))));
         job.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn channel_switch_clears_found_beta() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&key, "1.0.0", Some("1.1.0-beta.1"), b"YENI", b"YENI").await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker_with(dir.path(), Some(updater(dir.path(), srv.port, &key, "1.0.0")));
+        std::fs::create_dir_all(&w.paths.data).unwrap();
+        w.clone().handle(Cmd::SaveSettings(SettingsForm { beta: true, ..SettingsForm::default() })).await;
+        w.clone().handle(Cmd::CheckUpdate).await;
+        assert!(w.found.lock().unwrap().is_some(), "beta bulundu");
+        got.lock().unwrap().clear();
+        w.clone().handle(Cmd::SaveSettings(SettingsForm { beta: false, ..SettingsForm::default() })).await;
+        assert!(w.found.lock().unwrap().is_none(), "kanal değişince eski bulgu silinir");
+        assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::UpdateCleared)));
+        // eski şeritten Güncelle: beta indirilmez
+        w.clone().handle(Cmd::ApplyUpdate).await;
+        let ups = got.lock().unwrap();
+        assert!(!ups.iter().any(|u| matches!(u, Update::UpdateApplied { .. })), "{ups:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn check_with_nothing_newer_clears_found() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&key, "1.0.0", None, b"YENI", b"YENI").await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker_with(dir.path(), Some(updater(dir.path(), srv.port, &key, "1.0.0")));
+        let l = vulu_update::fetch::latest_in(&w.net, vulu_update::feed::Channel::Stable, w.updater.as_ref().unwrap().feed.as_deref(), &key.verifying_key().to_owned())
+            .await.unwrap().unwrap();
+        *w.found.lock().unwrap() = Some(l);
+        w.clone().handle(Cmd::CheckUpdate).await;
+        assert!(w.found.lock().unwrap().is_none());
+        assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::UpdateCleared)));
     }
 }

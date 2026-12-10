@@ -226,6 +226,8 @@ pub enum Update {
     /// Daha yeni bir sürüm var.
     UpdateAvailable { version: String, notes: String },
     UpdateProgress(f32),
+    /// Denetim daha yeni sürüm bulamadı ya da kanal değişti: şerit kalkar.
+    UpdateCleared,
     UpdateFailed(String),
     /// Yeni sürüm yerine kondu; arayüz yeniden başlatıp çıkar (`old`: şimdiki sürüm).
     UpdateApplied { old: String },
@@ -376,13 +378,18 @@ impl Home {
         Some(Cmd::Play { folder, update })
     }
 
+    /// Oyun açık ya da paket işi sürüyor: launcher yeniden başlatılamaz / güncelleme başlamaz.
+    pub fn busy_for_update(&self) -> bool {
+        self.game_active() || self.job.is_some()
+    }
+
     fn update_applying(&self) -> bool {
         self.update.as_ref().is_some_and(|u| u.applying)
     }
 
     /// Şeritteki "Güncelle": oyun ya da kurulum sürerken başlamaz, bitince kendiliğinden başlar.
     pub fn on_apply_update(&mut self) -> Option<Cmd> {
-        let busy = self.game_active() || self.job.is_some();
+        let busy = self.busy_for_update();
         let u = self.update.as_mut()?;
         if u.applying {
             return None;
@@ -435,7 +442,7 @@ impl Home {
 
     /// Güncelleme sorusunun cevabı: "Güncelle ve oyna" / "Şimdilik oyna".
     pub fn on_update_choice(&mut self, update: bool) -> Option<Cmd> {
-        if self.game_active() {
+        if self.game_active() || self.update_applying() {
             return None;
         }
         self.start_play(update)
@@ -539,6 +546,11 @@ impl Home {
                 // indirme sürerken ya da aynı sürüm için durum bozulmaz
                 if !self.update_applying() && self.update.as_ref().is_none_or(|o| o.version != version) {
                     self.update = Some(UpdateOffer { version, notes, ..Default::default() });
+                }
+            }
+            Update::UpdateCleared => {
+                if !self.update_applying() {
+                    self.update = None;
                 }
             }
             Update::UpdateProgress(p) => {
@@ -993,5 +1005,35 @@ mod tests {
         assert!(SettingsForm::from_settings(&s).beta);
         SettingsForm { beta: false, ..f }.apply_to(&mut s);
         assert_eq!(s.update_channel, None);
+    }
+
+    #[test]
+    fn update_choice_ignored_while_applying() {
+        let mut h = home(&["a"]);
+        offer(&mut h);
+        assert!(matches!(h.on_apply_update(), Some(Cmd::ApplyUpdate)));
+        assert!(h.on_update_choice(true).is_none(), "launcher iner ve değişirken Güncelle ve oyna başlamaz");
+        assert!(h.on_update_choice(false).is_none());
+        assert!(matches!(h.play, PlayButton::Play));
+    }
+
+    #[test]
+    fn update_cleared_drops_offer_unless_applying() {
+        let mut h = home(&["a"]);
+        offer(&mut h);
+        h.apply(Update::UpdateCleared);
+        assert!(h.update.is_none());
+        offer(&mut h);
+        h.on_apply_update();
+        h.apply(Update::UpdateCleared);
+        assert!(h.update.is_some(), "iniyorken teklif silinmez");
+    }
+
+    #[test]
+    fn busy_for_update_covers_game_and_job() {
+        let mut h = home(&["a"]);
+        assert!(!h.busy_for_update());
+        h.on_install("p1");
+        assert!(h.busy_for_update());
     }
 }

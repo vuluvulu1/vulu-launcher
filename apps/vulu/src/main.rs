@@ -38,6 +38,8 @@ thread_local! {
     static TRAY: RefCell<Option<tray::TrayHandle>> = const { RefCell::new(None) };
     /// Güncelleme yerine kondu: olay döngüsü bitince yeni sürüm bu eski sürüm bilgisiyle başlatılır.
     static RESTART: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Ana pencere gösterildi ve sağlık işareti bekliyor (temiz çıkışta da işaretlenir).
+    static HEALTH_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DEV_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DEV_MODAL: std::cell::Cell<Option<i32>> =
         std::cell::Cell::new(std::env::var("VULU_DEV_MODAL").ok().and_then(|v| v.parse().ok()));
@@ -56,17 +58,23 @@ fn main() -> anyhow::Result<()> {
         modes::Mode::Run { updated_from, rolled_back } => {
             // Her şeyden önce (pencere ve tek kopya kilidinden önce): önceki güncelleme sağlıksız kaldıysa eski
             // sürüm yerine konur ve o başlatılır. Kurulu olmayan exe'ye dokunulmaz.
+            let installed = vulu_update::install::installed_dir(&exe).is_some();
             let mut pending_health = false;
-            if vulu_update::install::installed_dir(&exe).is_some() {
+            // İstisna: başka kopya çalışıyorsa (sağlık süresinde ikinci çift tık) geri dönüş yapılmaz; ikinci
+            // kopya aşağıda "göster" deyip çıkar.
+            let other_running = Paths::dev().is_some_and(|p| single::another_running(&p.data));
+            if installed && !other_running {
                 match vulu_update::swap::on_start(&exe, vulu_core::VERSION) {
                     vulu_update::swap::StartState::RolledBack { from } => {
-                        return restart_with(&exe, "--rolled-back", &from);
+                        return restart_with(&exe, "--rolled-back", &from).inspect_err(|e| {
+                            tracing::error!("eski sürüm yeniden başlatılamadı: {e}");
+                        });
                     }
                     vulu_update::swap::StartState::PendingHealth => pending_health = true,
                     vulu_update::swap::StartState::Normal => {}
                 }
             }
-            run_launcher(Launch { exe: Some(exe), pending_health, updated_from, rolled_back })
+            run_launcher(Launch { exe: installed.then_some(exe), pending_health, updated_from, rolled_back })
         }
         // kurulmadan çalışır: geliştirme ve deneme (güncelleme denetimi yok)
         modes::Mode::Portable => run_launcher(Launch::default()),
@@ -87,6 +95,14 @@ struct Launch {
     pending_health: bool,
     updated_from: Option<String>,
     rolled_back: Option<String>,
+}
+
+/// Güncelleme yerine kondu ve oyun/paket işi yoksa olay döngüsünden çıkılır (yeniden başlatma döngü bitince).
+fn quit_if_restart_due() {
+    let due = RESTART.with(|r| r.borrow().is_some()) && !HOME.with(|h| h.borrow().busy_for_update());
+    if due {
+        let _ = slint::quit_event_loop();
+    }
 }
 
 /// Ana pencere göründükten sonra sağlık işaretine kadar beklenecek süre (en çok 20 sn).
@@ -203,7 +219,8 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         let _ = slint::invoke_from_event_loop(move || {
             if let Update::UpdateApplied { old } = &u {
                 RESTART.with(|r| *r.borrow_mut() = Some(old.clone()));
-                let _ = slint::quit_event_loop();
+                // oyun ya da paket işi sürüyorsa çıkış bitene kadar bekler (aşağıdaki denetim)
+                quit_if_restart_due();
                 return;
             }
             READY.with(|r| {
@@ -213,6 +230,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             });
             HOME.with(|h| {
                 h.borrow_mut().apply(u);
+                quit_if_restart_due();
                 // bekleyen güncelleme: oyun ya da kurulum bitti
                 let deferred = h.borrow_mut().take_deferred_update();
                 if let (Some(c), Some(tx)) = (deferred, tx.get()) {
@@ -496,6 +514,9 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                     ui.set_entered(false);
                     let _ = ui.show();
                     // pencere göründü: birkaç sn ayakta kalırsa yeni sürüm sağlıklı sayılır
+                    if health.is_some() {
+                        HEALTH_PENDING.with(|p| p.set(true));
+                    }
                     if let Some(exe) = health {
                         slint::Timer::single_shot(HEALTH_AFTER_SHOW, move || vulu_update::swap::mark_healthy(&exe));
                     }
@@ -515,6 +536,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     // pencere gizlenince (tepsi) döngü sürer; çıkış yalnız quit_event_loop ile
     slint::run_event_loop_until_quit()?;
+    // 10 sn dolmadan temiz çıkış: pencere göründüyse yeni sürüm sağlıklıdır (yoksa çalışan sürüm geri alınırdı)
+    if let (true, Some(exe)) = (HEALTH_PENDING.with(|p| p.get()), install_exe.as_ref()) {
+        vulu_update::swap::mark_healthy(exe);
+    }
     TRAY.with(|t| t.borrow_mut().take());
     // süren kurulum iptal edilip yarım instance temizlenir; açık oyun sürer
     shutdown.run(&rt);
@@ -522,7 +547,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     // güncelleme: tek kopya kilidi bırakıldıktan sonra yeni sürüm başlatılır (yoksa kendini "ikinci kopya" sanırdı)
     drop(guard);
     if let (Some(old), Some(exe)) = (RESTART.with(|r| r.borrow_mut().take()), &install_exe) {
-        return restart_with(exe, "--updated", &old);
+        return restart_with(exe, "--updated", &old).inspect_err(|e| tracing::error!("yeni sürüm başlatılamadı: {e}"));
     }
     Ok(())
 }
