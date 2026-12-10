@@ -1,0 +1,29 @@
+import { Theme } from "theme.slint";
+import { GhostButton, Link } from "widgets.slint";
+
+/// Ana ekranın altındaki güncelleme şeridi.
+/// kind: 1 yeni sürüm hazır, 2 oyun kapanınca güncellenecek, 3 iniyor, 4 başarısız, 5 bildirim.
+export component UpdateBanner inherits Rectangle {
+    in property <int> kind;
+    in property <string> text;
+    in property <float> progress;
+    callback apply();
+    callback dismiss();
+    height: 30px;
+    HorizontalLayout {
+        alignment: end; spacing: 10px;
+        Text {
+            text: root.text; font-size: 12px; vertical-alignment: center; overflow: elide;
+            color: root.kind == 4 ? Theme.danger : root.kind == 1 ? Theme.accent : Theme.muted;
+        }
+        if root.kind == 3: Rectangle {
+            width: 80px; height: 6px; y: (parent.height - self.height) / 2; border-radius: 3px; background: Theme.paper-deep;
+            Rectangle { x: 0; width: parent.width * root.progress; border-radius: 3px; background: Theme.accent; animate width { duration: 200ms; } }
+        }
+        if root.kind == 1 || root.kind == 4: GhostButton {
+            text: root.kind == 1 ? @tr("Güncelle") : @tr("Tekrar dene"); height: 26px; tint: Theme.accent;
+            clicked => { root.apply(); }
+        }
+        if root.kind == 4 || root.kind == 5: Link { text: @tr("Kapat"); font-size: 12px; vertical-alignment: center; clicked => { root.dismiss(); } }
+    }
+}

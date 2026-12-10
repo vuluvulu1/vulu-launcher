@@ -11,7 +11,8 @@ use vulu_update::install::installed_dir;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     /// Kurulu launcher; `updated_from` doluysa kendini güncelleyip yeniden başlamıştır (sağlık işareti için).
-    Run { updated_from: Option<String> },
+    /// `rolled_back`: önceki sürüm sağlıksız çıktığı için eski sürüme dönülmüştür (`--rolled-back <kötü sürüm>`).
+    Run { updated_from: Option<String>, rolled_back: Option<String> },
     /// Kurulum penceresi (`quiet`: pencere yok, varsayılan seçeneklerle).
     Install { quiet: bool },
     Uninstall,
@@ -55,9 +56,10 @@ pub fn decide_with(args: &[String], exe: &Path, dev: bool) -> Mode {
     if has("--portable") {
         return Mode::Portable;
     }
-    let updated_from = args.iter().position(|a| a == "--updated").and_then(|i| args.get(i + 1)).cloned();
-    if updated_from.is_some() || installed_dir(exe).is_some() {
-        return Mode::Run { updated_from };
+    let value_of = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+    let (updated_from, rolled_back) = (value_of("--updated"), value_of("--rolled-back"));
+    if updated_from.is_some() || rolled_back.is_some() || installed_dir(exe).is_some() {
+        return Mode::Run { updated_from, rolled_back };
     }
     if dev { Mode::Portable } else { Mode::Install { quiet: false } }
 }
@@ -183,13 +185,30 @@ mod tests {
         assert_eq!(decide_with(&a(&["--install", "--quiet"]), &loose, false), Mode::Install { quiet: true });
         assert_eq!(decide_with(&a(&["--uninstall"]), &inst, false), Mode::Uninstall);
         assert_eq!(decide_with(&a(&["--portable"]), &loose, false), Mode::Portable);
-        assert_eq!(decide_with(&a(&["--updated", "0.3.0"]), &inst, false), Mode::Run { updated_from: Some("0.3.0".into()) });
+        assert_eq!(decide_with(&a(&["--updated", "0.3.0"]), &inst, false), Mode::Run { updated_from: Some("0.3.0".into()), rolled_back: None });
         // bayraksız: kurulu → Run, kurulu değil → Install
-        assert_eq!(decide_with(&[], &inst, false), Mode::Run { updated_from: None });
+        assert_eq!(decide_with(&[], &inst, false), Mode::Run { updated_from: None, rolled_back: None });
         assert_eq!(decide_with(&[], &loose, false), Mode::Install { quiet: false });
         // geliştirme derlemesi kurulmadan çalışır; kurulu olsa da Run
         assert_eq!(decide_with(&[], &loose, true), Mode::Portable);
-        assert_eq!(decide_with(&[], &inst, true), Mode::Run { updated_from: None });
+        assert_eq!(decide_with(&[], &inst, true), Mode::Run { updated_from: None, rolled_back: None });
+    }
+
+    #[test]
+    fn rolled_back_flag_reaches_run_mode() {
+        let (_d, inst) = installed();
+        assert_eq!(
+            decide_with(&a(&["--rolled-back", "0.4.0"]), &inst, false),
+            Mode::Run { updated_from: None, rolled_back: Some("0.4.0".into()) }
+        );
+        // kurulu olmasa da (geri dönülen exe yine kurulu yoldadır) bayrak Run kipini seçer
+        let loose = PathBuf::from("/tmp/indirilenler/vulu");
+        assert_eq!(
+            decide_with(&a(&["--rolled-back", "0.4.0"]), &loose, false),
+            Mode::Run { updated_from: None, rolled_back: Some("0.4.0".into()) }
+        );
+        // değeri olmayan bayrak yok sayılır
+        assert_eq!(decide_with(&a(&["--rolled-back"]), &inst, false), Mode::Run { updated_from: None, rolled_back: None });
     }
 
     #[test]

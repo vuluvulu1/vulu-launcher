@@ -36,6 +36,8 @@ thread_local! {
     static READY: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
     /// Tepsi ("Tepside kal" açıkken ilk kapatmada başlar).
     static TRAY: RefCell<Option<tray::TrayHandle>> = const { RefCell::new(None) };
+    /// Güncelleme yerine kondu: olay döngüsü bitince yeni sürüm bu eski sürüm bilgisiyle başlatılır.
+    static RESTART: RefCell<Option<String>> = const { RefCell::new(None) };
     static DEV_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DEV_MODAL: std::cell::Cell<Option<i32>> =
         std::cell::Cell::new(std::env::var("VULU_DEV_MODAL").ok().and_then(|v| v.parse().ok()));
@@ -51,14 +53,23 @@ fn main() -> anyhow::Result<()> {
     }
     let exe = std::env::current_exe()?;
     match modes::decide(&args, &exe) {
-        modes::Mode::Run { updated_from } => {
-            if let Some(v) = updated_from {
-                tracing::info!("güncellendi: önceki sürüm {v}");
+        modes::Mode::Run { updated_from, rolled_back } => {
+            // Her şeyden önce (pencere ve tek kopya kilidinden önce): önceki güncelleme sağlıksız kaldıysa eski
+            // sürüm yerine konur ve o başlatılır. Kurulu olmayan exe'ye dokunulmaz.
+            let mut pending_health = false;
+            if vulu_update::install::installed_dir(&exe).is_some() {
+                match vulu_update::swap::on_start(&exe, vulu_core::VERSION) {
+                    vulu_update::swap::StartState::RolledBack { from } => {
+                        return restart_with(&exe, "--rolled-back", &from);
+                    }
+                    vulu_update::swap::StartState::PendingHealth => pending_health = true,
+                    vulu_update::swap::StartState::Normal => {}
+                }
             }
-            run_launcher()
+            run_launcher(Launch { exe: Some(exe), pending_health, updated_from, rolled_back })
         }
-        // kurulmadan çalışır: geliştirme ve deneme
-        modes::Mode::Portable => run_launcher(),
+        // kurulmadan çalışır: geliştirme ve deneme (güncelleme denetimi yok)
+        modes::Mode::Portable => run_launcher(Launch::default()),
         modes::Mode::Install { quiet: true } => setup::run_quiet_install(&exe),
         modes::Mode::Install { quiet: false } => setup::run_setup(&exe),
         modes::Mode::Uninstall => {
@@ -68,16 +79,36 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
-fn run_launcher() -> anyhow::Result<()> {
+/// Launcher'ın nasıl açıldığı. `exe` yalnız kurulu çalışmada dolu: güncelleme denetimi ve sağlık işareti ona bağlı.
+#[derive(Default)]
+struct Launch {
+    exe: Option<std::path::PathBuf>,
+    /// Yeni sürümün ilk açılışı: ana pencere gösterilip birkaç sn ayakta kalınca `mark_healthy`.
+    pending_health: bool,
+    updated_from: Option<String>,
+    rolled_back: Option<String>,
+}
+
+/// Ana pencere göründükten sonra sağlık işaretine kadar beklenecek süre (en çok 20 sn).
+const HEALTH_AFTER_SHOW: Duration = Duration::from_secs(10);
+
+/// exe'yi `<bayrak> <değer>` ile yeniden başlatır (güncelleme sonrası ve geri dönüşte); bu süreç hemen çıkmalı.
+fn restart_with(exe: &std::path::Path, flag: &str, value: &str) -> anyhow::Result<()> {
+    std::process::Command::new(exe).arg(flag).arg(value).spawn()?;
+    Ok(())
+}
+
+fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     let started = Instant::now();
     let paths = Paths::dev().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
     logging::init(&paths.logs());
     tracing::info!("vulu {} başlıyor", vulu_core::VERSION);
 
+    let Launch { exe: install_exe, pending_health, updated_from, rolled_back } = launch;
     // Tek kopya: ikinci kopya çalışana "göster" der ve çıkar
     let shown = Arc::new(std::sync::Mutex::new(None::<slint::Weak<MainWindow>>));
     let s2 = shown.clone();
-    let _guard = match single::acquire(&paths.data, move || {
+    let guard = match single::acquire(&paths.data, move || {
         if let Some(w) = s2.lock().unwrap().clone() {
             let _ = w.upgrade_in_event_loop(|ui| {
                 let _ = ui.show();
@@ -148,6 +179,14 @@ fn run_launcher() -> anyhow::Result<()> {
         h.seen_announcement = st.seen_announcement;
         h.settings = SettingsForm::from_settings(&Settings::load_or_default(&paths.settings()));
         apply_language(&h.settings.language);
+        if let Some(v) = &updated_from {
+            tracing::info!("güncellendi: önceki sürüm {v}");
+            h.apply(Update::Updated(vulu_core::VERSION.into()));
+        }
+        if let Some(v) = &rolled_back {
+            tracing::warn!("sağlıksız sürümden geri dönüldü: {v}");
+            h.apply(Update::RolledBack(v.clone()));
+        }
     });
 
     // Geliştirme: VULU_DEV_AUTOPLAY=1 → liste gelince bir kez Oyna (tıklama aracı olmadan uçtan uca deneme)
@@ -162,6 +201,11 @@ fn run_launcher() -> anyhow::Result<()> {
         // oyun satırları yalnız konsol açıkken ekrana yansır (saniyede yüzlerce gelebilir)
         let quiet = matches!(&u, Update::Play(vulu_play::Event::GameLine(_)));
         let _ = slint::invoke_from_event_loop(move || {
+            if let Update::UpdateApplied { old } = &u {
+                RESTART.with(|r| *r.borrow_mut() = Some(old.clone()));
+                let _ = slint::quit_event_loop();
+                return;
+            }
             READY.with(|r| {
                 if r.get().is_none() {
                     r.set(Some(started.elapsed()));
@@ -169,6 +213,11 @@ fn run_launcher() -> anyhow::Result<()> {
             });
             HOME.with(|h| {
                 h.borrow_mut().apply(u);
+                // bekleyen güncelleme: oyun ya da kurulum bitti
+                let deferred = h.borrow_mut().take_deferred_update();
+                if let (Some(c), Some(tx)) = (deferred, tx.get()) {
+                    let _ = tx.send(c);
+                }
                 // Geliştirme: VULU_DEV_MODAL=<n> → liste gelince o katmanı aç (görsel denetim)
                 if !h.borrow().instances.is_empty()
                     && let Some(m) = DEV_MODAL.with(|d| d.take())
@@ -215,7 +264,8 @@ fn run_launcher() -> anyhow::Result<()> {
             });
         });
     });
-    let (tx, shutdown) = controller::spawn(&rt, paths.clone(), sink)?;
+    let updater = install_exe.as_ref().map(|e| controller::Updater::for_exe(e.clone(), vulu_core::VERSION));
+    let (tx, shutdown) = controller::spawn(&rt, paths.clone(), sink, updater)?;
     let _ = tx_cell.set(tx.clone());
 
     // Arayüz düğmeleri: durum burada değişir, gerekirse denetleyiciye komut gider
@@ -343,6 +393,23 @@ fn run_launcher() -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_set_beta(move |v| act(&|h| h.on_settings(|f| f.beta = v)));
+    }
+    {
+        let act = act.clone();
+        ui.on_apply_update(move || act(&|h| h.on_apply_update()));
+    }
+    {
+        let act = act.clone();
+        ui.on_dismiss_banner(move || {
+            act(&|h| {
+                h.on_dismiss_banner();
+                None
+            })
+        });
+    }
+    {
+        let act = act.clone();
         ui.on_set_tray(move |v| act(&|h| h.on_settings(|f| f.tray = v)));
     }
     {
@@ -413,6 +480,7 @@ fn run_launcher() -> anyhow::Result<()> {
         let sw = splash.as_weak();
         let uw = ui.as_weak();
         let mut leaving = false;
+        let mut health_exe = install_exe.clone().filter(|_| pending_health);
         handoff.start(slint::TimerMode::Repeated, Duration::from_millis(40), move || {
             if leaving || !splash::should_leave(started.elapsed(), READY.with(|r| r.get())) {
                 return;
@@ -422,10 +490,15 @@ fn run_launcher() -> anyhow::Result<()> {
                 s.set_leaving(true);
             }
             let (sw, uw) = (sw.clone(), uw.clone());
+            let health = health_exe.take();
             slint::Timer::single_shot(splash::EXIT_ANIM, move || {
                 if let Some(ui) = uw.upgrade() {
                     ui.set_entered(false);
                     let _ = ui.show();
+                    // pencere göründü: birkaç sn ayakta kalırsa yeni sürüm sağlıklı sayılır
+                    if let Some(exe) = health {
+                        slint::Timer::single_shot(HEALTH_AFTER_SHOW, move || vulu_update::swap::mark_healthy(&exe));
+                    }
                     let uw2 = uw.clone();
                     slint::Timer::single_shot(Duration::from_millis(30), move || {
                         if let Some(ui) = uw2.upgrade() {
@@ -446,6 +519,11 @@ fn run_launcher() -> anyhow::Result<()> {
     // süren kurulum iptal edilip yarım instance temizlenir; açık oyun sürer
     shutdown.run(&rt);
     drop(rt);
+    // güncelleme: tek kopya kilidi bırakıldıktan sonra yeni sürüm başlatılır (yoksa kendini "ikinci kopya" sanırdı)
+    drop(guard);
+    if let (Some(old), Some(exe)) = (RESTART.with(|r| r.borrow_mut().take()), &install_exe) {
+        return restart_with(exe, "--updated", &old);
+    }
     Ok(())
 }
 

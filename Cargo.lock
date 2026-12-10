@@ -6405,13 +6405,17 @@ name = "vulu"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "hex",
  "i-slint-backend-testing",
  "ksni",
+ "p256",
  "png",
+ "rand_core",
  "rfd",
  "serde_json",
  "sha1 0.11.0",
+ "sha2 0.11.3",
  "slint",
  "slint-build",
  "tempfile",

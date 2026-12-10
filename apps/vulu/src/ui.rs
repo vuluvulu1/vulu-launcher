@@ -34,6 +34,27 @@ pub fn play_view(p: &PlayButton) -> (i32, String, String, f32) {
     }
 }
 
+/// Güncelleme şeridi: (tür, metin, ilerleme 0–1).
+/// Tür: 0 yok, 1 yeni sürüm hazır (Güncelle düğmesi), 2 oyun kapanınca, 3 iniyor, 4 başarısız (Tekrar dene), 5 bildirim (Kapat).
+pub fn banner_view(h: &Home) -> (i32, String, f32) {
+    if let Some(u) = &h.update {
+        if u.applying {
+            return (3, t(Msg::UpdateDownloading).replace("{}", &u.version), u.progress);
+        }
+        if let Some(e) = &u.failed {
+            return (4, format!("{}: {e}", t(Msg::UpdateFailedBanner)), 0.0);
+        }
+        if u.waiting {
+            return (2, t(Msg::UpdateWaiting).into(), 0.0);
+        }
+        return (1, t(Msg::UpdateAvailable).replace("{}", &u.version), 0.0);
+    }
+    match &h.notice {
+        Some(n) => (5, n.clone(), 0.0),
+        None => (0, String::new(), 0.0),
+    }
+}
+
 thread_local! {
     /// Son yazılan (konsol, profil) sürümleri: pahalı alanlar yalnız değişince yeniden kurulur.
     static MEMO: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
@@ -91,6 +112,11 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_s_fullscreen(f.fullscreen);
     ui.set_s_language(f.language.clone().into());
     ui.set_s_tray(f.tray);
+    ui.set_s_beta(f.beta);
+    let (bk, bt, bp) = banner_view(h);
+    ui.set_banner_kind(bk);
+    ui.set_banner_text(bt.into());
+    ui.set_banner_progress(bp);
     ui.set_has_unseen(h.has_unseen());
     let ann = h.announcement.clone().unwrap_or_default();
     ui.set_ann_text(ann.text.into());

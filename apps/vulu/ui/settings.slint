@@ -9,7 +9,7 @@ component Row inherits HorizontalLayout {
     @children
 }
 
-/// Ayarlar: RAM, Java, oyun penceresi, dil, tepsi (5 öğe). Her değişiklik hemen kaydedilir.
+/// Ayarlar: RAM, Java, oyun penceresi, dil, tepsi, güncelleme kanalı (6 öğe). Her değişiklik hemen kaydedilir.
 export component SettingsBody inherits VerticalLayout {
     in property <int> ram;
     in property <bool> java-custom;
@@ -19,6 +19,7 @@ export component SettingsBody inherits VerticalLayout {
     in property <bool> fullscreen;
     in property <string> language;
     in property <bool> tray;
+    in property <bool> beta;
     in property <string> version;
     callback set-ram(int);
     callback set-java-custom(bool);
@@ -27,6 +28,7 @@ export component SettingsBody inherits VerticalLayout {
     callback set-fullscreen(bool);
     callback set-language(string);
     callback set-tray(bool);
+    callback set-beta(bool);
     callback open-url(string);
     spacing: 2px;
 
@@ -65,6 +67,11 @@ export component SettingsBody inherits VerticalLayout {
         label: @tr("Kapatınca");
         Chip { text: @tr("Tamamen kapan"); on: !root.tray; clicked => { root.set-tray(false); } }
         Chip { text: @tr("Tepside kal"); on: root.tray; clicked => { root.set-tray(true); } }
+        Rectangle { }
+    }
+    Row {
+        label: @tr("Güncellemeler");
+        Chip { text: @tr("Beta sürümlerini de al"); on: root.beta; clicked => { root.set-beta(!root.beta); } }
         Rectangle { }
     }
     Rectangle { }

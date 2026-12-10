@@ -9,6 +9,7 @@ import { SettingsBody } from "settings.slint";
 import { AccountBody } from "account.slint";
 import { AnnounceBody } from "announce.slint";
 import { ConsoleBody } from "console.slint";
+import { UpdateBanner } from "update_banner.slint";
 import { SetupWindow } from "setup.slint";
 import { UninstallWindow } from "uninstall.slint";
 export { Theme, InstanceRow, SplashWindow, PackRow, ManualRow, SetupWindow, UninstallWindow }
@@ -60,6 +61,14 @@ export component MainWindow inherits Window {
     in property <bool> s-fullscreen;
     in property <string> s-language: "tr";
     in property <bool> s-tray;
+    in property <bool> s-beta;
+    // güncelleme şeridi (tür: 0 yok, 1 hazır, 2 oyun kapanınca, 3 iniyor, 4 başarısız, 5 bildirim)
+    in property <int> banner-kind;
+    in property <string> banner-text;
+    in property <float> banner-progress;
+    callback apply-update();
+    callback dismiss-banner();
+    callback set-beta(bool);
     callback set-default-ram(int);
     callback set-java-custom(bool);
     callback pick-java();
@@ -135,6 +144,13 @@ export component MainWindow inherits Window {
         open-modal(m) => { root.open-modal(m); }
     }
 
+    if root.screen == 2 && root.banner-kind != 0: UpdateBanner {
+        x: 180px; y: root.height - 38px; width: root.width - 200px;
+        kind: root.banner-kind; text: root.banner-text; progress: root.banner-progress;
+        apply => { root.apply-update(); }
+        dismiss => { root.dismiss-banner(); }
+    }
+
     // kutlama: merkezden dağılan kiremit/mürekkep parçacıkları
     for i in 18: Rectangle {
         property <angle> dir: i * 20deg + 7deg;
@@ -180,10 +196,10 @@ export component MainWindow inherits Window {
             set-ram(gb) => { root.set-ram(gb); }
             delete => { root.delete-instance(); }
         } }
-    Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 580px; card-height: 340px; close => { root.close-modal(); }
+    Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 580px; card-height: 380px; close => { root.close-modal(); }
         SettingsBody {
             ram: root.s-ram; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
-            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray;
+            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; beta: root.s-beta;
             version: root.version;
             set-ram(gb) => { root.set-default-ram(gb); }
             set-java-custom(c) => { root.set-java-custom(c); }
@@ -192,6 +208,7 @@ export component MainWindow inherits Window {
             set-fullscreen(f) => { root.set-fullscreen(f); }
             set-language(l) => { root.set-language(l); }
             set-tray(t) => { root.set-tray(t); }
+            set-beta(b) => { root.set-beta(b); }
             open-url(u) => { root.open-url(u); }
         } }
     Modal { open: root.modal == 4; title: @tr("Hesap"); card-width: 600px; card-height: 372px; close => { root.close-modal(); }

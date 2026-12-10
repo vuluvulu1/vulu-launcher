@@ -31,6 +31,9 @@ pub struct Settings {
     /// Kapatınca tepside kalsın (varsayılan kapalı; kullanıcı kararı).
     #[serde(default)]
     pub close_to_tray: bool,
+    /// Güncelleme kanalı: "beta" ya da yok (kararlı). C# alanı yok; yeni.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_channel: Option<String>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }

@@ -134,6 +134,8 @@ pub struct SettingsForm {
     /// "tr" ya da "en".
     pub language: String,
     pub tray: bool,
+    /// Beta güncelleme kanalı (settings.json `updateChannel: "beta"`).
+    pub beta: bool,
 }
 
 impl Default for SettingsForm {
@@ -153,6 +155,7 @@ impl SettingsForm {
             fullscreen: s.fullscreen,
             language: if s.language.as_deref() == Some("en") { "en".into() } else { "tr".into() },
             tray: s.close_to_tray,
+            beta: s.update_channel.as_deref() == Some("beta"),
         }
     }
 
@@ -166,6 +169,7 @@ impl SettingsForm {
         s.fullscreen = self.fullscreen;
         s.language = Some(self.language.clone());
         s.close_to_tray = self.tray;
+        s.update_channel = self.beta.then(|| "beta".to_string());
     }
 }
 
@@ -201,9 +205,34 @@ pub enum JobUpdate {
     Failed(String),
 }
 
-/// Denetleyiciden arayüze.
+/// Bulunan launcher güncellemesi ve uygulanma durumu (şerit).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UpdateOffer {
+    pub version: String,
+    pub notes: String,
+    /// "Güncelle"ye basıldı ama oyun/kurulum sürüyor: bitince kendiliğinden başlar.
+    pub waiting: bool,
+    /// İndirme/değiştirme sürüyor.
+    pub applying: bool,
+    /// İndirme ilerlemesi 0–1.
+    pub progress: f32,
+    pub failed: Option<String>,
+}
+
+/// Denetleyiciden arayüze. (`Update*` adları görev tanımındaki adlardır.)
 #[derive(Debug, Clone)]
+#[allow(clippy::enum_variant_names)]
 pub enum Update {
+    /// Daha yeni bir sürüm var.
+    UpdateAvailable { version: String, notes: String },
+    UpdateProgress(f32),
+    UpdateFailed(String),
+    /// Yeni sürüm yerine kondu; arayüz yeniden başlatıp çıkar (`old`: şimdiki sürüm).
+    UpdateApplied { old: String },
+    /// Bu açılış sağlıksız sürümden geri dönüşle geldi (kötü sürüm).
+    RolledBack(String),
+    /// Bu açılış güncellemeyle geldi (yeni sürüm).
+    Updated(String),
     NeedLogin(Option<String>),
     LoggedIn { user: String, online: bool, can_offline: bool },
     Instances(Vec<InstanceView>),
@@ -283,6 +312,9 @@ pub struct Home {
     /// Hesap katmanındaki son mesaj: (başarılı mı, metin).
     pub account_msg: Option<(bool, String)>,
     pub account_busy: bool,
+    pub update: Option<UpdateOffer>,
+    /// Şeritteki kısa bildirim (geri dönüldü / güncellendi); kapatılınca silinir.
+    pub notice: Option<String>,
 }
 
 impl Default for Home {
@@ -311,6 +343,8 @@ impl Default for Home {
             profile_rev: 0,
             account_msg: None,
             account_busy: false,
+            update: None,
+            notice: None,
         }
     }
 }
@@ -342,9 +376,44 @@ impl Home {
         Some(Cmd::Play { folder, update })
     }
 
+    fn update_applying(&self) -> bool {
+        self.update.as_ref().is_some_and(|u| u.applying)
+    }
+
+    /// Şeritteki "Güncelle": oyun ya da kurulum sürerken başlamaz, bitince kendiliğinden başlar.
+    pub fn on_apply_update(&mut self) -> Option<Cmd> {
+        let busy = self.game_active() || self.job.is_some();
+        let u = self.update.as_mut()?;
+        if u.applying {
+            return None;
+        }
+        if busy {
+            u.waiting = true;
+            return None;
+        }
+        u.waiting = false;
+        u.applying = true;
+        u.progress = 0.0;
+        u.failed = None;
+        Some(Cmd::ApplyUpdate)
+    }
+
+    /// Beklemedeki güncelleme, oyun/kurulum bitince başlatılır (her `apply`'dan sonra sorulur).
+    pub fn take_deferred_update(&mut self) -> Option<Cmd> {
+        if self.update.as_ref().is_some_and(|u| u.waiting) { self.on_apply_update() } else { None }
+    }
+
+    /// Bildirimi ya da başarısız güncelleme iletisini kapatır.
+    pub fn on_dismiss_banner(&mut self) {
+        self.notice = None;
+        if let Some(u) = self.update.as_mut() {
+            u.failed = None;
+        }
+    }
+
     /// Oyna düğmesi.
     pub fn on_play(&mut self) -> Option<Cmd> {
-        if self.screen != Screen::Home || self.game_active() {
+        if self.screen != Screen::Home || self.game_active() || self.update_applying() {
             return None;
         }
         let cur = self.current()?.clone();
@@ -373,7 +442,7 @@ impl Home {
     }
 
     pub fn on_install(&mut self, pack: &str) -> Option<Cmd> {
-        if self.job.is_some() {
+        if self.job.is_some() || self.update_applying() {
             return None;
         }
         self.job = Some(Job { pack: pack.into(), text: String::new() });
@@ -466,6 +535,28 @@ impl Home {
 
     pub fn apply(&mut self, u: Update) {
         match u {
+            Update::UpdateAvailable { version, notes } => {
+                // indirme sürerken ya da aynı sürüm için durum bozulmaz
+                if !self.update_applying() && self.update.as_ref().is_none_or(|o| o.version != version) {
+                    self.update = Some(UpdateOffer { version, notes, ..Default::default() });
+                }
+            }
+            Update::UpdateProgress(p) => {
+                if let Some(o) = self.update.as_mut() {
+                    o.progress = p.clamp(0.0, 1.0);
+                }
+            }
+            Update::UpdateFailed(msg) => {
+                if let Some(o) = self.update.as_mut() {
+                    o.applying = false;
+                    o.waiting = false;
+                    o.failed = Some(msg);
+                }
+            }
+            // arayüz iş parçacığı bunu yakalayıp yeniden başlatır; durumda iz kalmaz
+            Update::UpdateApplied { .. } => {}
+            Update::RolledBack(v) => self.notice = Some(t(Msg::RolledBackNotice).replace("{}", &v)),
+            Update::Updated(v) => self.notice = Some(t(Msg::UpdatedNotice).replace("{}", &v)),
             Update::NeedLogin(err) => {
                 self.screen = Screen::Login;
                 self.account = None;
@@ -832,5 +923,75 @@ mod tests {
         let mut st = UiState::default();
         st.set_owner("ali", false);
         assert!(offline_allowed(&st, "ali"));
+    }
+
+    fn offer(h: &mut Home) {
+        h.apply(Update::UpdateAvailable { version: "0.5.0".into(), notes: "yenilikler".into() });
+    }
+
+    #[test]
+    fn update_waits_while_game_running() {
+        let mut h = home(&["a"]);
+        offer(&mut h);
+        h.on_play();
+        h.apply(Update::Play(Event::Started));
+        assert!(h.on_apply_update().is_none(), "oyun açıkken güncelleme başlamaz");
+        assert!(h.update.as_ref().unwrap().waiting, "şerit oyun kapanınca güncelleneceğini söylemeli");
+        assert_eq!(crate::ui::banner_view(&h).1, "Oyun kapanınca güncellenecek");
+        assert!(h.take_deferred_update().is_none(), "oyun hâlâ açık");
+        h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));
+        assert!(matches!(h.take_deferred_update(), Some(Cmd::ApplyUpdate)), "oyun kapanınca kendiliğinden başlar");
+        assert!(h.update.as_ref().unwrap().applying);
+    }
+
+    #[test]
+    fn update_waits_while_install_job() {
+        let mut h = home(&["a"]);
+        offer(&mut h);
+        h.on_install("p1");
+        assert!(h.on_apply_update().is_none(), "paket kurulurken güncelleme başlamaz");
+        assert!(h.update.as_ref().unwrap().waiting);
+        h.apply(Update::Job(JobUpdate::Cancelled));
+        assert!(matches!(h.take_deferred_update(), Some(Cmd::ApplyUpdate)));
+    }
+
+    #[test]
+    fn update_apply_progress_and_failure() {
+        let mut h = home(&["a"]);
+        offer(&mut h);
+        assert!(matches!(h.on_apply_update(), Some(Cmd::ApplyUpdate)));
+        assert!(h.on_apply_update().is_none(), "ikinci kez başlamaz");
+        assert!(h.on_play().is_none(), "güncellenirken oyun açılmaz");
+        h.apply(Update::UpdateProgress(0.5));
+        assert_eq!(crate::ui::banner_view(&h).2, 0.5);
+        h.apply(Update::UpdateFailed("imza".into()));
+        let (kind, text, _) = crate::ui::banner_view(&h);
+        assert_eq!(kind, 4);
+        assert!(text.contains("imza"), "{text}");
+        assert!(matches!(h.on_apply_update(), Some(Cmd::ApplyUpdate)), "başarısızdan sonra yeniden denenebilir");
+    }
+
+    #[test]
+    fn rolled_back_shows_notice() {
+        let mut h = home(&["a"]);
+        h.apply(Update::RolledBack("0.4.0".into()));
+        let (kind, text, _) = crate::ui::banner_view(&h);
+        assert_eq!((kind, text.as_str()), (5, "0.4.0 sürümü sorun çıkardı, geri dönüldü"));
+        h.on_dismiss_banner();
+        assert_eq!(crate::ui::banner_view(&h).0, 0);
+        h.apply(Update::Updated("0.5.0".into()));
+        assert_eq!(crate::ui::banner_view(&h).1, "vulu 0.5.0 sürümüne güncellendi");
+    }
+
+    #[test]
+    fn beta_form_roundtrip() {
+        let mut s = Settings::default();
+        assert!(!SettingsForm::from_settings(&s).beta);
+        let f = SettingsForm { beta: true, ..SettingsForm::default() };
+        f.apply_to(&mut s);
+        assert_eq!(s.update_channel.as_deref(), Some("beta"));
+        assert!(SettingsForm::from_settings(&s).beta);
+        SettingsForm { beta: false, ..f }.apply_to(&mut s);
+        assert_eq!(s.update_channel, None);
     }
 }

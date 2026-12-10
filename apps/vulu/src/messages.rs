@@ -66,6 +66,12 @@ pub enum Msg {
     IssueLongPath,
     InstallFailed,
     UninstallFailed,
+    UpdateAvailable,
+    UpdateWaiting,
+    UpdateDownloading,
+    UpdateFailedBanner,
+    RolledBackNotice,
+    UpdatedNotice,
 }
 
 #[cfg(test)]
@@ -107,6 +113,12 @@ pub const ALL: &[Msg] = &[
     Msg::IssueLongPath,
     Msg::InstallFailed,
     Msg::UninstallFailed,
+    Msg::UpdateAvailable,
+    Msg::UpdateWaiting,
+    Msg::UpdateDownloading,
+    Msg::UpdateFailedBanner,
+    Msg::RolledBackNotice,
+    Msg::UpdatedNotice,
 ];
 
 pub fn text(key: Msg, lang: Lang) -> &'static str {
@@ -172,6 +184,12 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         Msg::IssueLongPath => ("Yol çok uzun; Windows sınırına yaklaşıyor.", "The path is very long and close to the Windows limit."),
         Msg::InstallFailed => ("Kurulamadı", "Install failed"),
         Msg::UninstallFailed => ("Kaldırılamadı", "Uninstall failed"),
+        Msg::UpdateAvailable => ("vulu {} sürümü hazır", "vulu {} is ready"),
+        Msg::UpdateWaiting => ("Oyun kapanınca güncellenecek", "Will update when the game closes"),
+        Msg::UpdateDownloading => ("vulu {} indiriliyor", "Downloading vulu {}"),
+        Msg::UpdateFailedBanner => ("Güncellenemedi", "Update failed"),
+        Msg::RolledBackNotice => ("{} sürümü sorun çıkardı, geri dönüldü", "Version {} had a problem, rolled back"),
+        Msg::UpdatedNotice => ("vulu {} sürümüne güncellendi", "vulu was updated to {}"),
     };
     match lang {
         Lang::Tr => tr,

@@ -312,3 +312,12 @@ msgstr "vulu is running. Close it first, then try again."
 
 msgid "vulu'yu kaldır"
 msgstr "Uninstall vulu"
+
+msgid "Güncelle"
+msgstr "Update"
+
+msgid "Güncellemeler"
+msgstr "Updates"
+
+msgid "Beta sürümlerini de al"
+msgstr "Also get beta versions"

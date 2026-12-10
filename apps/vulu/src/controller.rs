@@ -43,7 +43,34 @@ pub enum Cmd {
     OpenLogs,
     /// Çevrimdışıyken yeniden bağlanmayı dene (kayıtlı oturumla).
     Reconnect,
+    /// Daha yeni bir launcher sürümü var mı (açılışta ve 6 saatte bir; yoksa sessiz).
+    CheckUpdate,
+    /// Bulunan sürümü indir, doğrula, yerine koy.
+    ApplyUpdate,
 }
+
+/// Kendini güncelleme bağlamı; yalnız kurulu (Portable olmayan) çalışmada vardır.
+#[derive(Clone)]
+pub struct Updater {
+    pub exe: std::path::PathBuf,
+    /// Çalışan sürüm.
+    pub version: String,
+    /// Besleme adresi (`VULU_UPDATE_FEED`); yoksa varsayılan adresler.
+    pub feed: Option<String>,
+    /// Doğrulama anahtarı; yoksa gömülü yayın anahtarı (testler kendi anahtarını verir).
+    pub key: Option<p256::ecdsa::VerifyingKey>,
+}
+
+impl Updater {
+    /// Kurulu exe için; besleme ortamdan.
+    pub fn for_exe(exe: std::path::PathBuf, version: &str) -> Self {
+        let feed = std::env::var("VULU_UPDATE_FEED").ok().filter(|f| !f.trim().is_empty());
+        Updater { exe, version: version.into(), feed, key: None }
+    }
+}
+
+/// Güncelleme denetim aralığı.
+pub const UPDATE_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
 
 pub type Sink = Arc<dyn Fn(Update) + Send + Sync>;
 
@@ -99,13 +126,32 @@ struct Worker {
     job: Mutex<Option<CancellationToken>>,
     /// settings.json / ui-state.json oku-değiştir-yaz sırası (eşzamanlı yazımlar birbirini ezmesin).
     files: Mutex<()>,
+    /// Kendini güncelleme; Portable çalışmada `None` (hiç denetlenmez).
+    updater: Option<Updater>,
+    /// Son denetimde bulunan sürüm.
+    found: Mutex<Option<vulu_update::fetch::Latest>>,
+    /// İndirme/değiştirme sürüyor (aynı anda tek).
+    applying: Mutex<bool>,
 }
 
 /// İşçiyi başlatır; açılışta kayıtlı oturumla şifresiz giriş dener.
-pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink) -> anyhow::Result<(mpsc::UnboundedSender<Cmd>, Shutdown)> {
+pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink, updater: Option<Updater>) -> anyhow::Result<(mpsc::UnboundedSender<Cmd>, Shutdown)> {
     let net = Net::with_server(ServerConfig::vulu(Some(paths.server_address())))?;
-    let w = Worker::new(paths, net, sink);
+    let w = Worker::new(paths, net, sink, updater);
     let (tx, rx) = mpsc::unbounded_channel::<Cmd>();
+    if w.updater.is_some() {
+        // açılışta bir kez, sonra 6 saatte bir
+        let tx2 = tx.clone();
+        rt.spawn(async move {
+            let mut tick = tokio::time::interval(UPDATE_CHECK_EVERY);
+            loop {
+                tick.tick().await;
+                if tx2.send(Cmd::CheckUpdate).is_err() {
+                    break;
+                }
+            }
+        });
+    }
     let w2 = w.clone();
     rt.spawn(async move {
         // Çökmüş kurulumların yarım instance'ları: yalnız burada, hiçbir komut işlenmeden ve liste ilk gönderilmeden
@@ -141,7 +187,7 @@ impl Shutdown {
 }
 
 impl Worker {
-    fn new(paths: Paths, net: Net, sink: Sink) -> Arc<Self> {
+    fn new(paths: Paths, net: Net, sink: Sink, updater: Option<Updater>) -> Arc<Self> {
         Arc::new(Worker {
             paths,
             net,
@@ -150,6 +196,9 @@ impl Worker {
             online: Mutex::new(true),
             job: Mutex::new(None),
             files: Mutex::new(()),
+            updater,
+            found: Mutex::new(None),
+            applying: Mutex::new(false),
         })
     }
 
@@ -356,6 +405,90 @@ impl Worker {
             }
             Cmd::OpenLogs => open_url(&self.paths.logs().display().to_string()),
             Cmd::Reconnect => self.clone().startup().await,
+            Cmd::CheckUpdate => self.check_update().await,
+            Cmd::ApplyUpdate => self.apply_update().await,
+        }
+    }
+
+    /// En yeni sürümü sorar (kanal ayardan). Daha yeni değilse ya da ağ yoksa sessiz; hata yalnız günlüğe.
+    async fn check_update(&self) {
+        if !*self.applying.lock().unwrap() {
+            self.find_update().await;
+        }
+    }
+
+    async fn find_update(&self) -> Option<vulu_update::fetch::Latest> {
+        let u = self.updater.as_ref()?;
+        let ch = if Settings::load_or_default(&self.paths.settings()).update_channel.as_deref() == Some("beta") {
+            vulu_update::feed::Channel::Beta
+        } else {
+            vulu_update::feed::Channel::Stable
+        };
+        let r = match &u.key {
+            None => vulu_update::fetch::latest(&self.net, ch).await,
+            Some(k) => vulu_update::fetch::latest_in(&self.net, ch, u.feed.as_deref(), k).await,
+        };
+        match r {
+            Ok(Some(l)) if vulu_update::version::is_newer(&l.feed.version, &u.version) => {
+                self.send(Update::UpdateAvailable { version: l.feed.version.clone(), notes: l.feed.notes.clone() });
+                *self.found.lock().unwrap() = Some(l.clone());
+                Some(l)
+            }
+            Ok(_) => None,
+            Err(e) => {
+                tracing::warn!("güncelleme denetlenemedi: {e}");
+                None
+            }
+        }
+    }
+
+    /// İndirir, doğrular, yerine koyar. Başarısızlıkta çalışan exe'ye dokunulmaz; `UpdateFailed` gider.
+    /// Başarıda `UpdateApplied`: yeni sürümü başlatmak arayüzün işi (tek kopya kilidi bırakıldıktan sonra).
+    async fn apply_update(&self) {
+        let Some(u) = self.updater.as_ref() else { return };
+        {
+            let mut a = self.applying.lock().unwrap();
+            if *a {
+                return;
+            }
+            *a = true;
+        }
+        let r = self.download_and_swap(u).await;
+        *self.applying.lock().unwrap() = false;
+        match r {
+            Ok(()) => self.send(Update::UpdateApplied { old: u.version.clone() }),
+            Err(e) => {
+                tracing::warn!("güncelleme uygulanamadı: {e}");
+                self.send(Update::UpdateFailed(e));
+            }
+        }
+    }
+
+    async fn download_and_swap(&self, u: &Updater) -> Result<(), String> {
+        let found = self.found.lock().unwrap().clone();
+        let latest = match found {
+            Some(l) => l,
+            None => self.find_update().await.ok_or_else(|| t(Msg::UpdateFailedBanner).to_string())?,
+        };
+        let staged = vulu_update::swap::stage_path(&u.exe);
+        let sink = self.sink.clone();
+        let last = std::sync::atomic::AtomicU32::new(u32::MAX);
+        let progress = move |done: u64, total: u64| {
+            let pct = (done.saturating_mul(100) / total.max(1)).min(100) as u32;
+            if last.swap(pct, std::sync::atomic::Ordering::Relaxed) != pct {
+                sink(Update::UpdateProgress(pct as f32 / 100.0));
+            }
+        };
+        vulu_update::fetch::download_asset(&self.net, &latest, &staged, &progress).await.map_err(|e| e.to_string())?;
+        let (exe, staged2) = (u.exe.clone(), staged.clone());
+        let applied = tokio::task::spawn_blocking(move || vulu_update::swap::apply(&exe, &staged2)).await;
+        match applied {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => {
+                let _ = std::fs::remove_file(&staged);
+                Err(e.to_string())
+            }
+            Err(e) => Err(e.to_string()),
         }
     }
 
@@ -551,8 +684,187 @@ mod tests {
             cache_path: None,
         })
         .unwrap();
-        let w = Worker::new(Paths::under(dir), net, Arc::new(move |u| g.lock().unwrap().push(u)));
+        let w = Worker::new(Paths::under(dir), net, Arc::new(move |u| g.lock().unwrap().push(u)), None);
         (w, got)
+    }
+
+    // --- kendini güncelleme ---
+
+    use p256::ecdsa::{Signature, SigningKey, signature::Signer};
+    use sha2::{Digest, Sha256};
+
+    fn sign(k: &SigningKey, data: &[u8]) -> String {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let s: Signature = k.sign(data);
+        STANDARD.encode(s.to_bytes())
+    }
+
+    fn feed_json(version: &str, claimed: &[u8]) -> String {
+        format!(
+            r#"{{"version":"{version}","notes":"yenilikler","publishedAt":"2026-12-11","asset":"vulu.bin","sha256":"{}","size":{}}}"#,
+            hex::encode(Sha256::digest(claimed)),
+            claimed.len()
+        )
+    }
+
+    /// Yerel besleme: kararlı `/rs/vulu-linux.json` (+ `.sig`), beta `…-beta.json`, paket `/rs/vulu.bin`.
+    /// `served` paketin gerçekte sunulan baytları, `claimed` beslemede yazan.
+    async fn feed_server(
+        signer: &SigningKey,
+        stable: &str,
+        beta: Option<&str>,
+        served: &'static [u8],
+        claimed: &'static [u8],
+    ) -> vulu_net::testsrv::Server {
+        let sf = feed_json(stable, claimed);
+        let ss = sign(signer, sf.as_bytes());
+        let bf = beta.map(|v| feed_json(v, claimed));
+        let bs = bf.as_ref().map(|f| sign(signer, f.as_bytes()));
+        serve(move |_, p| match p {
+            "/rs/vulu-linux.json" => Reply::json(&sf),
+            "/rs/vulu-linux.json.sig" => Reply::json(&ss),
+            "/rs/vulu-linux-beta.json" if bf.is_some() => Reply::json(bf.as_ref().unwrap()),
+            "/rs/vulu-linux-beta.json.sig" if bs.is_some() => Reply::json(bs.as_ref().unwrap()),
+            "/rs/vulu.bin" => Reply { status: 200, content_type: "application/octet-stream", body: served.to_vec() },
+            _ => Reply::status(404, "{}"),
+        })
+        .await
+    }
+
+    fn updater(dir: &std::path::Path, port: u16, key: &SigningKey, version: &str) -> Updater {
+        let exe = dir.join("kurulu").join(if cfg!(windows) { "vulu.exe" } else { "vulu" });
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "ESKI").unwrap();
+        Updater {
+            exe,
+            version: version.into(),
+            feed: Some(format!("http://127.0.0.1:{port}/rs/vulu-linux.json")),
+            key: Some(*key.verifying_key()),
+        }
+    }
+
+    fn worker_with(dir: &std::path::Path, u: Option<Updater>) -> (Arc<Worker>, Arc<StdMutex<Vec<Update>>>) {
+        let (w, got) = worker(closed_port(), dir);
+        let w = Worker::new(w.paths.clone(), w.net.clone(), w.sink.clone(), u);
+        (w, got)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn update_available_from_local_feed() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&key, "99.0.0", None, b"YENI", b"YENI").await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker_with(dir.path(), Some(updater(dir.path(), srv.port, &key, "0.1.0")));
+        w.clone().handle(Cmd::CheckUpdate).await;
+        let ups = got.lock().unwrap();
+        assert!(
+            ups.iter().any(|u| matches!(u, Update::UpdateAvailable { version, notes } if version == "99.0.0" && notes == "yenilikler")),
+            "{ups:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn same_or_older_version_is_silent() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&key, "0.1.0", None, b"YENI", b"YENI").await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker_with(dir.path(), Some(updater(dir.path(), srv.port, &key, "0.1.0")));
+        w.clone().handle(Cmd::CheckUpdate).await;
+        assert!(got.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn portable_never_checks() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&key, "99.0.0", None, b"YENI", b"YENI").await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker_with(dir.path(), None);
+        w.clone().handle(Cmd::CheckUpdate).await;
+        w.clone().handle(Cmd::ApplyUpdate).await;
+        assert!(got.lock().unwrap().is_empty());
+        assert_eq!(srv.hits(), 0, "kurulu olmayan sürüm ağa hiç çıkmaz");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn beta_channel_follows_setting() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&key, "1.0.0", Some("1.1.0-beta.1"), b"YENI", b"YENI").await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker_with(dir.path(), Some(updater(dir.path(), srv.port, &key, "1.0.0")));
+        w.clone().handle(Cmd::CheckUpdate).await;
+        assert!(got.lock().unwrap().is_empty(), "kararlı kanalda beta görünmez");
+        std::fs::create_dir_all(&w.paths.data).unwrap();
+        std::fs::write(w.paths.settings(), r#"{"updateChannel":"beta"}"#).unwrap();
+        w.clone().handle(Cmd::CheckUpdate).await;
+        let ups = got.lock().unwrap();
+        assert!(ups.iter().any(|u| matches!(u, Update::UpdateAvailable { version, .. } if version == "1.1.0-beta.1")), "{ups:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn apply_downloads_swaps_and_reports() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&key, "99.0.0", None, b"YENI", b"YENI").await;
+        let dir = tempfile::tempdir().unwrap();
+        let up = updater(dir.path(), srv.port, &key, "0.1.0");
+        let exe = up.exe.clone();
+        let (w, got) = worker_with(dir.path(), Some(up));
+        w.clone().handle(Cmd::ApplyUpdate).await; // önce denetim yapılmamış: kendisi bulur
+        let ups = got.lock().unwrap();
+        assert!(ups.iter().any(|u| matches!(u, Update::UpdateApplied { old } if old == "0.1.0")), "{ups:?}");
+        assert!(ups.iter().any(|u| matches!(u, Update::UpdateProgress(_))), "{ups:?}");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "YENI");
+        assert_eq!(std::fs::read_to_string(vulu_update::swap::old_path(&exe)).unwrap(), "ESKI");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn corrupt_download_keeps_current_exe() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        // beslemede "YENI" yazıyor, sunucu başka bayt veriyor
+        let srv = feed_server(&key, "99.0.0", None, b"BOZK", b"YENI").await;
+        let dir = tempfile::tempdir().unwrap();
+        let up = updater(dir.path(), srv.port, &key, "0.1.0");
+        let exe = up.exe.clone();
+        let (w, got) = worker_with(dir.path(), Some(up));
+        w.clone().handle(Cmd::ApplyUpdate).await;
+        let ups = got.lock().unwrap();
+        assert!(ups.iter().any(|u| matches!(u, Update::UpdateFailed(_))), "{ups:?}");
+        assert!(!ups.iter().any(|u| matches!(u, Update::UpdateApplied { .. })));
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "ESKI");
+        assert!(!vulu_update::swap::old_path(&exe).exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn bad_signature_never_applies() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let other = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&other, "99.0.0", None, b"YENI", b"YENI").await;
+        let dir = tempfile::tempdir().unwrap();
+        let up = updater(dir.path(), srv.port, &key, "0.1.0");
+        let exe = up.exe.clone();
+        let (w, got) = worker_with(dir.path(), Some(up));
+        w.clone().handle(Cmd::ApplyUpdate).await;
+        let ups = got.lock().unwrap();
+        assert!(ups.iter().any(|u| matches!(u, Update::UpdateFailed(_))), "{ups:?}");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "ESKI");
+        assert_eq!(srv.seen.lock().unwrap().iter().filter(|s| s.path.ends_with("vulu.bin")).count(), 0, "paket hiç indirilmemeli");
+    }
+
+    #[tokio::test]
+    async fn beta_setting_roundtrip_keeps_unknown_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, _) = worker(closed_port(), dir.path());
+        std::fs::create_dir_all(&w.paths.data).unwrap();
+        std::fs::write(w.paths.settings(), r#"{"theme":"neon","uiScale":1.25}"#).unwrap();
+        let on = SettingsForm { beta: true, ..SettingsForm::default() };
+        w.clone().handle(Cmd::SaveSettings(on.clone())).await;
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(w.paths.settings()).unwrap()).unwrap();
+        assert_eq!(v["updateChannel"], "beta");
+        assert_eq!((v["theme"].as_str(), v["uiScale"].as_f64()), (Some("neon"), Some(1.25)));
+        assert!(SettingsForm::from_settings(&Settings::load(&w.paths.settings()).unwrap()).beta);
+        w.clone().handle(Cmd::SaveSettings(SettingsForm { beta: false, ..on })).await;
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(w.paths.settings()).unwrap()).unwrap();
+        assert!(v.get("updateChannel").is_none(), "kararlıya dönünce alan silinir");
+        assert_eq!(v["theme"], "neon");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -621,6 +933,7 @@ mod tests {
             fullscreen: false,
             language: "en".into(),
             tray: true,
+            beta: false,
         };
         w.clone().handle(Cmd::SaveSettings(form.clone())).await;
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(w.paths.settings()).unwrap()).unwrap();
