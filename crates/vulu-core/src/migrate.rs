@@ -196,9 +196,10 @@ pub fn run(steps: &[Step], dst: &Paths, has_session: &mut dyn FnMut() -> bool) -
             Step::MoveDir { from, to } | Step::MoveFile { from, to } => {
                 // kopya yerleşmiş, kaynağı silmek kalmıştı; "staging" niyeti varsa hedef ancak kaynakla
                 // aynı büyüklükteyse bizimdir
-                let ours = journal.copied.contains(&key)
-                    || (journal.staging.contains(&key) && (!exists(from) || tree_size(from)? == tree_size(to)?));
-                if ours && exists(to) {
+                let ours = exists(to)
+                    && (journal.copied.contains(&key)
+                        || (journal.staging.contains(&key) && (!exists(from) || tree_size(from)? == tree_size(to)?)));
+                if ours {
                     append_journal(&jpath, "copied", &key)?;
                     remove_any(from)?;
                     append_journal(&jpath, "done", &key)?;
@@ -242,6 +243,10 @@ fn relocate(from: &Path, to: &Path, force_copy: bool, mark: &mut dyn FnMut(&str)
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
     }
+    let mut staging = to.as_os_str().to_owned();
+    staging.push(".migrating");
+    let staging = PathBuf::from(staging);
+    remove_any(&staging)?; // yarım kalmış önceki kopya (rename yolunda da artık kalmasın)
     if !force_copy {
         match std::fs::rename(from, to) {
             Ok(()) => return Ok(()),
@@ -249,10 +254,6 @@ fn relocate(from: &Path, to: &Path, force_copy: bool, mark: &mut dyn FnMut(&str)
             Err(e) => return Err(Error::io(from, e)),
         }
     }
-    let mut staging = to.as_os_str().to_owned();
-    staging.push(".migrating");
-    let staging = PathBuf::from(staging);
-    remove_any(&staging)?; // yarım kalmış önceki kopya
     copy_tree(from, &staging)?;
     let (a, b) = (tree_size(from)?, tree_size(&staging)?);
     if a != b {
@@ -594,5 +595,21 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let src = Source { data: t.path().join("yok"), game: t.path().join("yok") };
         assert!(plan(&src, &Paths::under(&t.path().join("d"))).is_err());
+    }
+
+    #[test]
+    fn staging_intent_without_target_is_redone() {
+        let (_t, src, dst) = fixture();
+        let steps = plan(&src, &dst).unwrap();
+        let st = steps.iter().find(|s| matches!(s, Step::MoveDir { from, .. } if from.ends_with("java"))).unwrap().clone();
+        let Step::MoveDir { from, to } = st.clone() else { panic!() };
+        // "staging" yazıldı, rename'den önce çöktü: hedef yok, yarım .migrating artığı var
+        put(&dst.data.join("java.migrating/yarim"), "y");
+        put(&dst.data.join("migrate.journal"), &format!("staging\t{}\n", step_key(&st)));
+        run(&steps, &dst, &mut no_session()).unwrap();
+        assert!(!from.exists());
+        assert!(to.join("17/bin/java").is_file());
+        assert!(!to.join("yarim").exists());
+        assert!(!dst.data.join("java.migrating").exists());
     }
 }
