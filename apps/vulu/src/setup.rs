@@ -268,7 +268,20 @@ pub fn run_uninstall(exe: &Path, paths: &Paths) -> anyhow::Result<()> {
         slint::CloseRequestResponse::HideWindow
     });
     ui.show()?;
+    // Deneme (yalnız VULU_DEV_AUTO_UNINSTALL ile derlenen yapı): tıklama aracı olmayan ortamda kaldırmayı kendisi yapar;
+    // VULU_DEV_UNINSTALL_DATA=1 çalışma zamanında "verilerimi de sil" kutusunu işaretler.
+    let auto = option_env!("VULU_DEV_AUTO_UNINSTALL").is_some().then(slint::Timer::default);
+    if let Some(t) = &auto {
+        let w = ui.as_weak();
+        t.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(1500), move || {
+            if let Some(ui) = w.upgrade() {
+                ui.set_delete_data(std::env::var_os("VULU_DEV_UNINSTALL_DATA").is_some());
+                ui.invoke_uninstall();
+            }
+        });
+    }
     slint::run_event_loop_until_quit()?;
+    drop(auto);
     drop(guard);
     Ok(())
 }

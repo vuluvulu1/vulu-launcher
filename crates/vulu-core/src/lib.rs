@@ -13,8 +13,12 @@ pub mod ui_state;
 pub use instances::{InstanceMeta, InstanceStore};
 pub use paths::Paths;
 
-/// Uygulama sürümü (workspace sürümü).
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Uygulama sürümü: derlemede `VULU_VERSION` verilmişse o (yayın aracı `publish-release.sh`), yoksa workspace sürümü.
+/// Çalışan sürümün tek kaynağı: kurulum penceresi, güncelleme denetimi ve `install.json` bunu kullanır.
+pub const VERSION: &str = match option_env!("VULU_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => env!("CARGO_PKG_VERSION"),
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

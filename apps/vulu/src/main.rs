@@ -68,7 +68,13 @@ fn main() -> anyhow::Result<()> {
             // kopya aşağıda "göster" deyip çıkar.
             let other_running = Paths::dev().is_some_and(|p| single::another_running(&p.data));
             if installed && !other_running {
-                match vulu_update::swap::on_start(&exe, vulu_core::VERSION) {
+                let state = vulu_update::swap::on_start(&exe, vulu_core::VERSION);
+                // Deneme (yalnız VULU_DEV_CRASH_BUILD ile derlenen yapı): geri dönüş yolunu sınamak için açılır açılmaz çöker.
+                // Geri dönülen önceki sürüm bu yapı değildir; ortamı miras alsa bile etkilenmez (derleme zamanı bayrağı).
+                if option_env!("VULU_DEV_CRASH_BUILD").is_some() && !matches!(state, vulu_update::swap::StartState::RolledBack { .. }) {
+                    anyhow::bail!("VULU_DEV_CRASH_BUILD: açılışta çökme denemesi");
+                }
+                match state {
                     vulu_update::swap::StartState::RolledBack { from } => {
                         return restart_with(&exe, "--rolled-back", &from).inspect_err(|e| {
                             tracing::error!("eski sürüm yeniden başlatılamadı: {e}");
@@ -233,8 +239,23 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 }
             });
             HOME.with(|h| {
+                let offered = matches!(&u, Update::UpdateAvailable { .. });
                 h.borrow_mut().apply(u);
                 quit_if_restart_due();
+                // Deneme (yalnız VULU_DEV_AUTO_UPDATE ile derlenen yapı): sunulan güncellemeyi, şerit görülebilsin diye
+                // birkaç sn sonra kendisi uygular (tıklama aracı olmayan ortamda uçtan uca deneme).
+                if offered && option_env!("VULU_DEV_AUTO_UPDATE").is_some() {
+                    let (w2, tx2) = (w.clone(), tx.clone());
+                    slint::Timer::single_shot(Duration::from_secs(4), move || {
+                        let cmd = HOME.with(|h| h.borrow_mut().on_apply_update());
+                        if let (Some(c), Some(tx)) = (cmd, tx2.get()) {
+                            let _ = tx.send(c);
+                        }
+                        if let Some(ui) = w2.upgrade() {
+                            HOME.with(|h| ui::render(&ui, &h.borrow()));
+                        }
+                    });
+                }
                 // bekleyen güncelleme: oyun ya da kurulum bitti
                 let deferred = h.borrow_mut().take_deferred_update();
                 if let (Some(c), Some(tx)) = (deferred, tx.get()) {
@@ -248,7 +269,8 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                     ui.invoke_open_modal(m);
                 }
                 // Geliştirme: VULU_DEV_CLOSE=1 → liste gelince bir kez kapatma isteği (tepsi denemesi)
-                if !h.borrow().instances.is_empty()
+                // (VULU_DEV_CLOSE_EMPTY=1: paketsiz kurulumda da; güncelleme denemesinde çıkış yolunu sınamak için)
+                if (!h.borrow().instances.is_empty() || std::env::var_os("VULU_DEV_CLOSE_EMPTY").is_some())
                     && std::env::var_os("VULU_DEV_CLOSE").is_some()
                     && !DEV_CLOSED.with(|c| c.replace(true))
                 {
