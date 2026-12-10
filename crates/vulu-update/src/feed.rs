@@ -13,7 +13,8 @@ pub struct Feed {
     pub size: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Channel {
     Stable,
     Beta,
@@ -28,7 +29,11 @@ pub enum Os {
 impl Os {
     /// Çalışan işletim sistemi.
     pub fn current() -> Os {
-        if cfg!(windows) { Os::Windows } else { Os::Linux }
+        if cfg!(windows) {
+            Os::Windows
+        } else {
+            Os::Linux
+        }
     }
 }
 

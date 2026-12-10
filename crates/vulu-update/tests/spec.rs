@@ -33,7 +33,10 @@ fn feed_names() {
     assert_eq!(feed_name(Os::Linux, Channel::Beta), "vulu-linux-beta.json");
     assert_eq!(feed_name(Os::Windows, Channel::Stable), "vulu-windows.json");
     assert_eq!(feed_name(Os::Linux, Channel::Stable), "vulu-linux.json");
-    assert_eq!(feed_name(Os::Windows, Channel::Beta), "vulu-windows-beta.json");
+    assert_eq!(
+        feed_name(Os::Windows, Channel::Beta),
+        "vulu-windows-beta.json"
+    );
 }
 
 #[test]

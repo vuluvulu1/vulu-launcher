@@ -154,7 +154,9 @@ mod tests {
         assert_eq!(on_start(&exe, "2.0.0"), StartState::PendingHealth);
         assert_eq!(
             on_start(&exe, "2.0.0"),
-            StartState::RolledBack { from: "2.0.0".into() }
+            StartState::RolledBack {
+                from: "2.0.0".into()
+            }
         );
         assert_eq!(read(&exe), "V1");
         assert_eq!(on_start(&exe, "1.0.0"), StartState::Normal);

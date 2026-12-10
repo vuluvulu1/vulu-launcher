@@ -38,7 +38,10 @@ pub fn feed_urls_from(env: Option<&str>, ch: Channel) -> Vec<String> {
         };
     }
     let name = feed_name(Os::current(), ch);
-    vec![format!("{SITE}/{name}"), format!("{GITHUB}/releases/latest/download/{name}")]
+    vec![
+        format!("{SITE}/{name}"),
+        format!("{GITHUB}/releases/latest/download/{name}"),
+    ]
 }
 
 /// Besleme adresine göre paket adresi: mutlak ise olduğu gibi, değilse beslemenin klasörüne göre.
@@ -49,7 +52,9 @@ fn resolve(feed_url: &str, asset: &str) -> String {
     let base = feed_url.split(['?', '#']).next().unwrap_or(feed_url);
     if let Some(rest) = asset.strip_prefix('/') {
         let scheme_end = base.find("://").map_or(0, |i| i + 3);
-        let host_end = base[scheme_end..].find('/').map_or(base.len(), |i| i + scheme_end);
+        let host_end = base[scheme_end..]
+            .find('/')
+            .map_or(base.len(), |i| i + scheme_end);
         return format!("{}/{rest}", &base[..host_end]);
     }
     let dir_end = base.rfind('/').map_or(base.len(), |i| i + 1);
@@ -64,7 +69,11 @@ enum Source {
 }
 
 fn http_err(status: u16, url: &str) -> Error {
-    Error::Net(vulu_net::Error::Api { status, message: format!("sunucu hatası ({status}): {url}"), code: None })
+    Error::Net(vulu_net::Error::Api {
+        status,
+        message: format!("sunucu hatası ({status}): {url}"),
+        code: None,
+    })
 }
 
 /// Beslemeyi ham bayt olarak indirir, imzasını doğrular, ancak sonra ayrıştırır.
@@ -83,31 +92,53 @@ async fn fetch_one(net: &Net, url: &str, key: &VerifyingKey) -> UResult<Source> 
     let resp = net.send(Request::get(&sig_url)).await?;
     let status = resp.status();
     if status.as_u16() == 404 {
-        return Err(Error::Signature("güncelleme imzası bulunamadı; güvenlik için kurulmadı".into()));
+        return Err(Error::Signature(
+            "güncelleme imzası bulunamadı; güvenlik için kurulmadı".into(),
+        ));
     }
     if !status.is_success() {
         return Err(http_err(status.as_u16(), &sig_url));
     }
     let sig = resp.text().await.map_err(vulu_net::Error::from)?;
     if !crate::verify::verify_with(key, &data, &sig) {
-        return Err(Error::Signature("güncellemenin imzası geçersiz; dosyalar değiştirilmiş olabilir".into()));
+        return Err(Error::Signature(
+            "güncellemenin imzası geçersiz; dosyalar değiştirilmiş olabilir".into(),
+        ));
     }
 
-    let feed: Feed = serde_json::from_slice(&data).map_err(|e| Error::Missing(format!("besleme okunamadı: {e}")))?;
-    if feed.version.trim().is_empty() || feed.sha256.trim().is_empty() || feed.asset.trim().is_empty() {
+    let feed: Feed = serde_json::from_slice(&data)
+        .map_err(|e| Error::Missing(format!("besleme okunamadı: {e}")))?;
+    if feed.version.trim().is_empty()
+        || feed.sha256.trim().is_empty()
+        || feed.asset.trim().is_empty()
+    {
         return Err(Error::Missing("besleme eksik bilgi içeriyor".into()));
     }
-    Ok(Source::Found(Latest { feed, asset_urls: Vec::new(), from_mirror: false }))
+    Ok(Source::Found(Latest {
+        feed,
+        asset_urls: Vec::new(),
+        from_mirror: false,
+    }))
 }
 
 /// Bir kanalın adreslerini sırayla dener; ilk doğrulanan kazanır.
-async fn channel_latest(net: &Net, ch: Channel, env: Option<&str>, key: &VerifyingKey) -> UResult<Option<Latest>> {
+async fn channel_latest(
+    net: &Net,
+    ch: Channel,
+    env: Option<&str>,
+    key: &VerifyingKey,
+) -> UResult<Option<Latest>> {
     let production = env.map(str::trim).is_none_or(str::is_empty);
     latest_from_urls(net, &feed_urls_from(env, ch), production, key).await
 }
 
 /// Verilen adresleri sırayla dener (`production`: GitHub paket yedeği eklenir).
-async fn latest_from_urls(net: &Net, urls: &[String], production: bool, key: &VerifyingKey) -> UResult<Option<Latest>> {
+async fn latest_from_urls(
+    net: &Net,
+    urls: &[String],
+    production: bool,
+    key: &VerifyingKey,
+) -> UResult<Option<Latest>> {
     // İmza hatası ağ hatasından önemlidir: kullanıcıya o söylenir.
     let mut sig_err = None;
     let mut net_err = None;
@@ -116,7 +147,10 @@ async fn latest_from_urls(net: &Net, urls: &[String], production: bool, key: &Ve
             Ok(Source::Found(mut l)) => {
                 let mut assets = vec![resolve(url, &l.feed.asset)];
                 if production {
-                    assets.push(format!("{GITHUB}/releases/download/v{}/{}", l.feed.version, l.feed.asset));
+                    assets.push(format!(
+                        "{GITHUB}/releases/download/v{}/{}",
+                        l.feed.version, l.feed.asset
+                    ));
                 }
                 assets.dedup();
                 l.asset_urls = assets;
@@ -136,7 +170,8 @@ async fn latest_from_urls(net: &Net, urls: &[String], production: bool, key: &Ve
 
 /// Kanalın en yeni doğrulanmış beslemesi; hiçbir kaynakta yayınlanmamışsa `None`.
 pub async fn latest(net: &Net, ch: Channel) -> UResult<Option<Latest>> {
-    let key = crate::verify::embedded_key().ok_or_else(|| Error::Signature("gömülü anahtar okunamadı".into()))?;
+    let key = crate::verify::embedded_key()
+        .ok_or_else(|| Error::Signature("gömülü anahtar okunamadı".into()))?;
     latest_with(net, ch, &key).await
 }
 
@@ -147,14 +182,23 @@ pub async fn latest_with(net: &Net, ch: Channel, key: &VerifyingKey) -> UResult<
 }
 
 /// `latest_with`, ortam değeri de verilerek. Beta kanalında kararlı ve beta beslemesinden yenisi döner.
-pub async fn latest_in(net: &Net, ch: Channel, env: Option<&str>, key: &VerifyingKey) -> UResult<Option<Latest>> {
+pub async fn latest_in(
+    net: &Net,
+    ch: Channel,
+    env: Option<&str>,
+    key: &VerifyingKey,
+) -> UResult<Option<Latest>> {
     let stable = channel_latest(net, Channel::Stable, env, key).await;
     if ch == Channel::Stable {
         return stable;
     }
     let beta = channel_latest(net, Channel::Beta, env, key).await;
     match (stable, beta) {
-        (Ok(Some(s)), Ok(Some(b))) => Ok(Some(if is_newer(&b.feed.version, &s.feed.version) { b } else { s })),
+        (Ok(Some(s)), Ok(Some(b))) => Ok(Some(if is_newer(&b.feed.version, &s.feed.version) {
+            b
+        } else {
+            s
+        })),
         (Ok(Some(l)), _) | (_, Ok(Some(l))) => Ok(Some(l)),
         (Ok(None), Ok(None)) => Ok(None),
         (Err(e @ Error::Signature(_)), _) | (_, Err(e @ Error::Signature(_))) => Err(e),
@@ -189,7 +233,8 @@ async fn download_one(
     }
     file.flush().await?;
     drop(file);
-    if done != feed.size || !hex::encode(hasher.finalize()).eq_ignore_ascii_case(feed.sha256.trim()) {
+    if done != feed.size || !hex::encode(hasher.finalize()).eq_ignore_ascii_case(feed.sha256.trim())
+    {
         return Err(Error::Hash);
     }
     Ok(())
@@ -256,7 +301,11 @@ mod tests {
     }
 
     fn reply_bytes(body: Vec<u8>) -> Reply {
-        Reply { status: 200, content_type: "application/octet-stream", body }
+        Reply {
+            status: 200,
+            content_type: "application/octet-stream",
+            body,
+        }
     }
 
     #[tokio::test]
@@ -272,10 +321,16 @@ mod tests {
         .await;
         let net = Net::new().unwrap();
         let url = format!("http://127.0.0.1:{}/rs/feed.json", srv.port);
-        let l = latest_in(&net, Channel::Stable, Some(&url), k.verifying_key()).await.unwrap().unwrap();
+        let l = latest_in(&net, Channel::Stable, Some(&url), k.verifying_key())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(l.feed.version, "1.2.0");
         assert!(!l.from_mirror);
-        assert_eq!(l.asset_urls, vec![format!("http://127.0.0.1:{}/rs/vulu.bin", srv.port)]);
+        assert_eq!(
+            l.asset_urls,
+            vec![format!("http://127.0.0.1:{}/rs/vulu.bin", srv.port)]
+        );
     }
 
     #[tokio::test]
@@ -293,7 +348,9 @@ mod tests {
         .await;
         let net = Net::new().unwrap();
         let url = format!("http://127.0.0.1:{}/rs/feed.json", srv.port);
-        let e = latest_in(&net, Channel::Stable, Some(&url), k.verifying_key()).await.unwrap_err();
+        let e = latest_in(&net, Channel::Stable, Some(&url), k.verifying_key())
+            .await
+            .unwrap_err();
         assert!(matches!(e, Error::Signature(_)), "{e:?}");
     }
 
@@ -319,7 +376,10 @@ mod tests {
         let good = feed_server(&k, "1.2.0").await;
         let net = Net::new().unwrap();
         let urls = [u(bad.port), u(good.port)];
-        let l = latest_from_urls(&net, &urls, false, k.verifying_key()).await.unwrap().unwrap();
+        let l = latest_from_urls(&net, &urls, false, k.verifying_key())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(l.feed.version, "1.2.0");
         assert!(l.from_mirror);
     }
@@ -330,7 +390,10 @@ mod tests {
         let good = feed_server(&k, "1.2.0").await;
         let net = Net::new().unwrap();
         let urls = ["http://127.0.0.1:1/rs/feed.json".to_string(), u(good.port)];
-        let l = latest_from_urls(&net, &urls, false, k.verifying_key()).await.unwrap().unwrap();
+        let l = latest_from_urls(&net, &urls, false, k.verifying_key())
+            .await
+            .unwrap()
+            .unwrap();
         assert!(l.from_mirror);
     }
 
@@ -341,7 +404,9 @@ mod tests {
         let b = feed_server(&other, "1.0.0").await;
         let net = Net::new().unwrap();
         let urls = [u(a.port), u(b.port)];
-        let e = latest_from_urls(&net, &urls, false, k.verifying_key()).await.unwrap_err();
+        let e = latest_from_urls(&net, &urls, false, k.verifying_key())
+            .await
+            .unwrap_err();
         assert!(matches!(e, Error::Signature(_)), "{e:?}");
     }
 
@@ -352,8 +417,14 @@ mod tests {
         let b = feed_server(&other, "1.0.0").await;
         let net = Net::new().unwrap();
         // ilk kaynak ağ hatası olsa da imza hatası öncelikli
-        let urls = ["http://127.0.0.1:1/rs/feed.json".to_string(), u(a.port), u(b.port)];
-        let e = latest_from_urls(&net, &urls, false, k.verifying_key()).await.unwrap_err();
+        let urls = [
+            "http://127.0.0.1:1/rs/feed.json".to_string(),
+            u(a.port),
+            u(b.port),
+        ];
+        let e = latest_from_urls(&net, &urls, false, k.verifying_key())
+            .await
+            .unwrap_err();
         assert!(matches!(e, Error::Signature(_)), "{e:?}");
     }
 
@@ -364,9 +435,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("vulu.bin");
         let seen = std::sync::atomic::AtomicU64::new(0);
-        let e = download_asset(&net, &latest_for(srv.port, feed_of(&[1u8; 10])), &dest, &|d, _| {
-            seen.fetch_max(d, std::sync::atomic::Ordering::SeqCst);
-        })
+        let e = download_asset(
+            &net,
+            &latest_for(srv.port, feed_of(&[1u8; 10])),
+            &dest,
+            &|d, _| {
+                seen.fetch_max(d, std::sync::atomic::Ordering::SeqCst);
+            },
+        )
         .await
         .unwrap_err();
         assert!(matches!(e, Error::Hash), "{e:?}");
@@ -386,7 +462,9 @@ mod tests {
         .await;
         let net = Net::new().unwrap();
         let url = format!("http://127.0.0.1:{}/rs/feed.json", srv.port);
-        let e = latest_in(&net, Channel::Stable, Some(&url), k.verifying_key()).await.unwrap_err();
+        let e = latest_in(&net, Channel::Stable, Some(&url), k.verifying_key())
+            .await
+            .unwrap_err();
         assert!(matches!(e, Error::Signature(_)), "{e:?}");
     }
 
@@ -396,7 +474,12 @@ mod tests {
         let srv = serve(|_, _| Reply::status(404, "{}")).await;
         let net = Net::new().unwrap();
         let url = format!("http://127.0.0.1:{}/rs/feed.json", srv.port);
-        assert!(latest_in(&net, Channel::Stable, Some(&url), k.verifying_key()).await.unwrap().is_none());
+        assert!(
+            latest_in(&net, Channel::Stable, Some(&url), k.verifying_key())
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -404,16 +487,24 @@ mod tests {
         let k = key();
         let net = Net::new().unwrap();
         // dinlenmeyen kapı
-        let e = latest_in(&net, Channel::Stable, Some("http://127.0.0.1:1/rs/feed.json"), k.verifying_key())
-            .await
-            .unwrap_err();
+        let e = latest_in(
+            &net,
+            Channel::Stable,
+            Some("http://127.0.0.1:1/rs/feed.json"),
+            k.verifying_key(),
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(e, Error::Net(_)), "{e:?}");
     }
 
     #[tokio::test]
     async fn beta_channel_takes_newer_of_both() {
         let k = key();
-        for (stable, beta, want) in [("1.0.0", "1.1.0-beta.1", "1.1.0-beta.1"), ("1.2.0", "1.1.0-beta.1", "1.2.0")] {
+        for (stable, beta, want) in [
+            ("1.0.0", "1.1.0-beta.1", "1.1.0-beta.1"),
+            ("1.2.0", "1.1.0-beta.1", "1.2.0"),
+        ] {
             let (fs, fb) = (feed_json(stable, b"a"), feed_json(beta, b"a"));
             let (ss, sb) = (sign(&k, fs.as_bytes()), sign(&k, fb.as_bytes()));
             let srv = serve(move |_, p| match p {
@@ -426,7 +517,10 @@ mod tests {
             .await;
             let net = Net::new().unwrap();
             let url = format!("http://127.0.0.1:{}/rs/feed.json", srv.port);
-            let l = latest_in(&net, Channel::Beta, Some(&url), k.verifying_key()).await.unwrap().unwrap();
+            let l = latest_in(&net, Channel::Beta, Some(&url), k.verifying_key())
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(l.feed.version, want);
         }
     }
@@ -436,14 +530,26 @@ mod tests {
         let p = feed_urls_from(None, Channel::Stable);
         assert_eq!(p.len(), 2);
         assert!(p[0].starts_with("https://vuluvulu.com.tr/releases/rs/vulu-"));
-        assert!(p[1].starts_with("https://github.com/vuluvulu1/vulu-launcher/releases/latest/download/vulu-"));
+        assert!(p[1].starts_with(
+            "https://github.com/vuluvulu1/vulu-launcher/releases/latest/download/vulu-"
+        ));
         assert!(feed_urls_from(None, Channel::Beta)[0].ends_with("-beta.json"));
-        assert_eq!(feed_urls_from(Some("http://h/x/f.json"), Channel::Stable), vec!["http://h/x/f.json"]);
-        assert_eq!(feed_urls_from(Some("http://h/x/f.json"), Channel::Beta), vec!["http://h/x/f-beta.json"]);
+        assert_eq!(
+            feed_urls_from(Some("http://h/x/f.json"), Channel::Stable),
+            vec!["http://h/x/f.json"]
+        );
+        assert_eq!(
+            feed_urls_from(Some("http://h/x/f.json"), Channel::Beta),
+            vec!["http://h/x/f-beta.json"]
+        );
     }
 
     fn latest_for(port: u16, f: Feed) -> Latest {
-        Latest { feed: f, asset_urls: vec![format!("http://127.0.0.1:{port}/vulu.bin")], from_mirror: false }
+        Latest {
+            feed: f,
+            asset_urls: vec![format!("http://127.0.0.1:{port}/vulu.bin")],
+            from_mirror: false,
+        }
     }
 
     fn feed_of(asset: &[u8]) -> Feed {
@@ -459,10 +565,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("vulu.bin");
         let last = std::sync::atomic::AtomicU64::new(0);
-        download_asset(&net, &latest_for(srv.port, feed_of(&data)), &dest, &|d, t| {
-            assert_eq!(t, 100_000);
-            last.store(d, std::sync::atomic::Ordering::SeqCst);
-        })
+        download_asset(
+            &net,
+            &latest_for(srv.port, feed_of(&data)),
+            &dest,
+            &|d, t| {
+                assert_eq!(t, 100_000);
+                last.store(d, std::sync::atomic::Ordering::SeqCst);
+            },
+        )
         .await
         .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), data);
@@ -477,9 +588,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("vulu.bin");
         // aynı boyut, farklı içerik
-        let e = download_asset(&net, &latest_for(srv.port, feed_of(&[2u8; 10])), &dest, &|_, _| {})
-            .await
-            .unwrap_err();
+        let e = download_asset(
+            &net,
+            &latest_for(srv.port, feed_of(&[2u8; 10])),
+            &dest,
+            &|_, _| {},
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(e, Error::Hash), "{e:?}");
         assert!(!dest.exists());
         assert!(!dir.path().join("vulu.bin.part").exists());
@@ -489,12 +605,22 @@ mod tests {
     async fn download_falls_back_to_next_url() {
         let data = vec![5u8; 50];
         let d2 = data.clone();
-        let srv = serve(move |_, p| if p == "/bad" { reply_bytes(vec![9u8; 50]) } else { reply_bytes(d2.clone()) }).await;
+        let srv = serve(move |_, p| {
+            if p == "/bad" {
+                reply_bytes(vec![9u8; 50])
+            } else {
+                reply_bytes(d2.clone())
+            }
+        })
+        .await;
         let net = Net::new().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("vulu.bin");
         let mut l = latest_for(srv.port, feed_of(&data));
-        l.asset_urls = vec![format!("http://127.0.0.1:{}/bad", srv.port), format!("http://127.0.0.1:{}/good", srv.port)];
+        l.asset_urls = vec![
+            format!("http://127.0.0.1:{}/bad", srv.port),
+            format!("http://127.0.0.1:{}/good", srv.port),
+        ];
         download_asset(&net, &l, &dest, &|_, _| {}).await.unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), data);
     }

@@ -6532,6 +6532,7 @@ version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "hex",
+ "libc",
  "p256",
  "rand_core",
  "serde",
@@ -6541,6 +6542,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "vulu-net",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

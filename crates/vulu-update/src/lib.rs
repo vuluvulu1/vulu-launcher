@@ -1,6 +1,8 @@
 //! vulu-update — sürüm beslemesi, sürüm karşılaştırma ve imza doğrulama.
 pub mod feed;
 pub mod fetch;
+pub mod install;
+pub mod place;
 pub mod swap;
 pub mod verify;
 pub mod version;
