@@ -1,8 +1,10 @@
 //! Uygulama kipleri: tek dosya hem launcher hem kurucu hem kaldırıcıdır.
 
 use std::path::{Component, Path, PathBuf};
+#[cfg(windows)]
 use std::time::Duration;
 
+use vulu_core::Paths;
 use vulu_update::install::installed_dir;
 
 /// Açılışta seçilen kip.
@@ -17,11 +19,14 @@ pub enum Mode {
     Portable,
 }
 
-/// `--finish-uninstall <klasör> [--delete-data <klasör>]`: Windows'ta kaldırıcının geçici kopyası klasörü siler.
+/// `--finish-uninstall <klasör> [--delete-data] [--parent-pid <n>]`: Windows'ta kaldırıcının geçici kopyası klasörü siler.
+/// Hiçbir yol komut satırından silme hedefi olarak alınmaz: veri klasörü `Paths`'ten yeniden hesaplanır.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct FinishUninstall {
     pub dir: PathBuf,
-    pub data: Option<PathBuf>,
+    pub delete_data: bool,
+    pub parent_pid: Option<u32>,
 }
 
 /// exe bir cargo `target/debug|release` klasörü içinde mi (`cargo run`, `cargo test`).
@@ -58,32 +63,97 @@ pub fn decide_with(args: &[String], exe: &Path, dev: bool) -> Mode {
 }
 
 /// `--finish-uninstall` bayrağı varsa çözülür.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn parse_finish_uninstall(args: &[String]) -> Option<FinishUninstall> {
     let i = args.iter().position(|a| a == "--finish-uninstall")?;
     let dir = PathBuf::from(args.get(i + 1)?);
-    let data = args.iter().position(|a| a == "--delete-data").and_then(|j| args.get(j + 1)).map(PathBuf::from);
-    Some(FinishUninstall { dir, data })
+    let parent_pid = args.iter().position(|a| a == "--parent-pid").and_then(|j| args.get(j + 1)).and_then(|v| v.parse().ok());
+    Some(FinishUninstall { dir, delete_data: args.iter().any(|a| a == "--delete-data"), parent_pid })
 }
 
-/// Kaldırmayı bitirir: asıl kaldırıcının kapanması beklenir, sonra klasör (ve istenirse veri) silinir.
-pub fn run_finish_uninstall(f: &FinishUninstall) -> anyhow::Result<()> {
-    std::thread::sleep(Duration::from_secs(2));
+/// Silme yalnız gerçek bir vulu kurulumu için: `dir` içinde `install.json` olmalı.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn validate_finish(f: &FinishUninstall) -> Result<&Path, String> {
+    if f.dir.join("install.json").is_file() {
+        Ok(&f.dir)
+    } else {
+        Err(format!("vulu kurulumu değil (install.json yok): {}", f.dir.display()))
+    }
+}
+
+/// Silinecek veri klasörü: yalnız bayrak varsa ve yol her zaman `Paths`'ten (komut satırından asla).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn finish_data_path(f: &FinishUninstall, paths: &Paths) -> Option<PathBuf> {
+    f.delete_data.then(|| paths.data.clone())
+}
+
+/// Kaldırmayı bitirir (Windows, asıl kaldırıcının geçici kopyası): kurulum doğrulanır, asıl süreç kapanana dek
+/// beklenir, silme birkaç kez denenir (dosyalar önce, kayıt en son; başarısızlıkta kayıt yerinde kalır), sonunda
+/// bu geçici kopya kendini sildirir.
+#[cfg(windows)]
+pub fn run_finish_uninstall(f: &FinishUninstall, paths: &Paths) -> anyhow::Result<()> {
+    let dir = validate_finish(f).map_err(anyhow::Error::msg)?;
+    if let Some(pid) = f.parent_pid {
+        wait_for_exit(pid, Duration::from_secs(30));
+    }
+    let data = finish_data_path(f, paths);
     let integ = crate::setup::integration();
-    vulu_update::install::uninstall(&f.dir, f.data.as_deref(), integ.as_ref())?;
-    Ok(())
+    let mut last = None;
+    for _ in 0..10 {
+        match vulu_update::install::uninstall(dir, data.as_deref(), integ.as_ref()) {
+            Ok(()) => {
+                last = None;
+                break;
+            }
+            Err(e) => {
+                last = Some(e);
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
+    delete_self_later();
+    last.map_or(Ok(()), |e| Err(e.into()))
+}
+
+/// Süreç bitene kadar (en çok `timeout`) bekler.
+#[cfg(windows)]
+fn wait_for_exit(pid: u32, timeout: Duration) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    // SAFETY: tutamak yalnız bu blokta açılıp kapatılır; geçersiz pid'de OpenProcess null döner.
+    unsafe {
+        let h = OpenProcess(SYNCHRONIZE, 0, pid);
+        if !h.is_null() {
+            WaitForSingleObject(h, timeout.as_millis() as u32);
+            CloseHandle(h);
+        }
+    }
+}
+
+/// Çalışan geçici kopya kendini silemez: biz çıkınca silecek gizli bir `cmd` başlatılır.
+#[cfg(windows)]
+fn delete_self_later() {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let Ok(me) = std::env::current_exe() else { return };
+    let _ = std::process::Command::new("cmd")
+        .raw_arg(format!("/c ping -n 3 127.0.0.1 >nul & del /f /q \"{}\"", me.display()))
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
 }
 
 /// Windows: çalışan exe kendini silemez; `%TEMP%`'e kopyalanıp `--finish-uninstall` ile başlatılır.
 #[cfg(windows)]
-pub fn spawn_finish_uninstall(exe: &Path, dir: &Path, data: Option<&Path>) -> std::io::Result<()> {
+pub fn spawn_finish_uninstall(exe: &Path, dir: &Path, delete_data: bool) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     let copy = std::env::temp_dir().join(format!("vulu-kaldir-{}.exe", std::process::id()));
     std::fs::copy(exe, &copy)?;
     let mut cmd = std::process::Command::new(&copy);
-    cmd.arg("--finish-uninstall").arg(dir);
-    if let Some(d) = data {
-        cmd.arg("--delete-data").arg(d);
+    cmd.arg("--finish-uninstall").arg(dir).arg("--parent-pid").arg(std::process::id().to_string());
+    if delete_data {
+        cmd.arg("--delete-data");
     }
     cmd.creation_flags(DETACHED_PROCESS).spawn().map(|_| ())
 }
@@ -136,11 +206,35 @@ mod tests {
         assert_eq!(parse_finish_uninstall(&a(&["--finish-uninstall"])), None);
         assert_eq!(
             parse_finish_uninstall(&a(&["--finish-uninstall", "C:\\vulu"])),
-            Some(FinishUninstall { dir: "C:\\vulu".into(), data: None })
+            Some(FinishUninstall { dir: "C:\\vulu".into(), delete_data: false, parent_pid: None })
         );
+        // --delete-data bayraktır; arkasından gelen şey yol olarak alınmaz
         assert_eq!(
-            parse_finish_uninstall(&a(&["--finish-uninstall", "/k", "--delete-data", "/v"])),
-            Some(FinishUninstall { dir: "/k".into(), data: Some("/v".into()) })
+            parse_finish_uninstall(&a(&["--finish-uninstall", "/k", "--delete-data", "--parent-pid", "4242"])),
+            Some(FinishUninstall { dir: "/k".into(), delete_data: true, parent_pid: Some(4242) })
         );
+        let f = parse_finish_uninstall(&a(&["--finish-uninstall", "/k", "--delete-data", "/home/u/Belgeler"])).unwrap();
+        assert!(f.delete_data);
+        assert_eq!(finish_data_path(&f, &Paths::under(Path::new("/veri"))), Some(PathBuf::from("/veri")));
+    }
+
+    #[test]
+    fn finish_refuses_dir_without_install_json() {
+        let d = tempfile::tempdir().unwrap();
+        let f = FinishUninstall { dir: d.path().to_path_buf(), delete_data: true, parent_pid: None };
+        assert!(validate_finish(&f).is_err());
+        std::fs::write(d.path().join("install.json"), "{}").unwrap();
+        // install.json var ama exe yok: yine de kurulum klasörü sayılır (yarım kaldırma devam edebilsin)
+        assert_eq!(validate_finish(&f).unwrap(), d.path());
+        let missing = FinishUninstall { dir: d.path().join("yok"), delete_data: false, parent_pid: None };
+        assert!(validate_finish(&missing).is_err());
+    }
+
+    #[test]
+    fn finish_data_path_only_with_flag_and_from_paths() {
+        let paths = Paths::under(Path::new("/veri"));
+        let f = |delete_data| FinishUninstall { dir: "/k".into(), delete_data, parent_pid: None };
+        assert_eq!(finish_data_path(&f(false), &paths), None);
+        assert_eq!(finish_data_path(&f(true), &paths), Some(PathBuf::from("/veri")));
     }
 }

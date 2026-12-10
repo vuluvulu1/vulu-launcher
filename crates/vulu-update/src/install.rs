@@ -146,7 +146,6 @@ pub fn uninstall_with_home(
     if let Some(data) = delete_data {
         check_data_path(data, dir, home)?;
     }
-    integ.remove()?;
     let exe = dir.join(EXE_NAME);
     for p in [
         exe.clone(),
@@ -159,6 +158,9 @@ pub fn uninstall_with_home(
     ] {
         remove_file_if_exists(&p)?;
     }
+    // Kayıt (kısayol, Uninstall girdisi) dosyalardan sonra: dosyalar silinemezse (Windows'ta exe kilitli) kayıt
+    // yerinde kalır ve kaldırma yeniden denenebilir.
+    integ.remove()?;
     if std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none()) {
         std::fs::remove_dir(dir)?;
     }
@@ -351,5 +353,23 @@ mod tests {
             assert!(r.is_err(), "{bad:?}");
             assert!(dir.join("install.json").exists());
         }
+    }
+
+    /// Dosyalar silinemezse kayıt (kısayol/Uninstall girdisi) yerinde kalmalı ki kaldırma yeniden denenebilsin.
+    #[test]
+    fn uninstall_removes_files_before_integration() {
+        struct Check(std::path::PathBuf);
+        impl Integration for Check {
+            fn add(&self, _: &Path, _: &InstallInfo) -> Result<()> {
+                Ok(())
+            }
+            fn remove(&self) -> Result<()> {
+                assert!(!self.0.exists(), "kayıt silinirken exe hâlâ duruyor");
+                Ok(())
+            }
+        }
+        let t = tempfile::tempdir().unwrap();
+        let (dir, exe) = installed(t.path());
+        uninstall(&dir, None, &Check(exe)).unwrap();
     }
 }

@@ -43,9 +43,11 @@ thread_local! {
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // Windows kaldırma artığı: pencere yok, klasörü siler
+    // Windows kaldırma artığı (yalnız Windows'ta var): pencere yok, klasörü siler
+    #[cfg(windows)]
     if let Some(f) = modes::parse_finish_uninstall(&args) {
-        return modes::run_finish_uninstall(&f);
+        let paths = Paths::dev().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
+        return modes::run_finish_uninstall(&f, &paths);
     }
     let exe = std::env::current_exe()?;
     match modes::decide(&args, &exe) {

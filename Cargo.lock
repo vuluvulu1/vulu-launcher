@@ -6424,6 +6424,7 @@ dependencies = [
  "vulu-net",
  "vulu-play",
  "vulu-update",
+ "windows-sys 0.61.2",
  "winresource",
 ]
 

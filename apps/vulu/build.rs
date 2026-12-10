@@ -18,9 +18,8 @@ fn main() {
     }
 }
 
-// Windows hedefi: exe simgesi ve sürüm kaynağı (Gezgin, görev çubuğu, "Uygulamalar"). winresource yalnız Windows
-// üzerinde derlenirken vardır; Linux'tan çapraz derlemede kaynak eklenmez (pencere simgesi yine de gömülüdür).
-#[cfg(windows)]
+// Windows hedefi: exe simgesi ve sürüm kaynağı (Gezgin, görev çubuğu, "Uygulamalar"). Linux'tan çapraz derlemede
+// (cargo xwin) winresource kaynak derleyici olarak `llvm-rc` kullanır.
 fn windows_resource() {
     println!("cargo:rerun-if-changed=assets/vulu.ico");
     let mut res = winresource::WindowsResource::new();
@@ -29,5 +28,3 @@ fn windows_resource() {
     res.set("FileDescription", "vulu Launcher");
     res.compile().expect("Windows kaynağı");
 }
-#[cfg(not(windows))]
-fn windows_resource() {}

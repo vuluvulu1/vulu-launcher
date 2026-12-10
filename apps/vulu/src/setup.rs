@@ -237,6 +237,8 @@ pub fn run_uninstall(exe: &Path, paths: &Paths) -> anyhow::Result<()> {
     ui.on_uninstall({
         let w = ui.as_weak();
         let (exe, dir, paths) = (exe.to_path_buf(), dir, paths.clone());
+        #[cfg_attr(not(windows), allow(unused_variables))]
+        let guard = guard.clone();
         move || {
             let Some(ui) = w.upgrade() else { return };
             if !ui.get_can_uninstall() {
@@ -245,7 +247,17 @@ pub fn run_uninstall(exe: &Path, paths: &Paths) -> anyhow::Result<()> {
             let data = data_to_delete(ui.get_delete_data(), &paths);
             ui.set_busy(true);
             match finish_uninstall(&exe, &dir, data.as_deref()) {
-                Ok(()) => ui.set_done(true),
+                Ok(()) => {
+                    ui.set_done(true);
+                    // Windows: geçici kopya silmeyi sürdürür; bu süreç kilidi ve exe'yi bırakmak için kısa süre sonra çıkar
+                    #[cfg(windows)]
+                    {
+                        guard.borrow_mut().take();
+                        slint::Timer::single_shot(std::time::Duration::from_millis(1500), || {
+                            let _ = slint::quit_event_loop();
+                        });
+                    }
+                }
                 Err(e) => ui.set_error(format!("{}: {e}", t(Msg::UninstallFailed)).into()),
             }
             ui.set_busy(false);
@@ -265,7 +277,7 @@ pub fn run_uninstall(exe: &Path, paths: &Paths) -> anyhow::Result<()> {
 fn finish_uninstall(exe: &Path, dir: &Path, data: Option<&Path>) -> anyhow::Result<()> {
     #[cfg(windows)]
     {
-        crate::modes::spawn_finish_uninstall(exe, dir, data)?;
+        crate::modes::spawn_finish_uninstall(exe, dir, data.is_some())?;
         Ok(())
     }
     #[cfg(not(windows))]
