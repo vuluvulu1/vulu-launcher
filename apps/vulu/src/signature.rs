@@ -119,8 +119,8 @@ fn parse(d: &str) -> Vec<Seg> {
         let n = &nums[from..to];
         match c {
             b'M' => {
-                for (j, p) in n.chunks_exact(2).enumerate() {
-                    let p = (p[0], p[1]);
+                for (j, &[x, y]) in n.as_chunks::<2>().0.iter().enumerate() {
+                    let p = (x, y);
                     segs.push(if j == 0 { Seg::Move(p) } else { Seg::Line(cur, p) });
                     if j == 0 {
                         start = p;
@@ -128,9 +128,9 @@ fn parse(d: &str) -> Vec<Seg> {
                     cur = p;
                 }
             }
-            b'L' => n.chunks_exact(2).for_each(|p| {
-                segs.push(Seg::Line(cur, (p[0], p[1])));
-                cur = (p[0], p[1]);
+            b'L' => n.as_chunks::<2>().0.iter().for_each(|&[x, y]| {
+                segs.push(Seg::Line(cur, (x, y)));
+                cur = (x, y);
             }),
             b'H' => n.iter().for_each(|&x| {
                 segs.push(Seg::Line(cur, (x, cur.1)));
@@ -140,12 +140,12 @@ fn parse(d: &str) -> Vec<Seg> {
                 segs.push(Seg::Line(cur, (cur.0, y)));
                 cur = (cur.0, y);
             }),
-            b'Q' => n.chunks_exact(4).for_each(|q| {
+            b'Q' => n.as_chunks::<4>().0.iter().for_each(|q| {
                 let (c1, e) = ((q[0], q[1]), (q[2], q[3]));
                 segs.push(Seg::Quad(cur, c1, e));
                 cur = e;
             }),
-            b'C' => n.chunks_exact(6).for_each(|q| {
+            b'C' => n.as_chunks::<6>().0.iter().for_each(|q| {
                 let (c1, c2, e) = ((q[0], q[1]), (q[2], q[3]), (q[4], q[5]));
                 segs.push(Seg::Cubic(cur, c1, c2, e));
                 cur = e;
