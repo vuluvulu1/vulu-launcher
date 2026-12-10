@@ -103,7 +103,11 @@ async fn fetch_one(net: &Net, url: &str, key: &VerifyingKey) -> UResult<Source> 
 /// Bir kanalın adreslerini sırayla dener; ilk doğrulanan kazanır.
 async fn channel_latest(net: &Net, ch: Channel, env: Option<&str>, key: &VerifyingKey) -> UResult<Option<Latest>> {
     let production = env.map(str::trim).is_none_or(str::is_empty);
-    let urls = feed_urls_from(env, ch);
+    latest_from_urls(net, &feed_urls_from(env, ch), production, key).await
+}
+
+/// Verilen adresleri sırayla dener (`production`: GitHub paket yedeği eklenir).
+async fn latest_from_urls(net: &Net, urls: &[String], production: bool, key: &VerifyingKey) -> UResult<Option<Latest>> {
     // İmza hatası ağ hatasından önemlidir: kullanıcıya o söylenir.
     let mut sig_err = None;
     let mut net_err = None;
@@ -174,9 +178,13 @@ async fn download_one(
     let mut hasher = Sha256::new();
     let mut done = 0u64;
     while let Some(chunk) = resp.chunk().await.map_err(vulu_net::Error::from)? {
+        done += chunk.len() as u64;
+        // Beklenenden fazla veri akıtan kaynak diske sınırsız yazamaz
+        if done > feed.size {
+            return Err(Error::Hash);
+        }
         hasher.update(&chunk);
         file.write_all(&chunk).await?;
-        done += chunk.len() as u64;
         progress(done, feed.size);
     }
     file.flush().await?;
@@ -271,7 +279,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bad_signature_tries_mirror_then_errors() {
+    async fn single_bad_signature_source_is_signature_error() {
         // Tek adres (env) → imza hatası dönmeli; ağ hatası değil
         let k = key();
         let other = key();
@@ -287,6 +295,74 @@ mod tests {
         let url = format!("http://127.0.0.1:{}/rs/feed.json", srv.port);
         let e = latest_in(&net, Channel::Stable, Some(&url), k.verifying_key()).await.unwrap_err();
         assert!(matches!(e, Error::Signature(_)), "{e:?}");
+    }
+
+    async fn feed_server(k: &SigningKey, signer: &SigningKey, ver: &str) -> vulu_net::testsrv::Server {
+        let f = feed_json(ver, b"abc");
+        let sig = sign(signer, f.as_bytes());
+        let _ = k;
+        serve(move |_, p| match p {
+            "/rs/feed.json" => Reply::json(&f),
+            "/rs/feed.json.sig" => Reply::json(&sig),
+            _ => Reply::status(404, "{}"),
+        })
+        .await
+    }
+
+    fn u(port: u16) -> String {
+        format!("http://127.0.0.1:{port}/rs/feed.json")
+    }
+
+    #[tokio::test]
+    async fn bad_signature_then_good_mirror_is_found_from_mirror() {
+        let (k, other) = (key(), key());
+        let bad = feed_server(&k, &other, "1.0.0").await;
+        let good = feed_server(&k, &k, "1.2.0").await;
+        let net = Net::new().unwrap();
+        let urls = [u(bad.port), u(good.port)];
+        let l = latest_from_urls(&net, &urls, false, k.verifying_key()).await.unwrap().unwrap();
+        assert_eq!(l.feed.version, "1.2.0");
+        assert!(l.from_mirror);
+    }
+
+    #[tokio::test]
+    async fn network_error_then_good_mirror_is_found() {
+        let k = key();
+        let good = feed_server(&k, &k, "1.2.0").await;
+        let net = Net::new().unwrap();
+        let urls = ["http://127.0.0.1:1/rs/feed.json".to_string(), u(good.port)];
+        let l = latest_from_urls(&net, &urls, false, k.verifying_key()).await.unwrap().unwrap();
+        assert!(l.from_mirror);
+    }
+
+    #[tokio::test]
+    async fn all_sources_bad_signature_is_signature_error() {
+        let (k, other) = (key(), key());
+        let a = feed_server(&k, &other, "1.0.0").await;
+        let b = feed_server(&k, &other, "1.0.0").await;
+        let net = Net::new().unwrap();
+        // ilk kaynak ağ hatası olsa da imza hatası öncelikli
+        let urls = ["http://127.0.0.1:1/rs/feed.json".to_string(), u(a.port), u(b.port)];
+        let e = latest_from_urls(&net, &urls, false, k.verifying_key()).await.unwrap_err();
+        assert!(matches!(e, Error::Signature(_)), "{e:?}");
+    }
+
+    #[tokio::test]
+    async fn oversized_download_is_aborted_and_part_deleted() {
+        let srv = serve(|_, _| reply_bytes(vec![1u8; 5000])).await;
+        let net = Net::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("vulu.bin");
+        let seen = std::sync::atomic::AtomicU64::new(0);
+        let e = download_asset(&net, &latest_for(srv.port, feed_of(&[1u8; 10])), &dest, &|d, _| {
+            seen.fetch_max(d, std::sync::atomic::Ordering::SeqCst);
+        })
+        .await
+        .unwrap_err();
+        assert!(matches!(e, Error::Hash), "{e:?}");
+        assert!(!dest.exists());
+        assert!(!dir.path().join("vulu.bin.part").exists());
+        assert!(seen.load(std::sync::atomic::Ordering::SeqCst) <= 10);
     }
 
     #[tokio::test]
