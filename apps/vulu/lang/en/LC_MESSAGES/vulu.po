@@ -324,3 +324,27 @@ msgstr "Also get beta versions"
 
 msgid "Şimdi denetle"
 msgstr "Check now"
+
+msgid "Bu dünyanın yedeği yok."
+msgstr "This world has no backups."
+
+msgid "Bu instance'ta henüz dünya yok."
+msgstr "This instance has no worlds yet."
+
+msgid "Evet, geri yükle"
+msgstr "Yes, restore"
+
+msgid "Evet, sil"
+msgstr "Yes, delete"
+
+msgid "Geri yükle"
+msgstr "Restore"
+
+msgid "Oyun açıkken ya da başka iş sürerken yedekleme kapalı."
+msgstr "Backups are off while the game is running or another task is busy."
+
+msgid "Yedekle"
+msgstr "Back up"
+
+msgid "Yedekleri aç"
+msgstr "Open backups"

@@ -15,19 +15,20 @@ component Row inherits HorizontalLayout {
     @children
 }
 
-/// Instance katmanı: içerik ve yedekler (yakında), güncelleme, klasör, RAM, sil.
+/// Instance katmanı: içerik (yakında), yedekler, güncelleme, klasör, RAM, sil.
 export component InstanceBody inherits VerticalLayout {
     in property <bool> update;
     in property <int> ram;
     in property <bool> busy;
     callback update-now();
     callback open-folder();
+    callback open-backups();
     callback set-ram(int);
     callback delete();
     property <bool> confirm;
     spacing: 4px;
     Row { label: @tr("İçerik"); Text { text: @tr("yakında: modlar, kaynak paketleri, CurseForge'dan ekle"); color: Theme.muted; font-size: 12px; vertical-alignment: center; } }
-    Row { label: @tr("Yedekler"); Text { text: @tr("yakında"); color: Theme.muted; font-size: 12px; vertical-alignment: center; } }
+    Row { label: @tr("Yedekler"); GhostButton { text: @tr("Yedekleri aç"); clicked => { root.open-backups(); } } Rectangle { } }
     if root.update: Row { label: @tr("Paket"); PrimaryButton { width: 160px; height: 32px; text: @tr("Güncelle ve oyna"); enabled: !root.busy; clicked => { root.update-now(); } } Rectangle { } }
     Row { label: @tr("Klasör"); GhostButton { text: @tr("Klasörü aç"); clicked => { root.open-folder(); } } Rectangle { } }
     Row {

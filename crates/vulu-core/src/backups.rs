@@ -81,6 +81,12 @@ fn backup_file_name_ok(file: &str) -> Result<()> {
     safe_name(stem, MAX_FILE_CHARS, "yedek")
 }
 
+/// `backups/<instance>` (galeride "Klasörü aç").
+pub fn instance_backups(paths: &Paths, instance: &str) -> Result<PathBuf> {
+    safe_name(instance, MAX_WORLD_CHARS, "instance")?;
+    Ok(paths.backups().join(instance))
+}
+
 /// `backups/<instance>/<dünya>`; iki ad da doğrulanır.
 pub fn backup_dir(paths: &Paths, instance: &str, world: &str) -> Result<PathBuf> {
     safe_name(instance, MAX_WORLD_CHARS, "instance")?;
@@ -357,13 +363,19 @@ fn extract<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, staging: &Path
     Ok(())
 }
 
+/// Yedek klasörü içindeki yedeğin yolu; ad doğrulanır (yol ayırıcı, `..`, `.zip` dışı → hata).
+pub fn backup_file(backup_dir: &Path, file: &str) -> Result<PathBuf> {
+    backup_file_name_ok(file)?;
+    Ok(backup_dir.join(file))
+}
+
 /// Yedeği siler (yoksa sessiz).
 pub fn delete(backup_dir: &Path, file: &str) -> Result<()> {
-    backup_file_name_ok(file)?;
-    match std::fs::remove_file(backup_dir.join(file)) {
+    let path = backup_file(backup_dir, file)?;
+    match std::fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(Error::io(&backup_dir.join(file), e)),
+        Err(e) => Err(Error::io(&path, e)),
     }
 }
 
@@ -627,6 +639,8 @@ mod tests {
             assert!(delete(&bd, bad).is_err(), "{bad:?}");
         }
         assert!(delete(&bd, "yok-elle-20260101-000000.zip").is_ok(), "olmayan yedeği silmek sessiz");
+        assert_eq!(backup_file(&bd, "a-elle-20260101-000000.zip").unwrap(), bd.join("a-elle-20260101-000000.zip"));
+        assert!(backup_file(&bd, "../a.zip").is_err());
     }
 
     #[test]

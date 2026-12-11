@@ -381,6 +381,40 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_select_world(move |i| {
+            act(&|h| {
+                h.on_select_world(i.max(0) as usize);
+                None
+            })
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_backup_world(move |w| act(&|h| h.on_backup(&w)));
+    }
+    {
+        let act = act.clone();
+        ui.on_restore_backup(move |f| act(&|h| h.on_restore(&f)));
+    }
+    {
+        let act = act.clone();
+        ui.on_delete_backup(move |f| act(&|h| h.on_delete_backup(&f)));
+    }
+    {
+        let act = act.clone();
+        ui.on_cancel_backup_confirm(move || {
+            act(&|h| {
+                h.on_cancel_confirm();
+                None
+            })
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_open_backups_folder(move || act(&|h| h.on_open_backups_folder()));
+    }
+    {
+        let act = act.clone();
         ui.on_recheck_manual(move || act(&|h| h.on_recheck()));
     }
     {
@@ -409,6 +443,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 6 => Modal::Console,
                 7 => Modal::Manual,
                 8 => Modal::UpdatePrompt,
+                9 => Modal::Backups,
                 _ => Modal::None,
             };
             act(&|h| h.on_modal(m))

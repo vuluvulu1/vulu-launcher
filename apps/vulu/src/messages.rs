@@ -82,6 +82,18 @@ pub enum Msg {
     /// "{} yedekleniyor" (dünya adı)
     BackingUp,
     BackupFailedUpdate,
+    /// "{} geri yükleniyor"
+    Restoring,
+    /// "{} yedeklendi"
+    BackupDone,
+    /// "{} geri yüklendi"
+    RestoreDone,
+    BackupGameRunning,
+    BackupBusy,
+    BackupBadName,
+    BackupKindManual,
+    BackupKindAuto,
+    BackupKindPre,
 }
 
 #[cfg(test)]
@@ -138,6 +150,15 @@ pub const ALL: &[Msg] = &[
     Msg::IssueNotAbsolute,
     Msg::BackingUp,
     Msg::BackupFailedUpdate,
+    Msg::Restoring,
+    Msg::BackupDone,
+    Msg::RestoreDone,
+    Msg::BackupGameRunning,
+    Msg::BackupBusy,
+    Msg::BackupBadName,
+    Msg::BackupKindManual,
+    Msg::BackupKindAuto,
+    Msg::BackupKindPre,
 ];
 
 pub fn text(key: Msg, lang: Lang) -> &'static str {
@@ -226,6 +247,18 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         ),
         Msg::BackingUp => ("{} yedekleniyor", "Backing up {}"),
         Msg::BackupFailedUpdate => ("Dünyalar yedeklenemedi, paket güncellenmedi", "Worlds could not be backed up, pack not updated"),
+        Msg::Restoring => ("{} geri yükleniyor", "Restoring {}"),
+        Msg::BackupDone => ("{} yedeklendi", "{} backed up"),
+        Msg::RestoreDone => ("{} geri yüklendi", "{} restored"),
+        Msg::BackupGameRunning => (
+            "Oyun açıkken dünya yedeklenemez ya da geri yüklenemez; önce oyunu kapat.",
+            "Worlds cannot be backed up or restored while the game is running; close it first.",
+        ),
+        Msg::BackupBusy => ("Başka bir iş sürüyor; bitmesini bekle.", "Another task is running; wait for it to finish."),
+        Msg::BackupBadName => ("Geçersiz yedek ya da dünya adı.", "Invalid backup or world name."),
+        Msg::BackupKindManual => ("Elle", "Manual"),
+        Msg::BackupKindAuto => ("Otomatik", "Automatic"),
+        Msg::BackupKindPre => ("Geri yükleme öncesi", "Before restore"),
         Msg::IssueNotAbsolute => ("Tam bir klasör yolu yaz (ör. /home/ali/vulu)", "Enter a full folder path (e.g. /home/ali/vulu)"),
     };
     match lang {

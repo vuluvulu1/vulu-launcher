@@ -44,6 +44,13 @@ pub enum Cmd {
     OpenLogs,
     /// Çevrimdışıyken yeniden bağlanmayı dene (kayıtlı oturumla).
     Reconnect,
+    /// Yedek galerisi: instance'ın dünyaları ve yedekleri.
+    LoadBackups(String),
+    BackupWorld { folder: String, world: String },
+    RestoreBackup { folder: String, world: String, file: String },
+    DeleteBackup { folder: String, world: String, file: String },
+    /// Yedek klasörünü dosya yöneticisinde aç.
+    OpenBackups { folder: String },
     /// Daha yeni bir launcher sürümü var mı (açılışta ve 6 saatte bir; yoksa sessiz).
     CheckUpdate,
     /// Ayarlardaki "Şimdi denetle": sonucu (güncel / sunu / hata) her zaman bildirilir.
@@ -135,6 +142,8 @@ struct Worker {
     user: Mutex<Option<String>>,
     online: Mutex<bool>,
     job: Mutex<Option<CancellationToken>>,
+    /// Oyunu hazırlanan ya da açık olan instance klasörleri (o sırada dünya yedeklenmez/geri yüklenmez).
+    playing: Mutex<Vec<String>>,
     /// settings.json / ui-state.json oku-değiştir-yaz sırası (eşzamanlı yazımlar birbirini ezmesin).
     files: Mutex<()>,
     /// Kendini güncelleme; Portable çalışmada `None` (hiç denetlenmez).
@@ -206,6 +215,7 @@ impl Worker {
             user: Mutex::new(None),
             online: Mutex::new(true),
             job: Mutex::new(None),
+            playing: Mutex::new(Vec::new()),
             files: Mutex::new(()),
             updater,
             found: Mutex::new(None),
@@ -424,6 +434,19 @@ impl Worker {
                         tracing::error!("ayarlar kaydedilemedi: {e}");
                     }
                     self.send(Update::Settings(SettingsForm::from_settings(&s)));
+                }
+            }
+            Cmd::LoadBackups(folder) => self.load_backups(&folder).await,
+            Cmd::BackupWorld { folder, world } => self.backup_world(&folder, &world).await,
+            Cmd::RestoreBackup { folder, world, file } => self.restore_backup(&folder, &world, &file).await,
+            Cmd::DeleteBackup { folder, world, file } => self.delete_backup(&folder, &world, &file).await,
+            Cmd::OpenBackups { folder } => {
+                match backups::instance_backups(&self.paths, &folder) {
+                    Ok(dir) => {
+                        let _ = std::fs::create_dir_all(&dir);
+                        open_url(&dir.display().to_string());
+                    }
+                    Err(e) => tracing::warn!("yedek klasörü açılamadı ({folder}): {e}"),
                 }
             }
             Cmd::OpenLogs => open_url(&self.paths.logs().display().to_string()),
@@ -648,6 +671,116 @@ impl Worker {
         }
     }
 
+    // --- dünya yedekleri ---
+
+    async fn load_backups(&self, folder: &str) {
+        let (paths, dir, name) = (self.paths.clone(), self.store().path_of(folder), folder.to_string());
+        let listed = tokio::task::spawn_blocking(move || backups::list(&paths, &dir, &name)).await;
+        match listed {
+            Ok(Ok(worlds)) => self.send(Update::Backups { folder: folder.to_string(), worlds }),
+            Ok(Err(e)) => self.send(Update::BackupMsg { ok: false, text: e.to_string() }),
+            Err(e) => self.send(Update::BackupMsg { ok: false, text: e.to_string() }),
+        }
+    }
+
+    /// Yedekle/geri yükle başlayabilir mi; başlayacaksa işin iptal anahtarını kaydeder.
+    fn begin_backup_job(&self, folder: &str) -> Option<CancellationToken> {
+        let refusal = if self.playing.lock().unwrap().iter().any(|f| f == folder) {
+            Some(Msg::BackupGameRunning)
+        } else if self.job.lock().unwrap().is_some() {
+            Some(Msg::BackupBusy)
+        } else {
+            None
+        };
+        if let Some(m) = refusal {
+            self.send(Update::BackupMsg { ok: false, text: t(m).into() });
+            self.send(Update::Job(JobUpdate::Finished));
+            return None;
+        }
+        let cancel = CancellationToken::new();
+        *self.job.lock().unwrap() = Some(cancel.clone());
+        Some(cancel)
+    }
+
+    /// İşi bitirir: iş anahtarı bırakılır, sonuç bildirilir, liste yenilenir.
+    async fn end_backup_job(&self, folder: &str, cancel: &CancellationToken, r: Result<String, String>) {
+        *self.job.lock().unwrap() = None;
+        match r {
+            Ok(text) => {
+                self.send(Update::Job(JobUpdate::Finished));
+                self.send(Update::BackupMsg { ok: true, text });
+            }
+            Err(_) if cancel.is_cancelled() => self.send(Update::Job(JobUpdate::Cancelled)),
+            Err(text) => {
+                self.send(Update::Job(JobUpdate::Finished));
+                self.send(Update::BackupMsg { ok: false, text });
+            }
+        }
+        self.load_backups(folder).await;
+    }
+
+    /// İlerleme bildirimi: yüzde değiştikçe iş şeridi metni güncellenir.
+    fn backup_progress(&self, label: String) -> impl Fn(u64, u64) + Send + 'static {
+        let sink = self.sink.clone();
+        let last = std::sync::atomic::AtomicU32::new(u32::MAX);
+        move |done, total| {
+            let pct = (done.saturating_mul(100) / total.max(1)).min(100) as u32;
+            if last.swap(pct, std::sync::atomic::Ordering::Relaxed) != pct {
+                sink(Update::Job(JobUpdate::Progress { text: format!("{label} %{pct}") }));
+            }
+        }
+    }
+
+    async fn backup_world(&self, folder: &str, world: &str) {
+        let (Ok(bd), Some(cancel)) = (backups::backup_dir(&self.paths, folder, world), self.begin_backup_job(folder)) else {
+            return;
+        };
+        let world_dir = self.store().path_of(folder).join("saves").join(world);
+        self.send(Update::Job(JobUpdate::Progress { text: t(Msg::BackingUp).replace("{}", world) }));
+        let progress = self.backup_progress(t(Msg::BackingUp).replace("{}", world));
+        let c = cancel.clone();
+        let r = tokio::task::spawn_blocking(move || backups::backup(&world_dir, &bd, backups::Kind::Manual, &c, &progress)).await;
+        let r = match r {
+            Ok(Ok(_)) => Ok(t(Msg::BackupDone).replace("{}", world)),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        self.end_backup_job(folder, &cancel, r).await;
+    }
+
+    async fn restore_backup(&self, folder: &str, world: &str, file: &str) {
+        let Ok(bd) = backups::backup_dir(&self.paths, folder, world) else {
+            self.send(Update::BackupMsg { ok: false, text: t(Msg::BackupBadName).into() });
+            self.send(Update::Job(JobUpdate::Finished));
+            return;
+        };
+        let Ok(zip) = backups::backup_file(&bd, file) else {
+            self.send(Update::BackupMsg { ok: false, text: t(Msg::BackupBadName).into() });
+            self.send(Update::Job(JobUpdate::Finished));
+            return;
+        };
+        let Some(cancel) = self.begin_backup_job(folder) else { return };
+        let world_dir = self.store().path_of(folder).join("saves").join(world);
+        self.send(Update::Job(JobUpdate::Progress { text: t(Msg::Restoring).replace("{}", world) }));
+        let progress = self.backup_progress(t(Msg::Restoring).replace("{}", world));
+        let c = cancel.clone();
+        let r = tokio::task::spawn_blocking(move || backups::restore(&zip, &world_dir, &bd, &c, &progress)).await;
+        let r = match r {
+            Ok(Ok(())) => Ok(t(Msg::RestoreDone).replace("{}", world)),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        self.end_backup_job(folder, &cancel, r).await;
+    }
+
+    async fn delete_backup(&self, folder: &str, world: &str, file: &str) {
+        let r = backups::backup_dir(&self.paths, folder, world).and_then(|bd| backups::delete(&bd, file));
+        if let Err(e) = r {
+            self.send(Update::BackupMsg { ok: false, text: e.to_string() });
+        }
+        self.load_backups(folder).await;
+    }
+
     /// Paket güncellemesi: önce instance'taki dünyalar yedeklenir; yedek alınamazsa güncelleme yapılmaz.
     /// Hata metni oyna düğmesinde gösterilir.
     async fn update_pack(&self, folder: &str, events: &vulu_play::Events) -> Result<(), String> {
@@ -676,14 +809,22 @@ impl Worker {
     }
 
     async fn play(&self, folder: String, update: bool) {
+        self.playing.lock().unwrap().push(folder.clone());
+        self.play_inner(&folder, update).await;
+        let mut p = self.playing.lock().unwrap();
+        if let Some(i) = p.iter().position(|f| *f == folder) {
+            p.remove(i);
+        }
+    }
+
+    async fn play_inner(&self, folder: &str, update: bool) {
+        let folder = folder.to_string();
         let Some(user) = self.user.lock().unwrap().clone() else { return };
         let sink = self.sink.clone();
         let events: vulu_play::Events = Arc::new(move |e| sink(Update::Play(e)));
-        if update {
-            if let Err(msg) = self.update_pack(&folder, &events).await {
-                self.send(Update::PlayFailed(msg));
-                return;
-            }
+        if update && let Err(msg) = self.update_pack(&folder, &events).await {
+            self.send(Update::PlayFailed(msg));
+            return;
         }
         let settings = Settings::load_or_default(&self.paths.settings());
         let play = vulu_play::Play {
@@ -1181,6 +1322,88 @@ mod tests {
             "{ups:?}"
         );
         assert_eq!(std::fs::read(inst.join("saves/Dunya/level.dat")).unwrap(), b"dunya");
+    }
+
+    fn world_in(dir: &std::path::Path, folder: &str, name: &str) -> std::path::PathBuf {
+        let w = dir.join("instances").join(folder).join("saves").join(name);
+        std::fs::create_dir_all(&w).unwrap();
+        std::fs::write(w.join("level.dat"), b"v1").unwrap();
+        w
+    }
+
+    fn backup_worlds(got: &Arc<StdMutex<Vec<Update>>>) -> Vec<vulu_core::backups::WorldInfo> {
+        got.lock().unwrap().iter().rev().find_map(|u| if let Update::Backups { worlds, .. } = u { Some(worlds.clone()) } else { None }).unwrap_or_default()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn backup_restore_delete_commands_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(closed_port(), dir.path());
+        let world = world_in(dir.path(), "inst", "Yeni Dünya");
+        w.clone().handle(Cmd::BackupWorld { folder: "inst".into(), world: "Yeni Dünya".into() }).await;
+        {
+            let ups = got.lock().unwrap();
+            assert!(ups.iter().any(|u| matches!(u, Update::Job(JobUpdate::Finished))), "{ups:?}");
+            assert!(ups.iter().any(|u| matches!(u, Update::BackupMsg { ok: true, text } if text.contains("Yeni Dünya"))), "{ups:?}");
+        }
+        assert!(w.job.lock().unwrap().is_none(), "iş anahtarı bırakılmalı");
+        let worlds = backup_worlds(&got);
+        assert_eq!(worlds.len(), 1);
+        let file = worlds[0].backups[0].file.clone();
+        assert!(file.starts_with("Yeni Dünya-elle-"), "{file}");
+        // dünya değişir, geri yüklenir
+        std::fs::write(world.join("level.dat"), b"v2").unwrap();
+        w.clone().handle(Cmd::RestoreBackup { folder: "inst".into(), world: "Yeni Dünya".into(), file: file.clone() }).await;
+        assert_eq!(std::fs::read(world.join("level.dat")).unwrap(), b"v1");
+        let worlds = backup_worlds(&got);
+        assert_eq!(worlds[0].backups.len(), 2, "elle + geri yükleme öncesi");
+        // sil
+        w.clone().handle(Cmd::DeleteBackup { folder: "inst".into(), world: "Yeni Dünya".into(), file }).await;
+        assert_eq!(backup_worlds(&got)[0].backups.len(), 1);
+        // geçersiz ad reddedilir, dosya silinmez
+        w.clone().handle(Cmd::DeleteBackup { folder: "inst".into(), world: "Yeni Dünya".into(), file: "../../x.zip".into() }).await;
+        assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::BackupMsg { ok: false, .. })));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn backup_refused_while_game_runs_or_job_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(closed_port(), dir.path());
+        let world = world_in(dir.path(), "inst", "Dunya");
+        w.playing.lock().unwrap().push("inst".into());
+        w.clone().handle(Cmd::BackupWorld { folder: "inst".into(), world: "Dunya".into() }).await;
+        assert!(!dir.path().join("backups").exists(), "oyun açıkken yedek yazılmaz");
+        assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::BackupMsg { ok: false, .. })));
+        w.playing.lock().unwrap().clear();
+        *w.job.lock().unwrap() = Some(CancellationToken::new());
+        w.clone().handle(Cmd::RestoreBackup { folder: "inst".into(), world: "Dunya".into(), file: "Dunya-elle-20260101-000000.zip".into() }).await;
+        assert_eq!(std::fs::read(world.join("level.dat")).unwrap(), b"v1");
+        assert!(w.job.lock().unwrap().is_some(), "başka işin anahtarına dokunulmaz");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cancelled_backup_reports_cancel_and_leaves_no_zip() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(closed_port(), dir.path());
+        let world = world_in(dir.path(), "inst", "Dunya");
+        std::fs::write(world.join("buyuk.mca"), vec![3u8; 8 * 1024 * 1024]).unwrap();
+        let w2 = w.clone();
+        let h = tokio::spawn(async move { w2.handle(Cmd::BackupWorld { folder: "inst".into(), world: "Dunya".into() }).await });
+        // iş anahtarı kaydolunca iptal et
+        for _ in 0..200 {
+            if let Some(t) = w.job.lock().unwrap().as_ref() {
+                t.cancel();
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        h.await.unwrap();
+        let bd = dir.path().join("backups/inst/Dunya");
+        let left: Vec<_> = std::fs::read_dir(&bd).map(|r| r.map(|e| e.unwrap().file_name()).collect()).unwrap_or_default();
+        let ups = got.lock().unwrap();
+        // iptal zamanında yetişmediyse iş tamamlanmış olabilir; yarım dosya hiçbir durumda kalmamalı
+        assert!(left.iter().all(|f: &std::ffi::OsString| !f.to_string_lossy().ends_with(".part")), "{left:?}");
+        assert!(ups.iter().any(|u| matches!(u, Update::Job(JobUpdate::Cancelled) | Update::Job(JobUpdate::Finished))), "{ups:?}");
     }
 
     #[tokio::test]

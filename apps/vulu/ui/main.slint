@@ -5,6 +5,7 @@ import { Modal } from "modal.slint";
 import { SplashWindow } from "splash.slint";
 import { AddPackBody, PackRow } from "add_pack.slint";
 import { InstanceBody, ManualBody, UpdateBody, ManualRow } from "instance.slint";
+import { BackupsBody, WorldRow, BackupRow } from "backups.slint";
 import { SettingsBody } from "settings.slint";
 import { AccountBody } from "account.slint";
 import { AnnounceBody } from "announce.slint";
@@ -12,7 +13,7 @@ import { ConsoleBody } from "console.slint";
 import { UpdateBanner } from "update_banner.slint";
 import { SetupWindow } from "setup.slint";
 import { UninstallWindow } from "uninstall.slint";
-export { Theme, InstanceRow, SplashWindow, PackRow, ManualRow, SetupWindow, UninstallWindow }
+export { Theme, InstanceRow, SplashWindow, PackRow, ManualRow, WorldRow, BackupRow, SetupWindow, UninstallWindow }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -36,7 +37,7 @@ export component MainWindow inherits Window {
     in property <string> play-text: "OYNA";
     in property <string> play-status;
     in property <float> play-progress: -1;
-    /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu
+    /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu, 9 yedekler
     in-out property <int> modal;
     /// pencere gösterilince true: içerik aşağıdan kayarak belirir
     in property <bool> entered: true;
@@ -52,6 +53,23 @@ export component MainWindow inherits Window {
     in property <bool> inst-update;
     in property <int> inst-ram;
     in property <[ManualRow]> manual;
+    // yedek galerisi
+    in property <[WorldRow]> worlds;
+    in property <int> world-sel;
+    in property <[BackupRow]> backup-rows;
+    in property <bool> bk-enabled;
+    in property <bool> bk-busy;
+    in property <string> bk-job-text;
+    in property <int> bk-confirm-kind;
+    in property <string> bk-confirm-file;
+    in property <string> bk-msg;
+    in property <bool> bk-msg-ok;
+    callback select-world(int);
+    callback backup-world(string);
+    callback restore-backup(string);
+    callback delete-backup(string);
+    callback cancel-backup-confirm();
+    callback open-backups-folder();
     // ayarlar
     in property <int> s-ram;
     in property <bool> s-java-custom;
@@ -201,6 +219,7 @@ export component MainWindow inherits Window {
             update: root.inst-update; ram: root.inst-ram; busy: root.play-kind == 1 || root.play-kind == 2;
             update-now => { root.update-choice(true); }
             open-folder => { root.open-folder(); }
+            open-backups => { root.open-modal(9); }
             set-ram(gb) => { root.set-ram(gb); }
             delete => { root.delete-instance(); }
         } }
@@ -243,4 +262,18 @@ export component MainWindow inherits Window {
         } }
     Modal { open: root.modal == 8; title: @tr("Güncelleme var"); card-height: 200px; close => { root.close-modal(); }
         UpdateBody { choose(u) => { root.update-choice(u); } } }
+    Modal { open: root.modal == 9; title: @tr("Yedekler"); card-width: 600px; card-height: 380px; close => { root.close-modal(); }
+        BackupsBody {
+            vertical-stretch: 1;
+            worlds: root.worlds; selected: root.world-sel; backups: root.backup-rows; enabled: root.bk-enabled;
+            busy: root.bk-busy; job-text: root.bk-job-text; confirm-kind: root.bk-confirm-kind; confirm-file: root.bk-confirm-file;
+            msg: root.bk-msg; msg-ok: root.bk-msg-ok;
+            select-world(i) => { root.select-world(i); }
+            backup-world(w) => { root.backup-world(w); }
+            restore(f) => { root.restore-backup(f); }
+            delete-backup(f) => { root.delete-backup(f); }
+            cancel-confirm => { root.cancel-backup-confirm(); }
+            cancel-job => { root.cancel-job(); }
+            open-folder => { root.open-backups-folder(); }
+        } }
 }

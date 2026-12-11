@@ -8,7 +8,8 @@ use vulu_play::Stage;
 
 use crate::messages::{Msg, t};
 use crate::state::{Home, Modal, PlayButton, Screen};
-use crate::{InstanceRow, MainWindow, ManualRow, PackRow};
+use crate::{BackupRow, InstanceRow, MainWindow, ManualRow, PackRow, WorldRow};
+use vulu_core::backups::Kind;
 
 /// Oyna düğmesi: (tür, düğme metni, altındaki durum metni, ilerleme 0–1 ya da -1 belirsiz).
 pub fn play_view(p: &PlayButton) -> (i32, String, String, f32) {
@@ -60,6 +61,26 @@ thread_local! {
     static MEMO: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
 }
 
+/// "812 KB" / "12.3 MB" / "1.4 GB".
+pub fn size_label(bytes: u64) -> String {
+    let b = bytes as f64;
+    if bytes < 1024 * 1024 {
+        format!("{} KB", bytes.div_ceil(1024))
+    } else if bytes < 1024 * 1024 * 1024 {
+        format!("{:.1} MB", b / 1048576.0)
+    } else {
+        format!("{:.1} GB", b / 1073741824.0)
+    }
+}
+
+fn kind_text(k: Kind) -> &'static str {
+    t(match k {
+        Kind::Manual => Msg::BackupKindManual,
+        Kind::Auto => Msg::BackupKindAuto,
+        Kind::PreRestore => Msg::BackupKindPre,
+    })
+}
+
 fn size_text(n: u32) -> slint::SharedString {
     if n == 0 { "".into() } else { n.to_string().into() }
 }
@@ -103,6 +124,34 @@ pub fn render(ui: &MainWindow, h: &Home) {
         })
         .unwrap_or_default();
     ui.set_manual(ModelRc::from(Rc::new(VecModel::from(manual))));
+    let worlds: Vec<WorldRow> =
+        h.worlds.iter().map(|w| WorldRow { name: w.name.clone().into(), size: size_label(w.size).into() }).collect();
+    ui.set_worlds(ModelRc::from(Rc::new(VecModel::from(worlds))));
+    ui.set_world_sel(h.world_sel as i32);
+    let rows: Vec<BackupRow> = h
+        .worlds
+        .get(h.world_sel)
+        .map(|w| {
+            w.backups
+                .iter()
+                .map(|b| BackupRow {
+                    file: b.file.clone().into(),
+                    when: b.when.clone().into(),
+                    detail: format!("{} · {}", kind_text(b.kind), size_label(b.size)).into(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    ui.set_backup_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
+    ui.set_bk_enabled(h.backups_enabled());
+    let bk_job = h.job.as_ref().filter(|j| j.backup);
+    ui.set_bk_busy(bk_job.is_some());
+    ui.set_bk_job_text(bk_job.map(|j| j.text.clone()).unwrap_or_default().into());
+    ui.set_bk_confirm_kind(h.backup_confirm.as_ref().map_or(0, |c| if c.restore { 1 } else { 2 }));
+    ui.set_bk_confirm_file(h.backup_confirm.as_ref().map(|c| c.file.clone()).unwrap_or_default().into());
+    let (bk_ok, bk_msg) = h.backup_msg.clone().unwrap_or_default();
+    ui.set_bk_msg(bk_msg.into());
+    ui.set_bk_msg_ok(bk_ok);
     let f = &h.settings;
     ui.set_s_ram(f.ram_gb as i32);
     ui.set_s_java_custom(f.java_custom);
@@ -176,6 +225,14 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
     use vulu_play::Stage;
+
+    #[test]
+    fn size_labels() {
+        assert_eq!(size_label(0), "0 KB");
+        assert_eq!(size_label(1500), "2 KB");
+        assert_eq!(size_label(12_900_000), "12.3 MB");
+        assert_eq!(size_label(1_500_000_000), "1.4 GB");
+    }
 
     #[test]
     fn play_view_texts() {

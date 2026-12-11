@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 use vulu_core::InstanceMeta;
+use vulu_core::backups::WorldInfo;
 use vulu_core::packs::SharedPack;
 use vulu_core::settings::Settings;
 use vulu_core::ui_state::UiState;
@@ -118,6 +119,7 @@ pub enum Modal {
     Console = 6,
     Manual = 7,
     UpdatePrompt = 8,
+    Backups = 9,
 }
 
 /// Ayarlar katmanının alanları (`settings.json`'a C# adlarıyla yazılır).
@@ -195,6 +197,8 @@ pub struct Profile {
 pub struct Job {
     pub pack: String,
     pub text: String,
+    /// Dünya yedekleme / geri yükleme işi (kurulum değil).
+    pub backup: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,6 +207,8 @@ pub enum JobUpdate {
     Done { folder: String },
     Cancelled,
     Failed(String),
+    /// Yedekleme/geri yükleme işi bitti (kutlama yok; sonuç `BackupMsg` ile gelir).
+    Finished,
 }
 
 /// Bulunan launcher güncellemesi ve uygulanma durumu (şerit).
@@ -252,6 +258,10 @@ pub enum Update {
     AccountMsg { ok: bool, text: String },
     /// Ayarlar dışarıda değişti (Java dosyası seçildi).
     Settings(SettingsForm),
+    /// Bir instance'ın dünyaları ve yedekleri.
+    Backups { folder: String, worlds: Vec<WorldInfo> },
+    /// Yedek galerisindeki son işin sonucu.
+    BackupMsg { ok: bool, text: String },
 }
 
 /// Oyun çıktısının son satırları.
@@ -325,6 +335,19 @@ pub struct Home {
     pub check_status: Option<(bool, String)>,
     /// Şeritteki kısa bildirim (geri dönüldü / güncellendi); kapatılınca silinir.
     pub notice: Option<String>,
+    /// Yedek galerisi: açık instance'ın dünyaları, seçili dünya, iki adımlı onay, son sonuç.
+    pub worlds: Vec<WorldInfo>,
+    pub world_sel: usize,
+    pub backup_confirm: Option<BackupConfirm>,
+    pub backup_msg: Option<(bool, String)>,
+}
+
+/// Onay bekleyen yedek eylemi (iki adımlı düğme).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupConfirm {
+    /// true geri yükle, false sil.
+    pub restore: bool,
+    pub file: String,
 }
 
 impl Default for Home {
@@ -357,6 +380,10 @@ impl Default for Home {
             checking_update: false,
             check_status: None,
             notice: None,
+            worlds: vec![],
+            world_sel: 0,
+            backup_confirm: None,
+            backup_msg: None,
         }
     }
 }
@@ -479,7 +506,7 @@ impl Home {
         if self.job.is_some() || self.update_applying() {
             return None;
         }
-        self.job = Some(Job { pack: pack.into(), text: String::new() });
+        self.job = Some(Job { pack: pack.into(), text: String::new(), backup: false });
         self.job_error = None;
         Some(Cmd::InstallPack(pack.into()))
     }
@@ -499,10 +526,87 @@ impl Home {
         self.current().map(|c| Cmd::RecheckManual(c.folder.clone()))
     }
 
+    /// Yedekle / geri yükle yapılabilir mi: oyun hazırlanırken ya da açıkken (yazılan dünyadan bozuk zip çıkar)
+    /// ve başka bir iş sürerken olmaz.
+    pub fn backups_enabled(&self) -> bool {
+        !self.game_active() && self.job.is_none()
+    }
+
+    fn selected_world(&self) -> Option<&WorldInfo> {
+        self.worlds.get(self.world_sel)
+    }
+
+    pub fn on_select_world(&mut self, i: usize) {
+        if i < self.worlds.len() {
+            self.world_sel = i;
+        }
+        self.backup_confirm = None;
+        self.backup_msg = None;
+    }
+
+    pub fn on_cancel_confirm(&mut self) {
+        self.backup_confirm = None;
+    }
+
+    fn start_backup_job(&mut self, text: String) {
+        self.job = Some(Job { pack: String::new(), text, backup: true });
+        self.backup_msg = None;
+        self.backup_confirm = None;
+    }
+
+    /// "Yedekle": seçili instance'taki dünyayı elle yedekler.
+    pub fn on_backup(&mut self, world: &str) -> Option<Cmd> {
+        if !self.backups_enabled() || !self.worlds.iter().any(|w| w.name == world) {
+            return None;
+        }
+        let folder = self.current()?.folder.clone();
+        self.start_backup_job(String::new());
+        Some(Cmd::BackupWorld { folder, world: world.into() })
+    }
+
+    /// İki adımlı: ilk basış onay ister, aynı yedeğe ikinci basış başlatır.
+    fn confirm_step(&mut self, restore: bool, file: &str) -> Option<(String, String)> {
+        let world = self.selected_world().filter(|w| w.backups.iter().any(|b| b.file == file))?.name.clone();
+        if self.backup_confirm.as_ref().is_some_and(|c| c.restore == restore && c.file == file) {
+            self.backup_confirm = None;
+            return Some((self.current()?.folder.clone(), world));
+        }
+        self.backup_confirm = Some(BackupConfirm { restore, file: file.into() });
+        None
+    }
+
+    pub fn on_restore(&mut self, file: &str) -> Option<Cmd> {
+        if !self.backups_enabled() {
+            return None;
+        }
+        let (folder, world) = self.confirm_step(true, file)?;
+        self.start_backup_job(String::new());
+        Some(Cmd::RestoreBackup { folder, world, file: file.into() })
+    }
+
+    pub fn on_delete_backup(&mut self, file: &str) -> Option<Cmd> {
+        if self.job.is_some() {
+            return None;
+        }
+        let (folder, world) = self.confirm_step(false, file)?;
+        Some(Cmd::DeleteBackup { folder, world, file: file.into() })
+    }
+
+    pub fn on_open_backups_folder(&self) -> Option<Cmd> {
+        self.current().map(|c| Cmd::OpenBackups { folder: c.folder.clone() })
+    }
+
     /// Katman açıldı/kapandı: açılan katmanın verisini ister.
     pub fn on_modal(&mut self, m: Modal) -> Option<Cmd> {
         self.modal = m;
+        self.backup_confirm = None;
         match m {
+            Modal::Backups => {
+                self.backup_msg = None;
+                self.world_sel = 0;
+                self.worlds.clear();
+                self.current().map(|c| Cmd::LoadBackups(c.folder.clone()))
+            }
             Modal::AddPack => Some(Cmd::LoadPacks),
             Modal::Account => {
                 self.account_msg = None;
@@ -641,6 +745,15 @@ impl Home {
                 self.account_msg = (!text.is_empty()).then_some((ok, text));
             }
             Update::Settings(f) => self.settings = f,
+            Update::Backups { folder, worlds } => {
+                if self.current().is_some_and(|c| c.folder == folder) {
+                    let keep = self.selected_world().map(|w| w.name.clone());
+                    self.world_sel = keep.and_then(|k| worlds.iter().position(|w| w.name == k)).unwrap_or(0);
+                    self.worlds = worlds;
+                    self.backup_confirm = None;
+                }
+            }
+            Update::BackupMsg { ok, text } => self.backup_msg = Some((ok, text)),
             Update::Play(e) => self.on_event(e),
             Update::PlayFailed(msg) => self.play = PlayButton::Error(msg),
             Update::Job(j) => match j {
@@ -656,7 +769,7 @@ impl Home {
                     }
                     self.celebrate = true;
                 }
-                JobUpdate::Cancelled => self.job = None,
+                JobUpdate::Cancelled | JobUpdate::Finished => self.job = None,
                 JobUpdate::Failed(msg) => {
                     self.job = None;
                     self.job_error = Some(msg);
@@ -1096,5 +1209,81 @@ mod tests {
         assert!(!h.busy_for_update());
         h.on_install("p1");
         assert!(h.busy_for_update());
+    }
+
+    fn world(name: &str) -> vulu_core::backups::WorldInfo {
+        use vulu_core::backups::{BackupInfo, Kind};
+        vulu_core::backups::WorldInfo {
+            name: name.into(),
+            size: 10,
+            backups: vec![
+                BackupInfo { file: format!("{name}-elle-20260101-000002.zip"), kind: Kind::Manual, when: "2026-01-01 00:00".into(), size: 5 },
+                BackupInfo { file: format!("{name}-otomatik-20260101-000001.zip"), kind: Kind::Auto, when: "2026-01-01 00:00".into(), size: 5 },
+            ],
+        }
+    }
+
+    fn home_with_worlds() -> Home {
+        let mut h = home(&["a"]);
+        h.apply(Update::Backups { folder: "a".into(), worlds: vec![world("Dunya"), world("Obur")] });
+        h
+    }
+
+    #[test]
+    fn backups_disabled_while_game_running() {
+        let mut h = home_with_worlds();
+        let file = "Dunya-elle-20260101-000002.zip";
+        assert!(h.backups_enabled());
+        h.on_play();
+        assert!(!h.backups_enabled(), "oyun hazırlanırken");
+        assert!(h.on_backup("Dunya").is_none());
+        assert!(h.on_restore(file).is_none() && h.on_restore(file).is_none());
+        h.apply(Update::Play(Event::Started));
+        assert!(!h.backups_enabled(), "oyundayken");
+        assert!(h.on_backup("Dunya").is_none());
+        assert!(h.on_restore(file).is_none() && h.on_restore(file).is_none());
+        assert!(h.job.is_none());
+        h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));
+        assert!(h.backups_enabled());
+        assert!(matches!(h.on_backup("Dunya"), Some(Cmd::BackupWorld { ref folder, ref world }) if folder == "a" && world == "Dunya"));
+        assert!(h.job.as_ref().is_some_and(|j| j.backup));
+        assert!(!h.backups_enabled(), "iş sürerken");
+        assert!(h.on_backup("Dunya").is_none(), "aynı anda tek iş");
+        assert!(h.on_install("p1").is_none());
+        h.apply(Update::Job(JobUpdate::Finished));
+        assert!(h.job.is_none() && h.backups_enabled());
+    }
+
+    #[test]
+    fn restore_needs_confirm() {
+        let mut h = home_with_worlds();
+        let file = "Dunya-elle-20260101-000002.zip";
+        let other = "Dunya-otomatik-20260101-000001.zip";
+        assert!(h.on_restore(file).is_none(), "ilk basış yalnız onay ister");
+        assert_eq!(h.backup_confirm.as_ref().map(|c| (c.restore, c.file.as_str())), Some((true, file)));
+        assert!(h.job.is_none());
+        assert!(h.on_restore(other).is_none(), "başka yedeğe basış onayı oraya taşır");
+        assert_eq!(h.backup_confirm.as_ref().map(|c| c.file.as_str()), Some(other));
+        h.on_cancel_confirm();
+        assert!(h.backup_confirm.is_none());
+        assert!(h.on_restore(file).is_none());
+        let cmd = h.on_restore(file);
+        assert!(
+            matches!(cmd, Some(Cmd::RestoreBackup { ref folder, ref world, file: ref f }) if folder == "a" && world == "Dunya" && f == file),
+            "{cmd:?}"
+        );
+        assert!(h.job.is_some() && h.backup_confirm.is_none());
+        h.apply(Update::Job(JobUpdate::Finished));
+        // silme de iki adımlı; restore onayı silmeye geçmez
+        assert!(h.on_restore(file).is_none());
+        assert!(h.on_delete_backup(file).is_none(), "farklı eylemin onayı geçerli değil");
+        let cmd = h.on_delete_backup(file);
+        assert!(matches!(cmd, Some(Cmd::DeleteBackup { ref world, file: ref f, .. }) if world == "Dunya" && f == file), "{cmd:?}");
+        // listede olmayan dosya, dünya değişince onay sıfırlanır
+        assert!(h.on_delete_backup("x-elle-20260101-000000.zip").is_none() && h.on_delete_backup("x-elle-20260101-000000.zip").is_none());
+        h.on_restore(file);
+        h.on_select_world(1);
+        assert!(h.backup_confirm.is_none());
+        assert_eq!(h.world_sel, 1);
     }
 }
