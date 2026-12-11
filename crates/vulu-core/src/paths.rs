@@ -48,6 +48,10 @@ impl Paths {
     pub fn authlib(&self) -> PathBuf {
         self.base.join("authlib-injector")
     }
+    /// Dünya yedekleri: `backups/<instance klasörü>/<dünya>/`.
+    pub fn backups(&self) -> PathBuf {
+        self.data.join("backups")
+    }
     pub fn settings(&self) -> PathBuf {
         self.data.join("settings.json")
     }
