@@ -180,7 +180,7 @@ export component CfVersionsBody inherits VerticalLayout {
     callback cancel-job();
     spacing: 6px;
     Text {
-        text: @tr("Sürüm değişince paketin dosyaları yenisine eşitlenir; kendi eklediğin mod ve ayarlara dokunulmaz. Önce dünyaların yedeği alınır.");
+        text: @tr("Sürüm değişince paketin dosyaları yenisine eşitlenir; kendi eklediğin mod ve ayarlara dokunulmaz. Ayar dosyaları (config, options.txt...) yenisiyle değişir; eskisinin kopyası sürüm klasöründeki surum-yedekleri içine konur. Önce dünyaların yedeği alınır.");
         color: Theme.muted; font-size: 12px; wrap: word-wrap;
     }
     if root.v.status != "": Text { text: root.v.status; color: root.v.error ? Theme.danger : Theme.muted; font-size: 12px; wrap: word-wrap; }

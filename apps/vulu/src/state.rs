@@ -348,6 +348,8 @@ pub enum JobUpdate {
     Done { folder: String },
     Cancelled,
     Failed(String),
+    /// Başka bir iş sürerken gelen istek reddedildi: yalnız hata gösterilir, çalışan işin şeridine dokunulmaz.
+    Refused(String),
     /// Yedekleme/geri yükleme işi bitti (kutlama yok; sonuç `BackupMsg` ile gelir).
     Finished,
 }
@@ -1119,6 +1121,7 @@ impl Home {
                     }
                 }
                 JobUpdate::Cancelled | JobUpdate::Finished => self.job = None,
+                JobUpdate::Refused(msg) => self.job_error = Some(msg),
                 JobUpdate::Failed(msg) => {
                     self.job = None;
                     self.job_error = Some(msg);

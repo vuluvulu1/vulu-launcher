@@ -116,7 +116,7 @@ where
 }
 
 /// Yerel saatle damga (C# `DateTime.Now` gibi; devralınan yedeklerle uyumlu).
-fn stamp_at(t: SystemTime) -> String {
+pub(crate) fn stamp_at(t: SystemTime) -> String {
     stamp_in(t, &chrono::Local)
 }
 

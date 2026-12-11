@@ -209,6 +209,10 @@ async fn resolve(net: &Net, m: &Manifest, job: &Job<'_>) -> Result<Resolved> {
         let project = projects.get(&entry.project_id);
         let folder = folder_of(project.map_or(6, |p| p.class_id));
         let relative = format!("{folder}/{}", file_name_of(&file.file_name));
+        if resolve_inside(Path::new("/"), &relative).is_none() {
+            (job.log)(&format!("{}: geçersiz dosya adı ({}), atlandı.", file.display_name, file.file_name));
+            continue;
+        }
         // Aynı yola iki kayıt: ilki kalır (paralel indirme aynı dosyayı bozmasın)
         if out.downloads.iter().any(|d| d.relative.eq_ignore_ascii_case(&relative)) {
             continue;
@@ -414,12 +418,33 @@ fn remove_temp(zip: &Path) {
     }
 }
 
-/// Modpack dosyalarından kurulacak olanı seçer: istenen kimlik, yoksa en yeni release, yoksa en yeni.
-fn pick_file(files: &[CfFile], wanted: Option<u32>) -> Option<&CfFile> {
-    wanted
-        .and_then(|w| files.iter().find(|f| f.id == w))
-        .or_else(|| files.iter().find(|f| f.release_type == 1))
-        .or_else(|| files.first())
+/// Yarım kalmış geçici dosyaları (`instances/.vulu-tmp`) siler: `age`'den eski her şey. Silinen girdi sayısı.
+/// Kurulum/değiştirme sürerken çağrılmamalı.
+pub fn sweep_stale_temp(store: &InstanceStore, age: std::time::Duration) -> usize {
+    let dir = store.path_of(".vulu-tmp");
+    let Ok(rd) = std::fs::read_dir(&dir) else { return 0 };
+    let now = std::time::SystemTime::now();
+    let mut swept = 0;
+    for e in rd.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|m| now.duration_since(m).is_ok_and(|d| d >= age));
+        if !old || !e.file_name().to_string_lossy().starts_with("cf-") {
+            continue;
+        }
+        let p = e.path();
+        let gone = if e.file_type().is_ok_and(|t| t.is_dir()) { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+        swept += usize::from(gone.is_ok());
+    }
+    let _ = std::fs::remove_dir(&dir);
+    swept
+}
+
+/// Kurulacak dosya: istenen kimlik (listede yoksa hata, başka sürüme düşülmez); istenmediyse en yeni release, yoksa en yeni.
+fn pick_file(files: &[CfFile], wanted: Option<u32>, name: &str) -> Result<CfFile> {
+    let found = match wanted {
+        Some(w) => files.iter().find(|f| f.id == w),
+        None => files.iter().find(|f| f.release_type == 1).or_else(|| files.first()),
+    };
+    found.cloned().ok_or_else(|| invalid(if wanted.is_some() { format!("{name}: seçilen sürüm bulunamadı.") } else { format!("{name}: yayınlanmış sürüm yok.") }))
 }
 
 /// Modpack zip'ini geçici dosyaya indirir (adres ve sha1 denetimiyle).
@@ -451,7 +476,7 @@ async fn download_pack_zip(ctx: &Ctx<'_>, store: &InstanceStore, file: &CfFile, 
 pub(crate) async fn install_modpack_in(ctx: &Ctx<'_>, store: &InstanceStore, project_id: u32, file_id: Option<u32>, job: &Job<'_>) -> Result<InstanceMeta> {
     let project = curseforge::modpack(ctx.net, project_id).await?;
     let files = curseforge::files(ctx.net, project.id).await?;
-    let file = pick_file(&files, file_id).ok_or_else(|| invalid(format!("{}: yayınlanmış sürüm yok.", project.name)))?;
+    let file = &pick_file(&files, file_id, &project.name)?;
     (job.log)(&format!("{} {} indiriliyor...", project.name, file.display_name));
     let zip = download_pack_zip(ctx, store, file, &project.name, job.cancel).await?;
     let origin = Origin {
@@ -507,14 +532,16 @@ fn list_overrides(zip_path: &Path, prefix: &str) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// Hazırlık klasöründeki dosyaları instance'a taşır (var olanın üzerine yazar). Aynı diskte yeniden adlandırma, olmazsa kopya.
+/// Hazırlık klasöründeki dosyaları instance'a taşır (var olanın üzerine yazar). Aynı diskte yeniden adlandırma, olmazsa
+/// kopya. Ortada hata olursa bu çağrının yeni yarattığı dosyalar silinir (iki sürüm yan yana kalmasın).
 fn place_staged(stage: &Path, dir: &Path) -> Result<()> {
-    fn walk(base: &Path, cur: &Path, dir: &Path) -> Result<()> {
-        for e in std::fs::read_dir(cur).map_err(|e| Error::io(cur, e))? {
-            let e = e.map_err(|e| Error::io(cur, e))?;
+    fn walk(base: &Path, cur: &Path, dir: &Path, created: &mut Vec<PathBuf>) -> Result<()> {
+        let mut entries: Vec<_> = std::fs::read_dir(cur).map_err(|e| Error::io(cur, e))?.collect::<std::io::Result<_>>().map_err(|e| Error::io(cur, e))?;
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
             let src = e.path();
             if e.file_type().map_err(|e| Error::io(&src, e))?.is_dir() {
-                walk(base, &src, dir)?;
+                walk(base, &src, dir, created)?;
                 continue;
             }
             let rel = src.strip_prefix(base).unwrap_or(&src).to_string_lossy().replace('\\', "/");
@@ -522,10 +549,14 @@ fn place_staged(stage: &Path, dir: &Path) -> Result<()> {
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
             }
+            let existed = dest.exists();
             make_writable(&dest);
             if std::fs::rename(&src, &dest).is_err() {
                 std::fs::copy(&src, &dest).map_err(|e| Error::io(&dest, e))?;
                 let _ = std::fs::remove_file(&src);
+            }
+            if !existed {
+                created.push(dest);
             }
         }
         Ok(())
@@ -533,7 +564,76 @@ fn place_staged(stage: &Path, dir: &Path) -> Result<()> {
     if !stage.exists() {
         return Ok(());
     }
-    walk(stage, stage, dir)
+    let mut created = Vec::new();
+    let r = walk(stage, stage, dir, &mut created);
+    if r.is_err() {
+        for p in created {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    r
+}
+
+/// Ayar dosyaları/klasörleri (C# `ModpackFiles.ConfigItems`).
+const CONFIG_ITEMS: [&str; 4] = ["config", "defaultconfigs", "kubejs", "options.txt"];
+pub const CONFIG_BACKUP_DIR: &str = "surum-yedekleri";
+
+/// Sürüm değişmeden önce ayarların yedeği: `surum-yedekleri/<sürüm>-<yerel yyyyMMdd-HHmmss>.zip` (.part + yeniden adlandırma).
+/// Yedeklenecek bir şey yoksa `None`.
+fn backup_configs(dir: &Path, version: Option<&str>) -> Result<Option<PathBuf>> {
+    fn collect(base: &Path, cur: &Path, out: &mut Vec<(PathBuf, String)>) -> Result<()> {
+        for e in std::fs::read_dir(cur).map_err(|e| Error::io(cur, e))? {
+            let e = e.map_err(|e| Error::io(cur, e))?;
+            let p = e.path();
+            let t = e.file_type().map_err(|x| Error::io(&p, x))?;
+            if t.is_dir() {
+                collect(base, &p, out)?;
+            } else if t.is_file() {
+                let rel = p.strip_prefix(base).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                out.push((p, rel));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    for item in CONFIG_ITEMS {
+        let p = dir.join(item);
+        match std::fs::symlink_metadata(&p) {
+            Ok(m) if m.is_dir() => collect(dir, &p, &mut files)?,
+            Ok(m) if m.is_file() => files.push((p, item.to_string())),
+            _ => {}
+        }
+    }
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let safe: String = version
+        .unwrap_or("eski")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+        .take(40)
+        .collect();
+    let out_dir = dir.join(CONFIG_BACKUP_DIR);
+    std::fs::create_dir_all(&out_dir).map_err(|e| Error::io(&out_dir, e))?;
+    let target = out_dir.join(format!("{safe}-{}.zip", crate::backups::stamp_at(std::time::SystemTime::now())));
+    let mut part = target.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let write = || -> Result<()> {
+        let mut w = zip::ZipWriter::new(std::io::BufWriter::new(std::fs::File::create(&part).map_err(|e| Error::io(&part, e))?));
+        for (path, name) in &files {
+            w.start_file(name.as_str(), zip::write::SimpleFileOptions::default())?;
+            let mut f = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;
+            std::io::copy(&mut f, &mut w).map_err(|e| Error::io(path, e))?;
+        }
+        std::io::Write::flush(&mut w.finish()?).map_err(|e| Error::io(&part, e))?;
+        std::fs::rename(&part, &target).map_err(|e| Error::io(&target, e))
+    };
+    if let Err(e) = write() {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
+    Ok(Some(target))
 }
 
 /// Kurulu CurseForge modpack'ini başka bir sürüme geçirir. Önce dünyalar yedeklenir, yeni sürüm indirilip hazırlık
@@ -630,6 +730,26 @@ async fn switch_inner(
     let resolved = resolve(ctx.net, &manifest, job).await?;
 
     // Değişiklikten önce dünyalar yedeklenir; yedek alınamazsa hiçbir şeye dokunulmaz
+    // Yeni dosyalar önce hazırlık klasörüne
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let stage = store.path_of(".vulu-tmp").join(format!("cf-switch-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::create_dir_all(&stage).map_err(|e| Error::io(&stage, e))?;
+    temps.stage = Some(stage.clone());
+    download_all(ctx, &resolved.downloads, &stage, job).await?;
+    (job.log)("Modpack ayarları açılıyor...");
+    let (zp, st, prefix, c) = (zip, stage.clone(), overrides_prefix(&manifest), job.cancel.clone());
+    let written = tokio::task::spawn_blocking(move || extract_overrides(&zp, &prefix, &st, &c)).await.expect("zip görevi")?;
+    if job.cancel.is_cancelled() {
+        return Err(cancelled());
+    }
+
+    // Değişiklikten hemen önce (indirme bittikten sonra): ayarların ve dünyaların yedeği. Yedek alınamazsa dokunulmaz.
+    (job.log)("Ayarlar yedekleniyor...");
+    let (d, v) = (dir.clone(), meta.modpack_version.clone());
+    tokio::task::spawn_blocking(move || backup_configs(&d, v.as_deref()))
+        .await
+        .expect("yedek görevi")
+        .map_err(|e| invalid(format!("Ayarlar yedeklenemedi, sürüm değiştirilmedi: {e}")))?;
     (job.log)("Dünyalar yedekleniyor...");
     let (p, d, f, c) = (paths.clone(), dir.clone(), folder.clone(), job.cancel.clone());
     tokio::task::spawn_blocking(move || crate::backups::backup_all_before_update(&p, &d, &f, &c, &|_| {}))
@@ -640,15 +760,6 @@ async fn switch_inner(
             e => invalid(format!("Dünyalar yedeklenemedi, sürüm değiştirilmedi: {e}")),
         })?;
 
-    // Yeni dosyalar önce hazırlık klasörüne
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let stage = store.path_of(".vulu-tmp").join(format!("cf-switch-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    std::fs::create_dir_all(&stage).map_err(|e| Error::io(&stage, e))?;
-    temps.stage = Some(stage.clone());
-    download_all(ctx, &resolved.downloads, &stage, job).await?;
-    (job.log)("Modpack ayarları açılıyor...");
-    let (zp, st, prefix, c) = (zip, stage.clone(), overrides_prefix(&manifest), job.cancel.clone());
-    let written = tokio::task::spawn_blocking(move || extract_overrides(&zp, &prefix, &st, &c)).await.expect("zip görevi")?;
     if job.cancel.is_cancelled() {
         return Err(cancelled());
     }
@@ -1032,9 +1143,9 @@ mod tests {
         assert!(store.path_of(&meta.folder).join("mods/a.jar").exists());
         assert!(!tmp.path().join("instances/.vulu-tmp").exists(), "geçici zip temizlenir");
 
-        // sürüm kimliği verilirse o dosya; bilinmeyen kimlik varsayılana düşer (C#)
+        // verilen sürüm kimliği listede varsa o dosya kurulur
         let (tmp2, store2, cancel2) = setup();
-        let m2 = install_modpack_in(&ctx(&n, srv.port), &store2, 500, Some(12345), &job(&cancel2)).await.unwrap();
+        let m2 = install_modpack_in(&ctx(&n, srv.port), &store2, 500, Some(900), &job(&cancel2)).await.unwrap();
         assert_eq!(m2.modpack_version.as_deref(), Some("Büyük Paket 2.0"));
         drop(tmp2);
     }
@@ -1282,5 +1393,124 @@ mod tests {
         let meta = t.switch(902).await.unwrap();
         assert_eq!(meta.pending_manual.iter().map(|m| m.file_name.as_str()).collect::<Vec<_>>(), ["kapali.jar"]);
         assert!(meta.pack_files.unwrap().contains(&"mods/kapali.jar".to_string()), "elle dosya paket dosyası sayılır");
+    }
+
+    // --- inceleme düzeltmeleri ---
+
+    #[tokio::test]
+    async fn switch_backs_up_configs_before_replacing_them() {
+        let t = installed_v1(two_versions()).await;
+        std::fs::write(t.dir().join("config/x.toml"), "kullanicinin degisikligi").unwrap();
+        std::fs::create_dir_all(t.dir().join("kubejs")).unwrap();
+        std::fs::write(t.dir().join("kubejs/a.js"), "js").unwrap();
+        t.switch(901).await.unwrap();
+        assert_eq!(std::fs::read_to_string(t.dir().join("config/x.toml")).unwrap(), "v2");
+        let dir = t.dir().join("surum-yedekleri");
+        let zips: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(zips.len(), 1, "{zips:?} (.part kalmaz)");
+        let name = &zips[0];
+        assert!(name.starts_with("Paket_1.0-") && name.ends_with(".zip") && name.len() == "Paket_1.0-20260101-120000.zip".len(), "{name}");
+        let mut z = zip::ZipArchive::new(std::fs::File::open(dir.join(name)).unwrap()).unwrap();
+        let mut read = |n: &str| {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut z.by_name(n).unwrap(), &mut s).unwrap();
+            s
+        };
+        assert_eq!(read("options.txt"), "fov:90");
+        assert_eq!(read("config/x.toml"), "kullanicinin degisikligi");
+        assert_eq!(read("kubejs/a.js"), "js");
+    }
+
+    #[tokio::test]
+    async fn config_backup_failure_fails_the_switch_unchanged() {
+        let t = installed_v1(two_versions()).await;
+        std::fs::write(t.dir().join("surum-yedekleri"), "klasör olamaz").unwrap();
+        let before = t.store.get(&t.folder).unwrap();
+        assert!(t.switch(901).await.is_err());
+        assert_eq!(t.store.get(&t.folder).unwrap(), before);
+        assert!(t.dir().join("mods/a-1.jar").exists() && !t.dir().join("mods/a-2.jar").exists());
+        assert!(!t.tmp.path().join("instances/.vulu-tmp").exists());
+    }
+
+    #[tokio::test]
+    async fn stage_download_failure_makes_no_world_backup() {
+        let mut cf = two_versions();
+        cf.blobs.remove("/files/120/c.jar");
+        let t = installed_v1(cf).await;
+        assert!(t.switch(901).await.is_err());
+        assert!(!t.paths.backups().exists(), "indirme olmadan dünya yedeği birikmez");
+        assert!(!t.dir().join("surum-yedekleri").exists());
+    }
+
+    #[test]
+    fn place_staged_failure_removes_newly_created_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (stage, dir) = (tmp.path().join("stage"), tmp.path().join("inst"));
+        std::fs::create_dir_all(stage.join("mods")).unwrap();
+        std::fs::create_dir_all(stage.join("zzz")).unwrap();
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        std::fs::write(stage.join("mods/yeni.jar"), "y").unwrap();
+        std::fs::write(stage.join("zzz/x"), "x").unwrap();
+        std::fs::write(dir.join("zzz"), "dosya, klasör değil").unwrap(); // yerleştirmeyi bozar
+        assert!(place_staged(&stage, &dir).is_err());
+        assert!(!dir.join("mods/yeni.jar").exists(), "bu işlemin yarattığı dosya geri alınır");
+        assert_eq!(std::fs::read_to_string(dir.join("zzz")).unwrap(), "dosya, klasör değil");
+    }
+
+    #[tokio::test]
+    async fn requested_unknown_file_is_an_error_not_a_fallback() {
+        let mut cf = big_cf();
+        let pack = full_zip();
+        cf.add_mod(500, 4471, "Büyük Paket");
+        cf.pack_file(500, 900, "Büyük Paket 2.0", "2026-02-01T00:00:00Z", pack);
+        let srv = cf.serve().await;
+        let (tmp, store, cancel) = setup();
+        let n = net(srv.port);
+        let e = install_modpack_in(&ctx(&n, srv.port), &store, 500, Some(12345), &job(&cancel)).await.unwrap_err();
+        assert!(e.to_string().contains("sürüm bulunamadı"), "{e}");
+        assert!(instance_dirs(&tmp.path().join("instances")).is_empty());
+    }
+
+    #[tokio::test]
+    async fn unsafe_manifest_file_name_is_skipped_and_install_continues() {
+        let mut cf = Cf::new();
+        cf.cdn_file(10, 100, 6, "a.jar", b"mod a");
+        cf.files.push(serde_json::json!({
+            "id": 101, "modId": 11, "displayName": "kötü", "fileName": "CON.jar", "fileLength": 1,
+            "downloadUrl": "https://edge.forgecdn.net/files/101/CON.jar", "fileDate": "2026-01-01T00:00:00Z"
+        }));
+        cf.add_mod(11, 6, "Kötü");
+        let srv = cf.serve().await;
+        let (tmp, store, cancel) = setup();
+        let zp = write_zip(tmp.path(), &pack_zip(manifest(&[(10, 100), (11, 101)]), &[]));
+        let n = net(srv.port);
+        let logs = std::sync::Mutex::new(Vec::<String>::new());
+        let log = |s: &str| logs.lock().unwrap().push(s.into());
+        let meta = import_zip_in(&ctx(&n, srv.port), &store, &zp, &Job { cancel: &cancel, log: &log }).await.unwrap();
+        assert_eq!(meta.content.len(), 1);
+        assert!(meta.pending_manual.is_empty());
+        assert!(logs.lock().unwrap().iter().any(|l| l.contains("geçersiz dosya adı")), "{:?}", logs.lock().unwrap());
+    }
+
+    #[test]
+    fn stale_temp_entries_are_swept_but_fresh_ones_stay() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(tmp.path());
+        let t = tmp.path().join(".vulu-tmp");
+        std::fs::create_dir_all(t.join("cf-switch-1-0/mods")).unwrap();
+        std::fs::write(t.join("cf-switch-1-0/mods/a.jar"), "a").unwrap();
+        std::fs::write(t.join("cf-1-0.zip"), "z").unwrap();
+        std::fs::write(t.join("cf-1-1.zip"), "taze").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        for p in [t.join("cf-1-0.zip"), t.join("cf-switch-1-0")] {
+            let f = std::fs::File::open(&p).unwrap();
+            f.set_modified(old).unwrap();
+        }
+        assert_eq!(sweep_stale_temp(&store, std::time::Duration::from_secs(3600)), 2);
+        assert!(!t.join("cf-1-0.zip").exists() && !t.join("cf-switch-1-0").exists());
+        assert!(t.join("cf-1-1.zip").exists(), "taze dosya kalır");
+        std::fs::remove_file(t.join("cf-1-1.zip")).unwrap();
+        sweep_stale_temp(&store, std::time::Duration::ZERO);
+        assert!(!t.exists(), "boşalan klasör kaldırılır");
     }
 }

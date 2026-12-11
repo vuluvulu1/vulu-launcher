@@ -200,6 +200,13 @@ pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink, updater: Op
         for folder in w2.store().sweep_unfinished() {
             tracing::info!("yarım kurulum klasörü silindi: {folder}");
         }
+        // Çökmüş kurulum/sürüm değişikliğinden kalan geçici dosyalar (başlangıçta iş yoktur).
+        if w2.job.lock().unwrap().is_none() {
+            let n = cf_modpack::sweep_stale_temp(&w2.store(), std::time::Duration::from_secs(3600));
+            if n > 0 {
+                tracing::info!("{n} eski geçici girdi silindi");
+            }
+        }
         w2.clone().startup().await;
         run_loop(w2, rx).await;
     });
@@ -811,7 +818,7 @@ impl Worker {
         let mut job = self.job.lock().unwrap();
         if job.is_some() {
             drop(job);
-            self.send(Update::Job(JobUpdate::Failed(t(Msg::BackupBusy).into())));
+            self.send(Update::Job(JobUpdate::Refused(t(Msg::BackupBusy).into())));
             return None;
         }
         let c = CancellationToken::new();
@@ -869,8 +876,10 @@ impl Worker {
                 None
             };
             if let Some(m) = refusal {
+                let busy = job.is_some();
                 drop((playing, job));
-                self.send(Update::Job(JobUpdate::Failed(t(m).into())));
+                let msg = t(m).to_string();
+                self.send(Update::Job(if busy { JobUpdate::Refused(msg) } else { JobUpdate::Failed(msg) }));
                 return;
             }
             let c = CancellationToken::new();
@@ -1981,8 +1990,13 @@ mod tests {
             .lock()
             .unwrap()
             .iter()
-            .filter_map(|u| if let Update::Job(JobUpdate::Failed(m)) = u { Some(m.clone()) } else { None })
+            .filter_map(|u| match u {
+                Update::Job(JobUpdate::Failed(m)) => Some(m.clone()),
+                _ => None,
+            })
             .collect();
-        assert_eq!(fails, [t(Msg::CfGameRunning), t(Msg::BackupBusy), t(Msg::BackupBusy)]);
+        assert_eq!(fails, [t(Msg::CfGameRunning)], "meşgulken Failed gönderilmez (çalışan işin şeridi silinirdi)");
+        let refused = got.lock().unwrap().iter().filter(|u| matches!(u, Update::Job(JobUpdate::Refused(m)) if *m == t(Msg::BackupBusy))).count();
+        assert_eq!(refused, 2);
     }
 }
