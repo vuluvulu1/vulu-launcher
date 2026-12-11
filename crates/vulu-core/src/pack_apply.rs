@@ -262,7 +262,7 @@ pub fn manual_in_place(dir: &Path, m: &ManualDownload) -> bool {
     }
 }
 
-fn delete_content_file(dir: &Path, relative: &str) {
+pub(crate) fn delete_content_file(dir: &Path, relative: &str) {
     let Some(path) = resolve_inside(dir, relative) else { return };
     let mut disabled = path.as_os_str().to_owned();
     disabled.push(DISABLED);

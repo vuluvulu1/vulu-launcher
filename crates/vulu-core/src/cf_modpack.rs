@@ -350,16 +350,7 @@ struct Origin {
 async fn create_from_zip(ctx: &Ctx<'_>, store: &InstanceStore, zip_path: &Path, origin: Origin, job: &Job<'_>) -> Result<InstanceMeta> {
     let zp = zip_path.to_path_buf();
     let manifest = tokio::task::spawn_blocking(move || read_manifest(&zp)).await.expect("zip görevi")?;
-    let mc = manifest
-        .minecraft
-        .as_ref()
-        .and_then(|m| m.version.clone())
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| invalid("Modpack hangi Minecraft sürümünü istediğini belirtmiyor."))?;
-    let (loader, loader_version) = read_loader(&manifest);
-    if !packs::valid_version(&mc) || loader_version.as_deref().is_some_and(|v| !packs::valid_version(v)) {
-        return Err(invalid("Modpack'in sürüm bilgisi geçersiz."));
-    }
+    let (mc, loader, loader_version) = pack_versions(&manifest)?;
     let stem = zip_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let name: String = [origin.title.as_deref(), manifest.name.as_deref(), Some(stem)]
         .into_iter()
@@ -479,9 +470,226 @@ pub(crate) async fn import_zip_in(ctx: &Ctx<'_>, store: &InstanceStore, zip_path
     create_from_zip(ctx, store, zip_path, Origin { title: None, icon: None, project_ref: None, version: None }, job).await
 }
 
+/// Manifestin Minecraft sürümü ve yükleyicisi (yol olarak kullanılacağı için doğrulanır).
+fn pack_versions(manifest: &Manifest) -> Result<(String, String, Option<String>)> {
+    let mc = manifest
+        .minecraft
+        .as_ref()
+        .and_then(|m| m.version.clone())
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| invalid("Modpack hangi Minecraft sürümünü istediğini belirtmiyor."))?;
+    let (loader, loader_version) = read_loader(manifest);
+    if !packs::valid_version(&mc) || loader_version.as_deref().is_some_and(|v| !packs::valid_version(v)) {
+        return Err(invalid("Modpack'in sürüm bilgisi geçersiz."));
+    }
+    Ok((mc, loader, loader_version))
+}
+
+/// Zip'teki overrides dosyalarının (açılacak olanların) yolları; açmadan.
+fn list_overrides(zip_path: &Path, prefix: &str) -> Result<Vec<String>> {
+    let file = std::fs::File::open(zip_path).map_err(|e| Error::io(zip_path, e))?;
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file))?;
+    zip_guard(&mut zip, ZIP_MAX_BYTES)?;
+    let root = Path::new("/");
+    let mut out = Vec::new();
+    for i in 0..zip.len() {
+        let entry = zip.by_index_raw(i)?;
+        let Ok(name) = entry.name().map(|n| n.to_string()) else { continue };
+        if name.ends_with('/') || !name.starts_with(prefix) {
+            continue;
+        }
+        let Some(path) = resolve_inside(root, &name[prefix.len()..]) else { continue };
+        let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+        if !rel.eq_ignore_ascii_case(crate::instances::META_FILE) && rel != INSTALLING_MARKER {
+            out.push(rel);
+        }
+    }
+    Ok(out)
+}
+
+/// Hazırlık klasöründeki dosyaları instance'a taşır (var olanın üzerine yazar). Aynı diskte yeniden adlandırma, olmazsa kopya.
+fn place_staged(stage: &Path, dir: &Path) -> Result<()> {
+    fn walk(base: &Path, cur: &Path, dir: &Path) -> Result<()> {
+        for e in std::fs::read_dir(cur).map_err(|e| Error::io(cur, e))? {
+            let e = e.map_err(|e| Error::io(cur, e))?;
+            let src = e.path();
+            if e.file_type().map_err(|e| Error::io(&src, e))?.is_dir() {
+                walk(base, &src, dir)?;
+                continue;
+            }
+            let rel = src.strip_prefix(base).unwrap_or(&src).to_string_lossy().replace('\\', "/");
+            let dest = resolve_inside(dir, &rel).ok_or_else(|| invalid(format!("Geçersiz dosya yolu: {rel}")))?;
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+            }
+            make_writable(&dest);
+            if std::fs::rename(&src, &dest).is_err() {
+                std::fs::copy(&src, &dest).map_err(|e| Error::io(&dest, e))?;
+                let _ = std::fs::remove_file(&src);
+            }
+        }
+        Ok(())
+    }
+    if !stage.exists() {
+        return Ok(());
+    }
+    walk(stage, stage, dir)
+}
+
+/// Kurulu CurseForge modpack'ini başka bir sürüme geçirir. Önce dünyalar yedeklenir, yeni sürüm indirilip hazırlık
+/// klasöründe toplanır; ancak hepsi hazırsa instance'a yerleştirilir ve eski paket dosyalarından yenisinde olmayanlar
+/// silinir. Sonradan eklenen içeriğe, ayarlara ve dünyalara dokunulmaz. Hata ya da iptalde instance olduğu gibi kalır.
+pub(crate) async fn switch_version_in(
+    ctx: &Ctx<'_>,
+    store: &InstanceStore,
+    paths: &crate::Paths,
+    folder: &str,
+    file_id: u32,
+    job: &Job<'_>,
+) -> Result<InstanceMeta> {
+    let meta = store.get(folder)?;
+    let project_id = meta
+        .modpack_project_id
+        .as_deref()
+        .and_then(|r| r.strip_prefix(&format!("{SOURCE}:")))
+        .and_then(|i| i.parse::<u32>().ok())
+        .filter(|i| *i > 0)
+        .ok_or_else(|| invalid("Bu paket bir CurseForge modpack'i değil."))?;
+    let files = curseforge::files(ctx.net, project_id).await?;
+    let target = files.iter().find(|f| f.id == file_id).ok_or_else(|| invalid("Sürüm bulunamadı."))?;
+    let mut temps = Temps::default();
+    let r = switch_inner(ctx, store, paths, meta, &files, target, &mut temps, job).await;
+    temps.clean();
+    r
+}
+
+/// Sürüm değiştirmenin geçici zip'leri ve hazırlık klasörü.
+#[derive(Default)]
+struct Temps {
+    zips: Vec<PathBuf>,
+    stage: Option<PathBuf>,
+}
+
+impl Temps {
+    fn clean(&mut self) {
+        for z in self.zips.drain(..) {
+            remove_temp(&z);
+        }
+        if let Some(s) = self.stage.take() {
+            let _ = std::fs::remove_dir_all(&s);
+            if let Some(parent) = s.parent() {
+                let _ = std::fs::remove_dir(parent);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn switch_inner(
+    ctx: &Ctx<'_>,
+    store: &InstanceStore,
+    paths: &crate::Paths,
+    mut meta: InstanceMeta,
+    files: &[CfFile],
+    target: &CfFile,
+    temps: &mut Temps,
+    job: &Job<'_>,
+) -> Result<InstanceMeta> {
+    let folder = meta.folder.clone();
+    let dir = store.path_of(&folder);
+
+    // Eski sürümün paket dosyaları: kayıtlıysa o, yoksa eski sürümün zip'inden
+    let old_files: Vec<String> = match meta.pack_files.clone() {
+        Some(list) => list,
+        None => {
+            let old = files
+                .iter()
+                .find(|f| meta.modpack_version.as_deref() == Some(f.display_name.as_str()))
+                .ok_or_else(|| {
+                    invalid("Kurulu sürüm CurseForge'da bulunamadı; eski dosyalar güvenle ayrılamıyor. Paketi yeniden kurmak daha güvenli.")
+                })?;
+            (job.log)("Kurulu sürüm okunuyor...");
+            let zip = download_pack_zip(ctx, store, old, &meta.name, job.cancel).await?;
+            temps.zips.push(zip.clone());
+            let (zp, zp2) = (zip.clone(), zip);
+            let manifest = tokio::task::spawn_blocking(move || read_manifest(&zp)).await.expect("zip görevi")?;
+            let prefix = overrides_prefix(&manifest);
+            let names = tokio::task::spawn_blocking(move || list_overrides(&zp2, &prefix)).await.expect("zip görevi")?;
+            let resolved = resolve(ctx.net, &manifest, job).await?;
+            pack_content(&resolved, &names)
+        }
+    };
+
+    (job.log)(&format!("{} {} indiriliyor...", meta.name, target.display_name));
+    let zip = download_pack_zip(ctx, store, target, &meta.name, job.cancel).await?;
+    temps.zips.push(zip.clone());
+    let zp = zip.clone();
+    let manifest = tokio::task::spawn_blocking(move || read_manifest(&zp)).await.expect("zip görevi")?;
+    let (mc, loader, loader_version) = pack_versions(&manifest)?;
+    (job.log)("Mod listesi alınıyor...");
+    let resolved = resolve(ctx.net, &manifest, job).await?;
+
+    // Değişiklikten önce dünyalar yedeklenir; yedek alınamazsa hiçbir şeye dokunulmaz
+    (job.log)("Dünyalar yedekleniyor...");
+    let (p, d, f, c) = (paths.clone(), dir.clone(), folder.clone(), job.cancel.clone());
+    tokio::task::spawn_blocking(move || crate::backups::backup_all_before_update(&p, &d, &f, &c, &|_| {}))
+        .await
+        .expect("yedek görevi")
+        .map_err(|e| match e {
+            Error::Net(vulu_net::Error::Cancelled) => e,
+            e => invalid(format!("Dünyalar yedeklenemedi, sürüm değiştirilmedi: {e}")),
+        })?;
+
+    // Yeni dosyalar önce hazırlık klasörüne
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let stage = store.path_of(".vulu-tmp").join(format!("cf-switch-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::create_dir_all(&stage).map_err(|e| Error::io(&stage, e))?;
+    temps.stage = Some(stage.clone());
+    download_all(ctx, &resolved.downloads, &stage, job).await?;
+    (job.log)("Modpack ayarları açılıyor...");
+    let (zp, st, prefix, c) = (zip, stage.clone(), overrides_prefix(&manifest), job.cancel.clone());
+    let written = tokio::task::spawn_blocking(move || extract_overrides(&zp, &prefix, &st, &c)).await.expect("zip görevi")?;
+    if job.cancel.is_cancelled() {
+        return Err(cancelled());
+    }
+
+    // Burdan sonrası iptal edilmez: önce yeni dosyalar yerine konur, sonra eskiden kalanlar silinir
+    let new_files = pack_content(&resolved, &written);
+    let (st, d) = (stage.clone(), dir.clone());
+    tokio::task::spawn_blocking(move || place_staged(&st, &d)).await.expect("yerleştirme görevi")?;
+    let keep: std::collections::HashSet<String> = new_files.iter().map(|f| normalize(f).to_ascii_lowercase()).collect();
+    let mut old_set = std::collections::HashSet::new();
+    for rel in old_files.iter().map(|f| normalize(f)) {
+        old_set.insert(rel.to_ascii_lowercase());
+        if !keep.contains(&rel.to_ascii_lowercase()) && is_content(&rel) {
+            crate::pack_apply::delete_content_file(&dir, &rel);
+        }
+    }
+    let fresh: std::collections::HashSet<String> = resolved.downloads.iter().map(|d| d.relative.to_ascii_lowercase()).collect();
+    meta.content.retain(|c| {
+        let f = normalize(&c.file).to_ascii_lowercase();
+        !old_set.contains(&f) && !fresh.contains(&f)
+    });
+    meta.content.extend(resolved.downloads.iter().map(content_of));
+    meta.pending_manual = resolved.manual;
+    meta.mc_version = mc;
+    meta.loader = loader;
+    meta.loader_version = loader_version;
+    meta.modpack_version = Some(target.display_name.clone());
+    meta.pack_files = Some(new_files);
+    store.save(&meta)?;
+    (job.log)(&format!("{} artık {}.", meta.name, target.display_name));
+    Ok(meta)
+}
+
 /// Modpack'i CurseForge'dan (proje ve dosya kimliğiyle) yeni instance olarak kurar. `file_id` yoksa en yeni release.
 pub async fn install_modpack(net: &Net, store: &InstanceStore, project_id: u32, file_id: Option<u32>, job: &Job<'_>) -> Result<InstanceMeta> {
     install_modpack_in(&Ctx { net, cdn: None }, store, project_id, file_id, job).await
+}
+
+/// Kurulu CurseForge modpack'ini `file_id` sürümüne geçirir (önce dünya yedeği; hata/iptalde instance eski hâlinde kalır).
+pub async fn switch_version(net: &Net, store: &InstanceStore, paths: &crate::Paths, folder: &str, file_id: u32, job: &Job<'_>) -> Result<InstanceMeta> {
+    switch_version_in(&Ctx { net, cdn: None }, store, paths, folder, file_id, job).await
 }
 
 /// Bilgisayardaki CurseForge modpack zip'inden yeni instance.
@@ -868,5 +1076,211 @@ mod tests {
             assert_eq!(read_loader(&none), ("vanilla".into(), None));
         }
         assert_eq!(read_loader(&Manifest::default()), ("vanilla".into(), None));
+    }
+
+    // --- sürüm değiştirme ---
+
+    fn versioned(files: &[(u32, u32)], mc: &str, version: &str) -> serde_json::Value {
+        let mut m = manifest(files);
+        m["minecraft"]["version"] = mc.into();
+        m["version"] = version.into();
+        m
+    }
+
+    impl Cf {
+        fn pack_file(&mut self, mod_id: u32, file_id: u32, display: &str, date: &str, zip: Vec<u8>) {
+            let path = format!("/files/{file_id}/pack.zip");
+            self.files.push(serde_json::json!({
+                "id": file_id, "modId": mod_id, "displayName": display, "fileName": "pack.zip", "fileLength": zip.len(),
+                "downloadUrl": format!("https://edge.forgecdn.net{path}"), "releaseType": 1,
+                "hashes": [{"value": sha1(&zip), "algo": 1}], "fileDate": date
+            }));
+            self.blobs.insert(path, zip);
+        }
+    }
+
+    /// Paket 500: sürüm 1.0 (900) a-1 + b + o1; sürüm 2.0 (901) a-2 + c + o2, Minecraft 1.20.2.
+    fn two_versions() -> Cf {
+        let mut cf = Cf::new();
+        cf.add_mod(500, 4471, "Paket");
+        cf.cdn_file(10, 100, 6, "a-1.jar", b"a1");
+        cf.cdn_file(11, 101, 6, "b.jar", b"b");
+        cf.cdn_file(10, 110, 6, "a-2.jar", b"a2");
+        cf.cdn_file(12, 120, 6, "c.jar", b"c");
+        cf.pack_file(
+            500,
+            900,
+            "Paket 1.0",
+            "2026-01-01T00:00:00Z",
+            pack_zip(versioned(&[(10, 100), (11, 101)], "1.20.1", "1.0"), &[("overrides/config/x.toml", b"v1"), ("overrides/mods/o1.jar", b"o1")]),
+        );
+        cf.pack_file(
+            500,
+            901,
+            "Paket 2.0",
+            "2026-02-01T00:00:00Z",
+            pack_zip(versioned(&[(10, 110), (12, 120)], "1.20.2", "2.0"), &[("overrides/config/x.toml", b"v2"), ("overrides/mods/o2.jar", b"o2")]),
+        );
+        cf
+    }
+
+    struct Installed {
+        _srv: Server,
+        tmp: tempfile::TempDir,
+        store: InstanceStore,
+        paths: crate::Paths,
+        net: Net,
+        port: u16,
+        folder: String,
+        cancel: CancellationToken,
+    }
+
+    /// Sürüm 1.0 kurulu; kullanıcı kendi modunu, ayarını ve bir dünyayı eklemiş.
+    async fn installed_v1(cf: Cf) -> Installed {
+        let srv = cf.serve().await;
+        let (tmp, store, cancel) = setup();
+        let paths = crate::Paths::under(tmp.path());
+        let n = net(srv.port);
+        let meta = install_modpack_in(&ctx(&n, srv.port), &store, 500, Some(900), &job(&cancel)).await.unwrap();
+        let dir = store.path_of(&meta.folder);
+        for (f, b) in [("mods/kullanici.jar", "u"), ("options.txt", "fov:90"), ("saves/Dunya/level.dat", "lvl"), ("saves/Dunya/region/r.mca", "reg")] {
+            std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(f), b).unwrap();
+        }
+        let port = srv.port;
+        Installed { _srv: srv, tmp, store, paths, net: n, port, folder: meta.folder, cancel }
+    }
+
+    impl Installed {
+        fn dir(&self) -> std::path::PathBuf {
+            self.store.path_of(&self.folder)
+        }
+        async fn switch(&self, file: u32) -> Result<InstanceMeta> {
+            switch_version_in(&ctx(&self.net, self.port), &self.store, &self.paths, &self.folder, file, &job(&self.cancel)).await
+        }
+    }
+
+    #[tokio::test]
+    async fn switch_syncs_pack_files_and_keeps_user_files() {
+        let t = installed_v1(two_versions()).await;
+        let dir = t.dir();
+        for f in ["mods/a-1.jar", "mods/b.jar", "mods/o1.jar"] {
+            assert!(dir.join(f).exists(), "{f} v1'de olmalı");
+        }
+        let meta = t.switch(901).await.unwrap();
+
+        let has = |f: &str| dir.join(f).exists();
+        assert!(!has("mods/a-1.jar") && !has("mods/b.jar") && !has("mods/o1.jar"), "eski paket dosyaları silinir");
+        assert!(has("mods/a-2.jar") && has("mods/c.jar") && has("mods/o2.jar"), "yeni paket dosyaları gelir");
+        assert!(has("mods/kullanici.jar"), "kullanıcının modu kalır");
+        assert_eq!(std::fs::read_to_string(dir.join("options.txt")).unwrap(), "fov:90", "kullanıcı ayarı kalır");
+        assert_eq!(std::fs::read(dir.join("saves/Dunya/region/r.mca")).unwrap(), b"reg", "dünya kalır");
+        assert_eq!(std::fs::read_to_string(dir.join("config/x.toml")).unwrap(), "v2", "paketin config'i yenilenir");
+        assert!(!dir.join(INSTALLING_MARKER).exists());
+        assert!(!t.tmp.path().join("instances/.vulu-tmp").exists(), "geçici klasör temizlenir");
+
+        assert_eq!(meta.modpack_version.as_deref(), Some("Paket 2.0"));
+        assert_eq!(meta.mc_version, "1.20.2");
+        assert_eq!(meta.modpack_project_id.as_deref(), Some("curseforge:500"));
+        let mut files = meta.pack_files.clone().unwrap();
+        files.sort();
+        assert_eq!(files, ["mods/a-2.jar", "mods/c.jar", "mods/o2.jar"]);
+        let mut content: Vec<_> = meta.content.iter().map(|c| c.file.as_str()).collect();
+        content.sort();
+        assert_eq!(content, ["mods/a-2.jar", "mods/c.jar"]);
+        assert_eq!(t.store.get(&t.folder).unwrap().pack_files, meta.pack_files, "diske yazıldı");
+
+        // yedek: dünya otomatik yedeklendi
+        let backups = t.paths.backups().join(&t.folder).join("Dunya");
+        let zips: Vec<_> = std::fs::read_dir(&backups).unwrap().flatten().collect();
+        assert_eq!(zips.len(), 1, "{zips:?}");
+        assert!(zips[0].file_name().to_string_lossy().contains("-otomatik-"), "{:?}", zips[0].file_name());
+    }
+
+    #[tokio::test]
+    async fn failed_switch_leaves_instance_as_it_was() {
+        let mut cf = two_versions();
+        cf.blobs.remove("/files/120/c.jar"); // v2'nin bir dosyası inemez
+        let t = installed_v1(cf).await;
+        let before = t.store.get(&t.folder).unwrap();
+        let r = t.switch(901).await;
+        assert!(r.is_err());
+        let dir = t.dir();
+        for f in ["mods/a-1.jar", "mods/b.jar", "mods/o1.jar", "mods/kullanici.jar"] {
+            assert!(dir.join(f).exists(), "{f} yerinde kalmalı");
+        }
+        assert!(!dir.join("mods/a-2.jar").exists() && !dir.join("mods/o2.jar").exists(), "yeni dosyalar yerleştirilmedi");
+        assert_eq!(std::fs::read_to_string(dir.join("config/x.toml")).unwrap(), "v1");
+        let after = t.store.get(&t.folder).unwrap();
+        assert_eq!(after, before, "instance.json değişmedi");
+        assert!(!t.tmp.path().join("instances/.vulu-tmp").exists());
+    }
+
+    #[tokio::test]
+    async fn cancelled_switch_leaves_instance_as_it_was() {
+        let t = installed_v1(two_versions()).await;
+        let before = t.store.get(&t.folder).unwrap();
+        let c = t.cancel.clone();
+        let log = move |s: &str| {
+            if s.contains("indiriliyor") {
+                c.cancel();
+            }
+        };
+        let r = switch_version_in(&ctx(&t.net, t.port), &t.store, &t.paths, &t.folder, 901, &Job { cancel: &t.cancel, log: &log }).await;
+        assert!(matches!(r, Err(Error::Net(vulu_net::Error::Cancelled))), "{r:?}");
+        assert!(t.dir().join("mods/a-1.jar").exists() && t.dir().join("mods/b.jar").exists());
+        assert!(!t.dir().join("mods/a-2.jar").exists());
+        assert_eq!(t.store.get(&t.folder).unwrap(), before);
+        assert!(!t.tmp.path().join("instances/.vulu-tmp").exists());
+    }
+
+    #[tokio::test]
+    async fn switch_rejects_foreign_instances_and_unknown_versions() {
+        let t = installed_v1(two_versions()).await;
+        let plain = t.store.create("Duz", "1.21.1", "vanilla", None).unwrap();
+        let e = switch_version_in(&ctx(&t.net, t.port), &t.store, &t.paths, &plain.folder, 901, &job(&t.cancel)).await.unwrap_err();
+        assert!(e.to_string().contains("CurseForge modpack'i değil"), "{e}");
+        let e = t.switch(777).await.unwrap_err();
+        assert!(e.to_string().contains("Sürüm bulunamadı"), "{e}");
+        assert!(t.dir().join("mods/a-1.jar").exists());
+    }
+
+    #[tokio::test]
+    async fn switch_without_pack_files_reads_old_version_zip() {
+        let t = installed_v1(two_versions()).await;
+        let mut m = t.store.get(&t.folder).unwrap();
+        m.pack_files = None;
+        t.store.save(&m).unwrap();
+        let meta = t.switch(901).await.unwrap();
+        let dir = t.dir();
+        assert!(!dir.join("mods/b.jar").exists() && !dir.join("mods/o1.jar").exists(), "eski sürümün zip'inden öğrenilen dosyalar silindi");
+        assert!(dir.join("mods/kullanici.jar").exists() && dir.join("mods/c.jar").exists());
+        assert_eq!(meta.pack_files.as_ref().map(Vec::len), Some(3));
+
+        // kurulu sürüm CurseForge'da bulunamıyorsa güvenle durur
+        let mut m = t.store.get(&t.folder).unwrap();
+        m.pack_files = None;
+        m.modpack_version = Some("kayıp sürüm".into());
+        t.store.save(&m).unwrap();
+        let e = t.switch(900).await.unwrap_err();
+        assert!(e.to_string().contains("yeniden kur"), "{e}");
+        assert!(dir.join("mods/a-2.jar").exists(), "hata değişiklik yapmadı");
+    }
+
+    #[tokio::test]
+    async fn switch_replaces_pending_manual_with_new_versions_list() {
+        let mut cf = two_versions();
+        cf.closed_file(30, 300, "kapali.jar", b"k");
+        cf.pack_file(
+            500,
+            902,
+            "Paket 3.0",
+            "2026-03-01T00:00:00Z",
+            pack_zip(versioned(&[(10, 110), (30, 300)], "1.20.2", "3.0"), &[]),
+        );
+        let t = installed_v1(cf).await;
+        let meta = t.switch(902).await.unwrap();
+        assert_eq!(meta.pending_manual.iter().map(|m| m.file_name.as_str()).collect::<Vec<_>>(), ["kapali.jar"]);
+        assert!(meta.pack_files.unwrap().contains(&"mods/kapali.jar".to_string()), "elle dosya paket dosyası sayılır");
     }
 }
