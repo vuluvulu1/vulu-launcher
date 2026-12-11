@@ -4,6 +4,7 @@
 mod error;
 pub mod args;
 pub mod assets;
+pub mod catalog;
 pub mod forge;
 pub mod install;
 pub mod java;

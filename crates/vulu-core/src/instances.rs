@@ -245,6 +245,38 @@ impl InstanceStore {
         Ok(meta)
     }
 
+    /// Kullanıcının kendi instance'ı (C# `InstanceStore.Create` + arayüz doğrulaması): ad 1-40 karakter, kontrol karakteri
+    /// yok, başka bir instance'ın adıyla (büyük/küçük harf farksız) çakışmaz; sürüm adları dosya/yol karakteri taşımaz.
+    /// Hata olursa klasör açılmaz (ya da açıldıysa silinir).
+    pub fn create_custom(&self, name: &str, mc_version: &str, loader: &str, loader_version: Option<&str>) -> Result<InstanceMeta> {
+        let name = name.trim();
+        if name.chars().any(char::is_control) {
+            return Err(Error::Invalid("Instance adı özel karakter içeremez.".into()));
+        }
+        if self.list().iter().any(|m| m.name.trim().to_lowercase() == name.to_lowercase()) {
+            return Err(Error::Invalid(format!("\"{name}\" adlı bir instance zaten var.")));
+        }
+        if !plain_version(mc_version.trim()) {
+            return Err(Error::Invalid("Minecraft sürümü seçilmedi ya da geçersiz.".into()));
+        }
+        if loader != "vanilla" && !loader_version.map(str::trim).is_some_and(plain_version) {
+            return Err(Error::Invalid("Mod yükleyici sürümü seçilmedi ya da geçersiz.".into()));
+        }
+        let before = self.dir_names();
+        self.create(name, mc_version, loader, loader_version).inspect_err(|_| {
+            // Yazım yarıda kaldıysa açılan klasör bırakılmaz
+            for n in self.dir_names().into_iter().filter(|n| !before.contains(n)) {
+                let _ = std::fs::remove_dir_all(self.path_of(&n));
+            }
+        })
+    }
+
+    fn dir_names(&self) -> std::collections::HashSet<String> {
+        std::fs::read_dir(&self.root)
+            .map(|rd| rd.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).collect())
+            .unwrap_or_default()
+    }
+
     /// Yalnız instance.json'u olan klasör silinir.
     pub fn delete(&self, folder: &str) -> Result<()> {
         self.get(folder)?;
@@ -283,6 +315,11 @@ pub fn slug(name: &str) -> String {
         out = out[..32].trim_matches('-').to_string();
     }
     out
+}
+
+/// Sürüm adı dosya/yol karakteri taşımaz: harf, rakam ve `. _ + -`.
+fn plain_version(v: &str) -> bool {
+    !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-')) && !v.starts_with('.')
 }
 
 fn is_reserved(folder: &str) -> bool {
@@ -345,6 +382,54 @@ mod tests {
         assert!(store.create("x", "1.21.1", "rift", Some("1")).is_err());
         assert_eq!(store.list().len(), 3);
         assert!(a.created_at.ends_with('Z') && a.created_at.len() == 28, "{}", a.created_at);
+    }
+
+    #[test]
+    fn create_custom_validates_name_and_versions_without_leaving_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(dir.path());
+        let a = store.create_custom("  Benim Dünyam ", "1.21.1", "fabric", Some("0.16.9")).unwrap();
+        assert_eq!((a.name.as_str(), a.folder.as_str(), a.loader_version.as_deref()), ("Benim Dünyam", "Benim-Dunyam", Some("0.16.9")));
+        let count = || std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(count(), 1);
+        for (name, mc, loader, lv) in [
+            ("", "1.21.1", "vanilla", None),
+            ("   ", "1.21.1", "vanilla", None),
+            (&"a".repeat(41)[..], "1.21.1", "vanilla", None),
+            ("tab\there", "1.21.1", "vanilla", None),
+            ("benim dünyam", "1.21.1", "vanilla", None),
+            ("BENIM DÜNYAM", "1.21.1", "vanilla", None),
+            ("Yeni", "", "vanilla", None),
+            ("Yeni", "1.21/../x", "vanilla", None),
+            ("Yeni", "1.21.1", "rift", Some("1")),
+            ("Yeni", "1.21.1", "forge", None),
+            ("Yeni", "1.21.1", "forge", Some("  ")),
+            ("Yeni", "1.21.1", "forge", Some("../../x")),
+        ] {
+            assert!(store.create_custom(name, mc, loader, lv).is_err(), "{name:?} {mc:?} {loader:?} {lv:?}");
+            assert_eq!(count(), 1, "hatalı istek klasör bırakmamalı: {name:?}");
+        }
+        // vanilla'da yükleyici sürümü yok sayılır
+        let v = store.create_custom("Duz", "1.21.1", "vanilla", Some("../x")).unwrap();
+        assert_eq!(v.loader_version, None);
+        assert_eq!(store.list().len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_custom_failure_to_save_leaves_no_half_instance() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("instances");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let store = InstanceStore::new(&root);
+        let r = store.create_custom("Yeni", "1.21.1", "vanilla", None);
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if r.is_ok() {
+            return; // kök kullanıcı: izin denetimi işlemez
+        }
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
     }
 
     #[test]

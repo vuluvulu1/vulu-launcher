@@ -17,3 +17,6 @@ hex.workspace = true
 lzma-rs.workspace = true
 md5 = { package = "md-5", version = "0.11" }
 tempfile.workspace = true
+
+[dev-dependencies]
+vulu-net = { workspace = true, features = ["test-server"] }
