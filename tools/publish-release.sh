@@ -55,6 +55,19 @@ if [ $PUBLISH -eq 1 ]; then
     [ -n "${VULU_RS_DIR:-}" ] || { echo "VULU_RS_DIR (sunucudaki releases/rs klasörü) gerekli" >&2; exit 2; }
 fi
 
+# VULU_DEV_* değişkenleri derlemeye `option_env!` ile girer (otomatik güncelleme/kaldırma, çökme kancaları): ortamda
+# unutulmuş biri yayın yapısına sızmasın. Yayında reddedilir (hiçbir iş yapılmadan), yerel denemede yüksek sesle uyarılır.
+dev_vars="$(env | sed -n 's/^\(VULU_DEV_[^=]*\)=.*/\1/p' | tr '\n' ' ')"
+if [ -n "$dev_vars" ]; then
+    if [ $PUBLISH -eq 1 ]; then
+        echo "--publish reddedildi: ortamda deneme kancaları var: $dev_vars" >&2
+        echo "Bunlar yayın yapısına girerdi; değişkenleri kaldırıp (unset) yeniden dene." >&2
+        exit 4
+    fi
+    echo "!!! UYARI: ortamda deneme kancaları var: $dev_vars" >&2
+    echo "!!! Bu yapı otomatik güncelleme/kaldırma/çökme gibi deneme davranışları içerebilir; YAYINLANMAMALI." >&2
+fi
+
 cd "$ROOT"
 export PATH="$HOME/.cargo/bin:$PATH"
 # Bilgisayar donmasın: ağır işler en düşük disk/işlemci önceliğinde (.cargo/config.toml da aynısını yapar)
