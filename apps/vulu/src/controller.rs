@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
 use vulu_auth::{Auth, KeyringStore};
+use vulu_core::backups;
 use vulu_core::pack_apply::{self, Job};
 use vulu_core::settings::Settings;
 use vulu_core::ui_state::UiState;
@@ -647,18 +648,40 @@ impl Worker {
         }
     }
 
+    /// Paket güncellemesi: önce instance'taki dünyalar yedeklenir; yedek alınamazsa güncelleme yapılmaz.
+    /// Hata metni oyna düğmesinde gösterilir.
+    async fn update_pack(&self, folder: &str, events: &vulu_play::Events) -> Result<(), String> {
+        let cancel = CancellationToken::new();
+        let store = InstanceStore::new(&self.paths.instances());
+        let backup = {
+            let (paths, dir, name, c, ev) = (self.paths.clone(), store.path_of(folder), folder.to_string(), cancel.clone(), events.clone());
+            tokio::task::spawn_blocking(move || {
+                let say = |world: &str| ev(Event::Log(t(Msg::BackingUp).replace("{}", world)));
+                backups::backup_all_before_update(&paths, &dir, &name, &c, &say)
+            })
+            .await
+        };
+        match backup {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => return Err(format!("{}: {e}", t(Msg::BackupFailedUpdate))),
+            Err(e) => return Err(format!("{}: {e}", t(Msg::BackupFailedUpdate))),
+        }
+        let ev = events.clone();
+        let log: Box<dyn Fn(&str) + Send + Sync> = Box::new(move |s| ev(Event::Log(s.to_string())));
+        let key = store.try_load(folder).and_then(|m| m.shared_pack_id).unwrap_or_default();
+        pack_apply::update(&self.net, &store, &key, &Job { cancel: &cancel, log: &*log })
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("{}: {e}", t(Msg::UpdateFailed)))
+    }
+
     async fn play(&self, folder: String, update: bool) {
         let Some(user) = self.user.lock().unwrap().clone() else { return };
         let sink = self.sink.clone();
         let events: vulu_play::Events = Arc::new(move |e| sink(Update::Play(e)));
         if update {
-            let cancel = CancellationToken::new();
-            let ev = events.clone();
-            let log: Box<dyn Fn(&str) + Send + Sync> = Box::new(move |s| ev(Event::Log(s.to_string())));
-            let store = InstanceStore::new(&self.paths.instances());
-            let key = store.try_load(&folder).and_then(|m| m.shared_pack_id).unwrap_or_default();
-            if let Err(e) = pack_apply::update(&self.net, &store, &key, &Job { cancel: &cancel, log: &*log }).await {
-                self.send(Update::PlayFailed(format!("{}: {e}", t(Msg::UpdateFailed))));
+            if let Err(msg) = self.update_pack(&folder, &events).await {
+                self.send(Update::PlayFailed(msg));
                 return;
             }
         }
@@ -1093,6 +1116,71 @@ mod tests {
         let ups = got.lock().unwrap();
         assert!(ups.iter().any(|u| matches!(u, Update::Job(JobUpdate::Done { folder }) if !folder.is_empty())), "{ups:?}");
         assert!(ups.iter().any(|u| matches!(u, Update::Packs(p) if p.len() == 1 && p[0].installed)), "{ups:?}");
+    }
+
+    /// Paketi kurar, instance klasörünü döner (testler için).
+    async fn installed(w: &Arc<Worker>, dir: &std::path::Path) -> (String, std::path::PathBuf) {
+        w.clone().handle(Cmd::InstallPack("p1".into())).await;
+        let folder = InstanceStore::new(&dir.join("instances")).list().remove(0).folder;
+        let inst = dir.join("instances").join(&folder);
+        (folder, inst)
+    }
+
+    fn events_sink() -> (vulu_play::Events, Arc<StdMutex<Vec<Event>>>) {
+        let got = Arc::new(StdMutex::new(Vec::new()));
+        let g = got.clone();
+        (Arc::new(move |e| g.lock().unwrap().push(e)), got)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn update_backs_up_worlds_first() {
+        let port = pack_server(std::time::Duration::ZERO).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, _) = worker(port, dir.path());
+        let (folder, inst) = installed(&w, dir.path()).await;
+        std::fs::create_dir_all(inst.join("saves/Yeni Dünya")).unwrap();
+        std::fs::write(inst.join("saves/Yeni Dünya/level.dat"), b"dunya").unwrap();
+        let (ev, got) = events_sink();
+        w.update_pack(&folder, &ev).await.expect("güncelleme");
+        let bd = dir.path().join("backups").join(&folder).join("Yeni Dünya");
+        let files: Vec<_> = std::fs::read_dir(&bd).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(files.len() == 1 && files[0].starts_with("Yeni Dünya-otomatik-") && files[0].ends_with(".zip"), "{files:?}");
+        let logs: Vec<String> = got.lock().unwrap().iter().filter_map(|e| if let Event::Log(l) = e { Some(l.clone()) } else { None }).collect();
+        let pos = |needle: &str| logs.iter().position(|l| l.contains(needle));
+        assert!(pos("Yeni Dünya yedekleniyor") < pos("güncelleniyor") && pos("güncelleniyor").is_some(), "yedek, güncellemeden önce: {logs:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn update_without_saves_skips_backup() {
+        let port = pack_server(std::time::Duration::ZERO).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, _) = worker(port, dir.path());
+        let (folder, _inst) = installed(&w, dir.path()).await;
+        let (ev, got) = events_sink();
+        w.update_pack(&folder, &ev).await.expect("dünyasız güncelleme sürer");
+        assert!(got.lock().unwrap().iter().any(|e| matches!(e, Event::Log(l) if l.contains("güncelleniyor"))), "güncelleme çalıştı");
+        assert!(!dir.path().join("backups").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn backup_failure_blocks_update() {
+        let port = pack_server(std::time::Duration::ZERO).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(port, dir.path());
+        *w.user.lock().unwrap() = Some("ali".into());
+        let (folder, inst) = installed(&w, dir.path()).await;
+        std::fs::create_dir_all(inst.join("saves/Dunya")).unwrap();
+        std::fs::write(inst.join("saves/Dunya/level.dat"), b"dunya").unwrap();
+        // yedek klasörü yerine dosya: yazılamaz
+        std::fs::write(dir.path().join("backups"), b"engel").unwrap();
+        w.play(folder.clone(), true).await;
+        let ups = got.lock().unwrap();
+        assert!(!ups.iter().any(|u| matches!(u, Update::Play(Event::Log(l)) if l.contains("güncelleniyor"))), "güncelleme başlamamalı: {ups:?}");
+        assert!(
+            ups.iter().any(|u| matches!(u, Update::PlayFailed(m) if m.starts_with("Dünyalar yedeklenemedi, paket güncellenmedi"))),
+            "{ups:?}"
+        );
+        assert_eq!(std::fs::read(inst.join("saves/Dunya/level.dat")).unwrap(), b"dunya");
     }
 
     #[tokio::test]

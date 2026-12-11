@@ -79,6 +79,9 @@ pub enum Msg {
     UpdateSigBad,
     UpdateSelfTestFailed,
     IssueNotAbsolute,
+    /// "{} yedekleniyor" (dünya adı)
+    BackingUp,
+    BackupFailedUpdate,
 }
 
 #[cfg(test)]
@@ -133,6 +136,8 @@ pub const ALL: &[Msg] = &[
     Msg::UpdateSigBad,
     Msg::UpdateSelfTestFailed,
     Msg::IssueNotAbsolute,
+    Msg::BackingUp,
+    Msg::BackupFailedUpdate,
 ];
 
 pub fn text(key: Msg, lang: Lang) -> &'static str {
@@ -219,6 +224,8 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
             "Yeni sürüm bu bilgisayarda çalışmadı; güncelleme iptal edildi",
             "The new version did not run on this computer; update cancelled",
         ),
+        Msg::BackingUp => ("{} yedekleniyor", "Backing up {}"),
+        Msg::BackupFailedUpdate => ("Dünyalar yedeklenemedi, paket güncellenmedi", "Worlds could not be backed up, pack not updated"),
         Msg::IssueNotAbsolute => ("Tam bir klasör yolu yaz (ör. /home/ali/vulu)", "Enter a full folder path (e.g. /home/ali/vulu)"),
     };
     match lang {
