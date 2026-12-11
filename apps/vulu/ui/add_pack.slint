@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { PrimaryButton, GhostButton } from "widgets.slint";
+import { CfBody, CfView } from "curseforge.slint";
 
 export struct PackRow {
     id: string,
@@ -30,24 +31,49 @@ component SourceCard inherits Rectangle {
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
-/// Paket ekle: vulu Packs, CurseForge (yakında), kendi instance'ım (yakında).
+/// Paket ekle: vulu Packs, CurseForge, kendi instance'ım (yakında).
 export component AddPackBody inherits VerticalLayout {
     in property <[PackRow]> packs;
     in property <bool> job-active;
     in property <string> job-pack;
     in property <string> job-text;
     in property <string> job-error;
+    in property <CfView> cf;
     callback install(string);
     callback cancel-job();
+    callback cf-open();
+    callback cf-search(string, string);
+    callback cf-set-loader(int);
+    callback cf-set-sort(int);
+    callback cf-page(int);
+    callback cf-details(int);
+    callback cf-back();
+    callback cf-select-file(int);
+    callback cf-install();
+    callback cf-import-zip();
     property <int> source: 0;
     spacing: 10px;
     HorizontalLayout {
         spacing: 8px;
         SourceCard { title: "vulu Packs"; note: @tr("hazır paketler"); active: root.source == 0; clicked => { root.source = 0; } }
-        SourceCard { title: "CurseForge"; soon: true; active: root.source == 1; clicked => { root.source = 1; } }
+        SourceCard { title: "CurseForge"; note: @tr("modpack ara, kur"); active: root.source == 1; clicked => { root.source = 1; root.cf-open(); } }
         SourceCard { title: @tr("Kendi instance'ım"); soon: true; active: root.source == 2; clicked => { root.source = 2; } }
     }
-    if root.source != 0: Rectangle {
+    if root.source == 1: CfBody {
+        vertical-stretch: 1;
+        v: root.cf; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
+        search(q, m) => { root.cf-search(q, m); }
+        set-loader(i) => { root.cf-set-loader(i); }
+        set-sort(i) => { root.cf-set-sort(i); }
+        page(d) => { root.cf-page(d); }
+        open(i) => { root.cf-details(i); }
+        back => { root.cf-back(); }
+        select-file(i) => { root.cf-select-file(i); }
+        install => { root.cf-install(); }
+        import-zip => { root.cf-import-zip(); }
+        cancel-job => { root.cancel-job(); }
+    }
+    if root.source == 2: Rectangle {
         Text { text: @tr("Bu bölüm yakında geliyor."); color: Theme.muted; font-size: 13px; }
     }
     if root.source == 0 && root.packs.length == 0: Rectangle {

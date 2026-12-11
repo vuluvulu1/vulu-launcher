@@ -20,6 +20,9 @@ export component InstanceBody inherits VerticalLayout {
     in property <bool> update;
     in property <int> ram;
     in property <bool> busy;
+    in property <bool> cf;
+    in property <string> modpack-version;
+    callback open-versions();
     callback update-now();
     callback open-folder();
     callback open-backups();
@@ -30,6 +33,11 @@ export component InstanceBody inherits VerticalLayout {
     Row { label: @tr("İçerik"); Text { text: @tr("yakında: modlar, kaynak paketleri, CurseForge'dan ekle"); color: Theme.muted; font-size: 12px; vertical-alignment: center; } }
     Row { label: @tr("Yedekler"); GhostButton { text: @tr("Yedekleri aç"); clicked => { root.open-backups(); } } Rectangle { } }
     if root.update: Row { label: @tr("Paket"); PrimaryButton { width: 160px; height: 32px; text: @tr("Güncelle ve oyna"); enabled: !root.busy; clicked => { root.update-now(); } } Rectangle { } }
+    if root.cf: Row {
+        label: @tr("Sürüm");
+        Text { text: root.modpack-version; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+        GhostButton { text: @tr("Sürümü değiştir"); enabled: !root.busy; clicked => { root.open-versions(); } }
+    }
     Row { label: @tr("Klasör"); GhostButton { text: @tr("Klasörü aç"); clicked => { root.open-folder(); } } Rectangle { } }
     Row {
         label: "RAM";

@@ -25,6 +25,9 @@ pub struct InstanceView {
     pub pending_manual: Vec<ManualRow>,
     /// 0 = ayarlardaki.
     pub ram_gb: u32,
+    /// CurseForge modpack'inden kurulmuş (sürüm değiştirilebilir).
+    pub cf_modpack: bool,
+    pub modpack_version: String,
 }
 
 /// Elle indirilecek dosya (katmandaki satır).
@@ -44,6 +47,141 @@ pub struct PackRow {
     /// "26.3 · Fabric · 129 içerik"
     pub meta: String,
     pub installed: bool,
+}
+
+/// CurseForge arama sonucu satırı.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CfRow {
+    pub id: u32,
+    pub name: String,
+    /// "yazar · 1.2M indirme"
+    pub meta: String,
+    pub summary: String,
+}
+
+/// Modpack sürümü (dosyası). `kind`: 0 release, 1 beta, 2 alpha.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CfFileRow {
+    pub id: u32,
+    pub name: String,
+    pub mc: String,
+    pub kind: i32,
+    /// CurseForge indirme adresi vermiyor (yapımcı izin vermiyor).
+    pub manual_only: bool,
+}
+
+/// Modpack ayrıntısı: kısa açıklama ve sürümler.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CfDetail {
+    pub id: u32,
+    pub name: String,
+    pub text: String,
+    /// Yapımcı başka uygulamalardan indirmeye izin vermiyor.
+    pub manual_only: bool,
+    pub files: Vec<CfFileRow>,
+    /// Seçili sürüm.
+    pub sel: usize,
+}
+
+/// Bir aramanın süzgeçleri; cevap hangi isteğe ait (eski cevaplar atılsın).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CfKey {
+    pub query: String,
+    pub mc: String,
+    pub loader: String,
+    pub sort: String,
+    pub page: u32,
+}
+
+/// Arama süzgeci seçenekleri: arayüzdeki sırayla (0 = varsayılan).
+pub const CF_LOADERS: [&str; 5] = ["", "forge", "neoforge", "fabric", "quilt"];
+pub const CF_SORTS: [&str; 5] = ["", "downloads", "newest", "updated", "relevance"];
+
+/// CurseForge ekranının durumu.
+#[derive(Debug, Clone, Default)]
+pub struct CfState {
+    pub query: String,
+    pub mc: String,
+    pub loader: usize,
+    pub sort: usize,
+    pub page: u32,
+    pub rows: Vec<CfRow>,
+    pub total: u32,
+    pub loading: bool,
+    pub loaded: bool,
+    pub error: Option<String>,
+    /// Son gönderilen arama; cevap bununla eşleşmezse atılır.
+    requested: Option<CfKey>,
+    pub detail: Option<CfDetail>,
+    pub detail_id: Option<u32>,
+    pub detail_loading: bool,
+    pub detail_error: Option<String>,
+    /// Açık instance'ın sürüm listesi.
+    pub versions: Vec<CfFileRow>,
+    pub versions_loading: bool,
+    pub versions_error: Option<String>,
+}
+
+impl CfState {
+    pub fn pages(&self) -> u32 {
+        self.total.div_ceil(vulu_core::curseforge::PAGE_SIZE).max(1)
+    }
+}
+
+/// 950 → "950", 12 300 → "12.3K", 4 560 000 → "4.6M".
+pub fn compact(n: u64) -> String {
+    match n {
+        0..=999 => n.to_string(),
+        1_000..=999_999 => format!("{:.1}K", n as f64 / 1e3),
+        1_000_000..=999_999_999 => format!("{:.1}M", n as f64 / 1e6),
+        _ => format!("{:.1}B", n as f64 / 1e9),
+    }
+}
+
+/// CurseForge açıklaması (HTML) → sade metin, en çok 700 karakter.
+pub fn html_text(html: &str) -> String {
+    let mut out = String::new();
+    let lower = html.to_ascii_lowercase();
+    // `html` ve `lower` aynı bayt dizilimine sahip (yalnız ASCII harfler küçülür)
+    let mut skip_to = 0;
+    for (i, c) in html.char_indices() {
+        if i < skip_to {
+            continue;
+        }
+        if c != '<' {
+            out.push(c);
+            continue;
+        }
+        let Some(close) = lower[i..].find('>') else { break };
+        skip_to = i + close + 1;
+        let closing = lower[i + 1..].starts_with('/');
+        let name: String = lower[i + 1..i + close].trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        if !closing && (name == "script" || name == "style") {
+            let end = format!("</{name}>");
+            skip_to = lower[skip_to..].find(&end).map_or(html.len(), |p| skip_to + p + end.len());
+        } else if name == "br" || (closing && matches!(name.as_str(), "p" | "li" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "tr")) {
+            out.push('\n');
+        }
+    }
+    let mut text = out;
+    for (from, to) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] {
+        text = text.replace(from, to);
+    }
+    // 2'den fazla ardışık satır sonu 2'ye iner
+    let mut collapsed = String::new();
+    let mut run = 0;
+    for c in text.chars() {
+        run = if c == '\n' { run + 1 } else { 0 };
+        if run <= 2 {
+            collapsed.push(c);
+        }
+    }
+    let collapsed = collapsed.trim();
+    if collapsed.chars().count() > 700 {
+        format!("{}…", collapsed.chars().take(700).collect::<String>())
+    } else {
+        collapsed.to_string()
+    }
 }
 
 impl InstanceView {
@@ -70,6 +208,8 @@ impl InstanceView {
                 .map(|m| ManualRow { title: m.title.clone(), url: m.url.clone(), file: format!("{}/{}", m.folder, m.file_name) })
                 .collect(),
             ram_gb: meta.ram_gb,
+            cf_modpack: meta.modpack_project_id.as_deref().is_some_and(|r| r.starts_with("curseforge:")),
+            modpack_version: meta.modpack_version.clone().unwrap_or_default(),
         }
     }
 }
@@ -120,6 +260,7 @@ pub enum Modal {
     Manual = 7,
     UpdatePrompt = 8,
     Backups = 9,
+    CfVersions = 10,
 }
 
 /// Ayarlar katmanının alanları (`settings.json`'a C# adlarıyla yazılır).
@@ -262,6 +403,11 @@ pub enum Update {
     Backups { folder: String, worlds: Vec<WorldInfo> },
     /// Yedek galerisindeki son işin sonucu.
     BackupMsg { ok: bool, text: String },
+    /// CurseForge arama cevabı: (satırlar, toplam) ya da hata metni.
+    CfResults { key: CfKey, result: Result<(Vec<CfRow>, u32), String> },
+    CfDetails { id: u32, result: Result<CfDetail, String> },
+    /// Instance'ın modpack sürümleri.
+    CfVersions { folder: String, result: Result<Vec<CfFileRow>, String> },
 }
 
 /// Oyun çıktısının son satırları.
@@ -340,6 +486,7 @@ pub struct Home {
     pub world_sel: usize,
     pub backup_confirm: Option<BackupConfirm>,
     pub backup_msg: Option<(bool, String)>,
+    pub cf: CfState,
 }
 
 /// Onay bekleyen yedek eylemi (iki adımlı düğme).
@@ -384,6 +531,7 @@ impl Default for Home {
             world_sel: 0,
             backup_confirm: None,
             backup_msg: None,
+            cf: CfState::default(),
         }
     }
 }
@@ -423,6 +571,11 @@ impl Home {
     /// Dünya yedekleme/geri yükleme işi sürüyor: oyun başlayıp dünyaya yazmasın.
     fn backup_job_active(&self) -> bool {
         self.job.as_ref().is_some_and(|j| j.backup)
+    }
+
+    /// CurseForge sürüm değiştirme sürüyor: o instance'ta oyun başlamaz, instance silinmez.
+    fn switch_job_active(&self) -> bool {
+        self.job.as_ref().is_some_and(|j| j.pack.starts_with("cf-switch:"))
     }
 
     fn update_applying(&self) -> bool {
@@ -479,7 +632,7 @@ impl Home {
 
     /// Oyna düğmesi.
     pub fn on_play(&mut self) -> Option<Cmd> {
-        if self.screen != Screen::Home || self.game_active() || self.update_applying() || self.backup_job_active() {
+        if self.screen != Screen::Home || self.game_active() || self.update_applying() || self.backup_job_active() || self.switch_job_active() {
             return None;
         }
         let cur = self.current()?.clone();
@@ -501,7 +654,7 @@ impl Home {
 
     /// Güncelleme sorusunun cevabı: "Güncelle ve oyna" / "Şimdilik oyna".
     pub fn on_update_choice(&mut self, update: bool) -> Option<Cmd> {
-        if self.game_active() || self.update_applying() || self.backup_job_active() {
+        if self.game_active() || self.update_applying() || self.backup_job_active() || self.switch_job_active() {
             return None;
         }
         self.start_play(update)
@@ -518,7 +671,7 @@ impl Home {
 
     /// Seçili instance'ı siler (onay katmanda alınır). Oyun açıkken olmaz.
     pub fn on_delete(&mut self) -> Option<Cmd> {
-        if self.game_active() {
+        if self.game_active() || self.switch_job_active() {
             return None;
         }
         let folder = self.current()?.folder.clone();
@@ -612,6 +765,13 @@ impl Home {
                 self.worlds.clear();
                 self.current().map(|c| Cmd::LoadBackups(c.folder.clone()))
             }
+            Modal::CfVersions => {
+                self.cf.versions.clear();
+                self.cf.versions_error = None;
+                let folder = self.current().filter(|c| c.cf_modpack).map(|c| c.folder.clone())?;
+                self.cf.versions_loading = true;
+                Some(Cmd::CfVersions(folder))
+            }
             Modal::AddPack => Some(Cmd::LoadPacks),
             Modal::Account => {
                 self.account_msg = None;
@@ -670,6 +830,140 @@ impl Home {
     pub fn on_settings(&mut self, f: impl FnOnce(&mut SettingsForm)) -> Option<Cmd> {
         f(&mut self.settings);
         Some(Cmd::SaveSettings(self.settings.clone()))
+    }
+
+    // --- CurseForge ---
+
+    fn cf_request(&mut self) -> Cmd {
+        let key = CfKey {
+            query: self.cf.query.clone(),
+            mc: self.cf.mc.clone(),
+            loader: CF_LOADERS[self.cf.loader].into(),
+            sort: CF_SORTS[self.cf.sort].into(),
+            page: self.cf.page,
+        };
+        self.cf.loading = true;
+        self.cf.error = None;
+        self.cf.requested = Some(key.clone());
+        Cmd::CfSearch { query: key.query, mc: key.mc, loader: key.loader, sort: key.sort, page: key.page }
+    }
+
+    /// CurseForge kartı açıldı: sonuç yoksa varsayılan (popüler) arama.
+    pub fn on_cf_open(&mut self) -> Option<Cmd> {
+        if self.cf.loaded || self.cf.loading {
+            return None;
+        }
+        self.cf.page = 0;
+        Some(self.cf_request())
+    }
+
+    /// "Ara": adı ve Minecraft sürümünü alır, ilk sayfadan başlar.
+    pub fn on_cf_search(&mut self, query: &str, mc: &str) -> Option<Cmd> {
+        self.cf.query = query.trim().into();
+        self.cf.mc = mc.trim().into();
+        self.cf.page = 0;
+        self.cf.detail = None;
+        self.cf.detail_id = None;
+        Some(self.cf_request())
+    }
+
+    pub fn on_cf_set_loader(&mut self, i: usize) -> Option<Cmd> {
+        if i >= CF_LOADERS.len() {
+            return None;
+        }
+        self.cf.loader = i;
+        self.cf.page = 0;
+        Some(self.cf_request())
+    }
+
+    pub fn on_cf_set_sort(&mut self, i: usize) -> Option<Cmd> {
+        if i >= CF_SORTS.len() {
+            return None;
+        }
+        self.cf.sort = i;
+        self.cf.page = 0;
+        Some(self.cf_request())
+    }
+
+    /// Sonraki (+1) / önceki (-1) sayfa.
+    pub fn on_cf_page(&mut self, delta: i32) -> Option<Cmd> {
+        if self.cf.loading {
+            return None;
+        }
+        let page = if delta > 0 { self.cf.page + 1 } else { self.cf.page.checked_sub(1)? };
+        if page >= self.cf.pages() {
+            return None;
+        }
+        self.cf.page = page;
+        Some(self.cf_request())
+    }
+
+    pub fn on_cf_details(&mut self, row: usize) -> Option<Cmd> {
+        let id = self.cf.rows.get(row)?.id;
+        self.cf.detail = None;
+        self.cf.detail_error = None;
+        self.cf.detail_id = Some(id);
+        self.cf.detail_loading = true;
+        Some(Cmd::CfDetails(id))
+    }
+
+    pub fn on_cf_back(&mut self) {
+        self.cf.detail = None;
+        self.cf.detail_id = None;
+        self.cf.detail_error = None;
+        self.cf.detail_loading = false;
+    }
+
+    pub fn on_cf_select_file(&mut self, i: usize) {
+        if let Some(d) = self.cf.detail.as_mut().filter(|d| i < d.files.len()) {
+            d.sel = i;
+        }
+    }
+
+    /// Yeni modpack kurulumu/içe aktarma başlayabilir mi (tek iş).
+    fn cf_job_free(&self) -> bool {
+        self.job.is_none() && !self.update_applying()
+    }
+
+    /// Seçili sürüm kurulabilir mi (indirme adresi var mı).
+    pub fn cf_can_install(&self) -> bool {
+        self.cf_job_free() && self.cf.detail.as_ref().and_then(|d| d.files.get(d.sel)).is_some_and(|f| !f.manual_only)
+    }
+
+    pub fn on_cf_install(&mut self) -> Option<Cmd> {
+        if !self.cf_can_install() {
+            return None;
+        }
+        let d = self.cf.detail.as_ref()?;
+        let (id, file) = (d.id, d.files.get(d.sel)?.id);
+        self.job = Some(Job { pack: format!("cf:{id}"), text: String::new(), backup: false });
+        self.job_error = None;
+        Some(Cmd::CfInstall { id, file: Some(file) })
+    }
+
+    pub fn on_cf_import_zip(&mut self) -> Option<Cmd> {
+        if !self.cf_job_free() {
+            return None;
+        }
+        self.job = Some(Job { pack: "cf:zip".into(), text: String::new(), backup: false });
+        self.job_error = None;
+        Some(Cmd::CfImportZip)
+    }
+
+    /// Sürüm değiştirilebilir mi: başka iş ve oyun yokken, CurseForge instance'ında.
+    pub fn cf_can_switch(&self) -> bool {
+        self.cf_job_free() && !self.game_active() && self.current().is_some_and(|c| c.cf_modpack)
+    }
+
+    pub fn on_cf_switch(&mut self, i: usize) -> Option<Cmd> {
+        if !self.cf_can_switch() {
+            return None;
+        }
+        let file = self.cf.versions.get(i).filter(|f| !f.manual_only)?.id;
+        let folder = self.current()?.folder.clone();
+        self.job = Some(Job { pack: format!("cf-switch:{folder}"), text: String::new(), backup: false });
+        self.job_error = None;
+        Some(Cmd::CfSwitch { folder, file })
     }
 
     pub fn on_cancel_job(&mut self) -> Option<Cmd> {
@@ -759,6 +1053,51 @@ impl Home {
                 }
             }
             Update::BackupMsg { ok, text } => self.backup_msg = Some((ok, text)),
+            Update::CfResults { key, result } => {
+                if self.cf.requested.as_ref() != Some(&key) {
+                    return;
+                }
+                self.cf.loading = false;
+                match result {
+                    Ok((rows, total)) => {
+                        self.cf.rows = rows;
+                        self.cf.total = total;
+                        self.cf.loaded = true;
+                        self.cf.error = None;
+                    }
+                    Err(e) => {
+                        // sayfa geri alınır: ekrandaki sonuçlar eski sayfaya ait
+                        self.cf.rows.clear();
+                        self.cf.total = 0;
+                        self.cf.loaded = false;
+                        self.cf.error = Some(e);
+                    }
+                }
+            }
+            Update::CfDetails { id, result } => {
+                if self.cf.detail_id == Some(id) {
+                    self.cf.detail_loading = false;
+                    match result {
+                        Ok(d) => self.cf.detail = Some(d),
+                        Err(e) => {
+                            self.cf.detail = None;
+                            self.cf.detail_error = Some(e);
+                        }
+                    }
+                }
+            }
+            Update::CfVersions { folder, result } => {
+                if self.current().is_some_and(|c| c.folder == folder) {
+                    self.cf.versions_loading = false;
+                    match result {
+                        Ok(v) => self.cf.versions = v,
+                        Err(e) => {
+                            self.cf.versions.clear();
+                            self.cf.versions_error = Some(e);
+                        }
+                    }
+                }
+            }
             Update::Play(e) => self.on_event(e),
             Update::PlayFailed(msg) => self.play = PlayButton::Error(msg),
             Update::Job(j) => match j {
@@ -768,11 +1107,16 @@ impl Home {
                     }
                 }
                 JobUpdate::Done { folder } => {
+                    let curseforge = self.job.as_ref().is_some_and(|j| j.pack.starts_with("cf"));
                     self.job = None;
                     if let Some(i) = self.instances.iter().position(|v| v.folder == folder) {
                         self.selected = i;
                     }
                     self.celebrate = true;
+                    // CurseForge'un indirmeye izin vermediği dosyalar varsa liste hemen açılır
+                    if curseforge && self.current().is_some_and(|c| !c.pending_manual.is_empty()) {
+                        self.modal = Modal::Manual;
+                    }
                 }
                 JobUpdate::Cancelled | JobUpdate::Finished => self.job = None,
                 JobUpdate::Failed(msg) => {
@@ -1314,5 +1658,207 @@ mod tests {
         let file = "Silinmis-elle-20260101-000002.zip";
         assert!(h.on_restore(file).is_none());
         assert!(matches!(h.on_restore(file), Some(Cmd::RestoreBackup { .. })));
+    }
+
+    // --- CurseForge ---
+
+    fn cf_instance(folder: &str) -> InstanceView {
+        InstanceView { cf_modpack: true, modpack_version: "Paket 1.0".into(), ..inst(folder) }
+    }
+
+    fn cf_home() -> Home {
+        let mut h = Home::default();
+        h.apply(Update::LoggedIn { user: "ali".into(), online: true, can_offline: false });
+        h.apply(Update::Instances(vec![cf_instance("cf"), inst("duz")]));
+        h
+    }
+
+    fn cf_rows(n: usize) -> Vec<CfRow> {
+        (0..n).map(|i| CfRow { id: i as u32 + 1, name: format!("Paket {i}"), ..Default::default() }).collect()
+    }
+
+    fn cf_file(id: u32, manual: bool) -> CfFileRow {
+        CfFileRow { id, name: format!("sürüm {id}"), mc: "1.20.1".into(), kind: 0, manual_only: manual }
+    }
+
+    fn cf_detail(id: u32) -> CfDetail {
+        CfDetail { id, name: "Paket".into(), text: "açıklama".into(), manual_only: false, files: vec![cf_file(11, false), cf_file(12, true)], sel: 0 }
+    }
+
+    /// Sonuç satırına tıklar, ayrıntı cevabını uygular.
+    fn open_detail(h: &mut Home, id: u32) {
+        h.cf.rows = vec![CfRow { id, ..Default::default() }];
+        assert_eq!(h.on_cf_details(0), Some(Cmd::CfDetails(id)));
+        h.apply(Update::CfDetails { id, result: Ok(cf_detail(id)) });
+        assert!(h.cf.detail.is_some() && !h.cf.detail_loading);
+    }
+
+    /// Arama gönderir, sonucu uygular.
+    fn searched(h: &mut Home, total: u32, rows: usize) -> CfKey {
+        let Some(Cmd::CfSearch { query, mc, loader, sort, page }) = h.on_cf_search("x", "1.20.1") else { panic!("arama gitmedi") };
+        let key = CfKey { query, mc, loader, sort, page };
+        h.apply(Update::CfResults { key: key.clone(), result: Ok((cf_rows(rows), total)) });
+        key
+    }
+
+    #[test]
+    fn cf_install_and_switch_are_gated() {
+        let mut h = cf_home();
+        open_detail(&mut h, 5);
+        // iş sürerken kurulum/değiştirme yok
+        h.apply(Update::Job(JobUpdate::Progress { text: String::new() }));
+        h.job = Some(Job { pack: "x".into(), text: String::new(), backup: false });
+        assert!(h.on_cf_install().is_none());
+        assert!(h.on_cf_switch(0).is_none());
+        h.job = None;
+        // kurulum: ilk dosya seçili, iş şeridi açılır
+        let cmd = h.on_cf_install();
+        assert_eq!(cmd, Some(Cmd::CfInstall { id: 5, file: Some(11) }));
+        assert!(h.job.is_some());
+        assert!(h.on_cf_install().is_none(), "ikinci kurulum olmaz");
+        h.apply(Update::Job(JobUpdate::Cancelled));
+        // elle indirilecek dosya (indirme adresi yok) kurulamaz
+        h.on_cf_select_file(1);
+        assert!(h.on_cf_install().is_none());
+        // zip içe aktarma da iş sürerken olmaz
+        assert_eq!(h.on_cf_import_zip(), Some(Cmd::CfImportZip));
+        assert!(h.on_cf_import_zip().is_none());
+        h.apply(Update::Job(JobUpdate::Cancelled));
+
+        // sürüm değiştirme: yalnız CurseForge instance'ı, oyun kapalıyken
+        h.apply(Update::CfVersions { folder: "cf".into(), result: Ok(vec![cf_file(21, false), cf_file(22, true)]) });
+        assert!(h.on_cf_switch(1).is_none(), "elle indirilecek sürüme geçilmez");
+        h.play = PlayButton::InGame;
+        assert!(h.on_cf_switch(0).is_none(), "oyun açıkken değiştirme yok");
+        h.play = PlayButton::Play;
+        h.select(1);
+        assert!(h.on_cf_switch(0).is_none(), "CurseForge olmayan instance");
+        h.select(0);
+        assert_eq!(h.on_cf_switch(0), Some(Cmd::CfSwitch { folder: "cf".into(), file: 21 }));
+        assert!(h.job.is_some() && !h.job.as_ref().unwrap().backup);
+        assert!(h.on_play().is_none(), "değiştirme sürerken OYNA başlamaz");
+        assert!(h.on_cf_switch(0).is_none());
+        h.apply(Update::Job(JobUpdate::Done { folder: "cf".into() }));
+        assert!(matches!(h.on_play(), Some(Cmd::Play { .. })));
+    }
+
+    #[test]
+    fn cf_results_paginate_and_ignore_stale_answers() {
+        let mut h = cf_home();
+        let first = searched(&mut h, 45, 20);
+        assert_eq!((h.cf.page, h.cf.rows.len(), h.cf.total), (0, 20, 45));
+        assert!(h.on_cf_page(-1).is_none(), "ilk sayfadan geri yok");
+        let Some(Cmd::CfSearch { page, query, .. }) = h.on_cf_page(1) else { panic!() };
+        assert_eq!((page, query.as_str()), (1, "x"), "aynı süzgeçle sonraki sayfa");
+        assert!(h.cf.loading);
+        assert!(h.on_cf_page(1).is_none(), "yüklenirken sayfa değişmez");
+        // eski (ilk sayfa) cevabı geç gelirse yoksayılır
+        h.apply(Update::CfResults { key: first, result: Ok((cf_rows(3), 45)) });
+        assert!(h.cf.loading && h.cf.rows.len() == 20);
+        let key = CfKey { query: "x".into(), mc: "1.20.1".into(), loader: String::new(), sort: String::new(), page: 1 };
+        h.apply(Update::CfResults { key, result: Ok((cf_rows(20), 45)) });
+        assert!(!h.cf.loading);
+        assert!(h.on_cf_page(1).is_some(), "son sayfa 40-44");
+        h.apply(Update::CfResults {
+            key: CfKey { query: "x".into(), mc: "1.20.1".into(), loader: String::new(), sort: String::new(), page: 2 },
+            result: Ok((cf_rows(5), 45)),
+        });
+        assert!(h.on_cf_page(1).is_none(), "son sayfadan sonrası yok");
+        assert!(h.on_cf_page(-1).is_some());
+    }
+
+    #[test]
+    fn cf_filters_restart_the_search_from_page_zero() {
+        let mut h = cf_home();
+        searched(&mut h, 100, 20);
+        h.on_cf_page(1);
+        h.apply(Update::CfResults {
+            key: CfKey { query: "x".into(), mc: "1.20.1".into(), loader: String::new(), sort: String::new(), page: 1 },
+            result: Ok((cf_rows(20), 100)),
+        });
+        let Some(Cmd::CfSearch { loader, sort, page, .. }) = h.on_cf_set_loader(2) else { panic!() };
+        assert_eq!((loader.as_str(), sort.as_str(), page), ("neoforge", "", 0));
+        h.apply(Update::CfResults { key: CfKey { query: "x".into(), mc: "1.20.1".into(), loader: "neoforge".into(), sort: String::new(), page: 0 }, result: Ok((vec![], 0)) });
+        let Some(Cmd::CfSearch { sort, .. }) = h.on_cf_set_sort(1) else { panic!() };
+        assert_eq!(sort, "downloads");
+        assert_eq!(h.cf.loader, 2, "süzgeçler yerinde");
+    }
+
+    #[test]
+    fn cf_errors_are_shown_and_search_can_be_retried() {
+        let mut h = cf_home();
+        let Some(Cmd::CfSearch { query, mc, loader, sort, page }) = h.on_cf_search("", "") else { panic!() };
+        let key = CfKey { query, mc, loader, sort, page };
+        h.apply(Update::CfResults { key, result: Err("CurseForge için oturum gerekli".into()) });
+        assert!(!h.cf.loading);
+        assert_eq!(h.cf.error.as_deref(), Some("CurseForge için oturum gerekli"));
+        assert!(h.cf.rows.is_empty());
+        assert!(h.on_cf_search("a", "").is_some(), "yeniden denenebilir");
+        assert!(h.cf.error.is_none());
+        // ayrıntı hatası
+        let Some(Cmd::CfDetails(7)) = ({ h.cf.rows = cf_rows(7); h.on_cf_details(6) }) else { panic!() };
+        h.apply(Update::CfDetails { id: 7, result: Err("yok".into()) });
+        assert_eq!(h.cf.detail_error.as_deref(), Some("yok"));
+        assert!(h.cf.detail.is_none());
+    }
+
+    #[test]
+    fn cf_open_searches_once() {
+        let mut h = cf_home();
+        assert!(matches!(h.on_cf_open(), Some(Cmd::CfSearch { page: 0, .. })));
+        assert!(h.on_cf_open().is_none(), "yüklenirken ikincisi gitmez");
+        let key = CfKey { query: String::new(), mc: String::new(), loader: String::new(), sort: String::new(), page: 0 };
+        h.apply(Update::CfResults { key, result: Ok((cf_rows(2), 2)) });
+        assert!(h.on_cf_open().is_none(), "yüklü sonuç varken yeniden aranmaz");
+    }
+
+    #[test]
+    fn cf_install_done_opens_manual_list_when_files_are_pending() {
+        let mut h = cf_home();
+        open_detail(&mut h, 5);
+        h.modal = Modal::AddPack;
+        h.on_cf_install();
+        let mut fresh = inst("yeni");
+        fresh.pending_manual = vec![ManualRow { title: "x".into(), url: "u".into(), file: "mods/x.jar".into() }];
+        h.apply(Update::Instances(vec![cf_instance("cf"), inst("duz"), fresh]));
+        h.apply(Update::Job(JobUpdate::Done { folder: "yeni".into() }));
+        assert_eq!(h.current().unwrap().folder, "yeni");
+        assert_eq!(h.modal, Modal::Manual);
+        // vulu Packs kurulumunda katman kendiliğinden açılmaz (OYNA zaten sorar)
+        let mut h2 = home(&["a"]);
+        h2.on_install("p1");
+        let mut fresh = inst("b");
+        fresh.pending_manual = vec![ManualRow::default()];
+        h2.apply(Update::Instances(vec![inst("a"), fresh]));
+        h2.apply(Update::Job(JobUpdate::Done { folder: "b".into() }));
+        assert_eq!(h2.modal, Modal::None);
+    }
+
+    #[test]
+    fn versions_modal_requests_list_only_for_curseforge_instances() {
+        let mut h = cf_home();
+        assert_eq!(h.on_modal(Modal::CfVersions), Some(Cmd::CfVersions("cf".into())));
+        h.select(1);
+        assert_eq!(h.on_modal(Modal::CfVersions), None);
+        // başka instance'ın eski cevabı yoksayılır
+        h.select(0);
+        h.on_modal(Modal::CfVersions);
+        h.apply(Update::CfVersions { folder: "baska".into(), result: Ok(vec![cf_file(1, false)]) });
+        assert!(h.cf.versions.is_empty());
+    }
+
+    #[test]
+    fn html_descriptions_become_plain_text() {
+        let html = "<h2>Başlık</h2><p>Merhaba &amp; <b>dünya</b>&nbsp;!</p><ul><li>bir</li><li>iki</li></ul><script>x()</script><br><br><br><p>son</p>";
+        assert_eq!(html_text(html), "Başlık\nMerhaba & dünya !\nbir\niki\n\nson");
+        assert!(html_text(&"a".repeat(2000)).chars().count() <= 701);
+    }
+
+    #[test]
+    fn compact_counts() {
+        assert_eq!(compact(950), "950");
+        assert_eq!(compact(12_300), "12.3K");
+        assert_eq!(compact(4_560_000), "4.6M");
+        assert_eq!(compact(1_200_000_000), "1.2B");
     }
 }

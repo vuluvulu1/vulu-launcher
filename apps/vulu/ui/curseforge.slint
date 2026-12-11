@@ -1,0 +1,211 @@
+import { Theme } from "theme.slint";
+import { PrimaryButton, GhostButton, Chip, Field } from "widgets.slint";
+
+export struct CfRow {
+    name: string,
+    meta: string,
+    summary: string,
+}
+
+/// kind: 0 release, 1 beta, 2 alpha
+export struct CfFileRow {
+    name: string,
+    mc: string,
+    kind: int,
+    manual: bool,
+}
+
+component KindTag inherits Text {
+    in property <int> kind;
+    text: root.kind == 1 ? @tr("beta") : root.kind == 2 ? @tr("alpha") : "";
+    color: Theme.muted; font-size: 11px; vertical-alignment: center;
+}
+
+/// CurseForge ekranının görünümü (Rust `ui::render` doldurur).
+export struct CfView {
+    rows: [CfRow],
+    status: string,
+    error: bool,
+    has-prev: bool,
+    has-next: bool,
+    loader: int,
+    sort: int,
+    detail-open: bool,
+    detail-name: string,
+    detail-text: string,
+    detail-note: string,
+    files: [CfFileRow],
+    file-sel: int,
+    can-install: bool,
+}
+
+/// Sürüm değiştirme ekranının görünümü.
+export struct CfVerView {
+    files: [CfFileRow],
+    status: string,
+    error: bool,
+    enabled: bool,
+}
+
+/// CurseForge modpack arama ekranı (Paket ekle katmanının içinde); işlevsel, görünüş sonraki aşamada.
+export component CfBody inherits VerticalLayout {
+    in property <CfView> v;
+    in property <bool> job-active;
+    in property <string> job-text;
+    in property <string> job-error;
+    callback search(string, string);
+    callback set-loader(int);
+    callback set-sort(int);
+    callback page(int);
+    callback open(int);
+    callback back();
+    callback select-file(int);
+    callback install();
+    callback import-zip();
+    callback cancel-job();
+    spacing: 6px;
+
+    if !root.v.detail-open: HorizontalLayout {
+        spacing: 6px; height: 34px;
+        q := Field { placeholder: @tr("Modpack ara"); accepted => { root.search(q.text, mc.text); } }
+        mc := Field { width: 90px; placeholder: "1.20.1"; accepted => { root.search(q.text, mc.text); } }
+        PrimaryButton { width: 64px; height: 34px; text: @tr("Ara"); clicked => { root.search(q.text, mc.text); } }
+    }
+    if !root.v.detail-open: HorizontalLayout {
+        spacing: 4px; height: 26px;
+        Text { text: @tr("Yükleyici"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+        Chip { text: @tr("Hepsi"); on: root.v.loader == 0; clicked => { root.set-loader(0); } }
+        Chip { text: "Forge"; on: root.v.loader == 1; clicked => { root.set-loader(1); } }
+        Chip { text: "NeoForge"; on: root.v.loader == 2; clicked => { root.set-loader(2); } }
+        Chip { text: "Fabric"; on: root.v.loader == 3; clicked => { root.set-loader(3); } }
+        Chip { text: "Quilt"; on: root.v.loader == 4; clicked => { root.set-loader(4); } }
+        Rectangle { }
+    }
+    if !root.v.detail-open: HorizontalLayout {
+        spacing: 4px; height: 26px;
+        Text { text: @tr("Sıralama"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+        Chip { text: @tr("Popüler"); on: root.v.sort == 0; clicked => { root.set-sort(0); } }
+        Chip { text: @tr("İndirme"); on: root.v.sort == 1; clicked => { root.set-sort(1); } }
+        Chip { text: @tr("Yeni"); on: root.v.sort == 2; clicked => { root.set-sort(2); } }
+        Chip { text: @tr("Güncellenen"); on: root.v.sort == 3; clicked => { root.set-sort(3); } }
+        Chip { text: @tr("Alaka"); on: root.v.sort == 4; clicked => { root.set-sort(4); } }
+        Rectangle { }
+    }
+    if !root.v.detail-open: Text {
+        text: root.v.status; color: root.v.error ? Theme.danger : Theme.muted; font-size: 12px; wrap: word-wrap;
+        accessible-role: text;
+    }
+    if !root.v.detail-open: Flickable {
+        vertical-stretch: 1;
+        content-height: list.preferred-height;
+        list := VerticalLayout {
+            spacing: 4px;
+            for r[i] in root.v.rows: Rectangle {
+                height: 48px; border-radius: 4px; background: row-touch.has-hover ? Theme.paper-deep : Theme.card;
+                accessible-role: button; accessible-label: r.name;
+                accessible-action-default => { root.open(i); }
+                VerticalLayout {
+                    padding-left: 10px; padding-right: 10px; padding-top: 5px; padding-bottom: 5px; spacing: 1px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: r.name; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
+                        Text { text: r.meta; color: Theme.muted; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                    Text { text: r.summary; color: Theme.muted; font-size: 11px; overflow: elide; }
+                }
+                row-touch := TouchArea { clicked => { root.open(i); } mouse-cursor: pointer; }
+            }
+        }
+    }
+    if !root.v.detail-open: HorizontalLayout {
+        spacing: 6px; height: 32px;
+        GhostButton { text: "‹"; enabled: root.v.has-prev && !root.job-active; clicked => { root.page(-1); } }
+        GhostButton { text: "›"; enabled: root.v.has-next && !root.job-active; clicked => { root.page(1); } }
+        Rectangle { }
+        GhostButton { text: @tr("Zip içe aktar…"); enabled: !root.job-active; clicked => { root.import-zip(); } }
+    }
+
+    if root.v.detail-open: HorizontalLayout {
+        spacing: 8px; height: 30px;
+        GhostButton { text: @tr("‹ Geri"); clicked => { root.back(); } }
+        Text { text: root.v.detail-name; color: Theme.ink; font-size: 15px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+    }
+    if root.v.detail-open && root.v.detail-note != "": Text { text: root.v.detail-note; color: Theme.danger; font-size: 11px; wrap: word-wrap; }
+    if root.v.detail-open: Flickable {
+        height: 74px;
+        content-height: desc.preferred-height;
+        desc := Text { width: parent.width; text: root.v.detail-text; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
+    }
+    if root.v.detail-open: Flickable {
+        vertical-stretch: 1;
+        content-height: vlist.preferred-height;
+        vlist := VerticalLayout {
+            spacing: 3px;
+            for f[i] in root.v.files: Rectangle {
+                height: 28px; border-radius: 3px;
+                background: i == root.v.file-sel ? Theme.accent.with-alpha(0.25) : vtouch.has-hover ? Theme.paper-deep : Theme.card;
+                accessible-role: button; accessible-label: f.name; accessible-checked: i == root.v.file-sel;
+                accessible-action-default => { root.select-file(i); }
+                HorizontalLayout {
+                    padding-left: 8px; padding-right: 8px; spacing: 8px;
+                    Text { text: f.name; color: Theme.ink; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                    Text { text: f.mc; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                    KindTag { kind: f.kind; }
+                    if f.manual: Text { text: @tr("elle indirilir"); color: Theme.danger; font-size: 11px; vertical-alignment: center; }
+                }
+                vtouch := TouchArea { clicked => { root.select-file(i); } mouse-cursor: pointer; }
+            }
+        }
+    }
+    if root.v.detail-open: HorizontalLayout {
+        spacing: 8px; height: 34px; alignment: end;
+        PrimaryButton { width: 120px; height: 34px; text: @tr("Kur"); enabled: root.v.can-install; clicked => { root.install(); } }
+    }
+
+    if root.job-active: HorizontalLayout {
+        spacing: 8px; height: 30px;
+        Text { text: root.job-text; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; }
+        GhostButton { text: @tr("İptal"); tint: Theme.danger; clicked => { root.cancel-job(); } }
+    }
+    if !root.job-active && root.job-error != "": Text { text: root.job-error; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+}
+
+/// Instance'ın modpack sürümleri: birine geçilir (yeni dosyalar önce indirilir, dünyalar yedeklenir).
+export component CfVersionsBody inherits VerticalLayout {
+    in property <CfVerView> v;
+    in property <bool> job-active;
+    in property <string> job-text;
+    in property <string> job-error;
+    callback choose(int);
+    callback cancel-job();
+    spacing: 6px;
+    Text {
+        text: @tr("Sürüm değişince paketin dosyaları yenisine eşitlenir; kendi eklediğin mod ve ayarlara dokunulmaz. Önce dünyaların yedeği alınır.");
+        color: Theme.muted; font-size: 12px; wrap: word-wrap;
+    }
+    if root.v.status != "": Text { text: root.v.status; color: root.v.error ? Theme.danger : Theme.muted; font-size: 12px; wrap: word-wrap; }
+    Flickable {
+        vertical-stretch: 1;
+        content-height: list.preferred-height;
+        list := VerticalLayout {
+            spacing: 3px;
+            for f[i] in root.v.files: Rectangle {
+                height: 32px; border-radius: 3px; background: Theme.card;
+                HorizontalLayout {
+                    padding-left: 8px; padding-right: 6px; spacing: 8px;
+                    Text { text: f.name; color: Theme.ink; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                    Text { text: f.mc; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                    KindTag { kind: f.kind; }
+                    if f.manual: Text { text: @tr("elle indirilir"); color: Theme.danger; font-size: 11px; vertical-alignment: center; }
+                    GhostButton { height: 26px; text: @tr("Bu sürüme geç"); enabled: root.v.enabled && !f.manual; clicked => { root.choose(i); } }
+                }
+            }
+        }
+    }
+    if root.job-active: HorizontalLayout {
+        spacing: 8px; height: 30px;
+        Text { text: root.job-text; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; }
+        GhostButton { text: @tr("İptal"); tint: Theme.danger; clicked => { root.cancel-job(); } }
+    }
+    if !root.job-active && root.job-error != "": Text { text: root.job-error; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+}

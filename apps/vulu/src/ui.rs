@@ -8,7 +8,8 @@ use vulu_play::Stage;
 
 use crate::messages::{Msg, t};
 use crate::state::{Home, Modal, PlayButton, Screen};
-use crate::{BackupRow, InstanceRow, MainWindow, ManualRow, PackRow, WorldRow};
+use crate::state::CfFileRow as StFile;
+use crate::{BackupRow, CfFileRow, CfRow, CfVerView, CfView, InstanceRow, MainWindow, ManualRow, PackRow, WorldRow};
 use vulu_core::backups::Kind;
 
 /// Oyna düğmesi: (tür, düğme metni, altındaki durum metni, ilerleme 0–1 ya da -1 belirsiz).
@@ -85,6 +86,75 @@ fn size_text(n: u32) -> slint::SharedString {
     if n == 0 { "".into() } else { n.to_string().into() }
 }
 
+fn file_rows(files: &[StFile]) -> ModelRc<CfFileRow> {
+    let rows: Vec<CfFileRow> = files
+        .iter()
+        .map(|f| CfFileRow { name: f.name.clone().into(), mc: f.mc.clone().into(), kind: f.kind, manual: f.manual_only })
+        .collect();
+    ModelRc::from(Rc::new(VecModel::from(rows)))
+}
+
+/// CurseForge arama/ayrıntı ekranı.
+pub fn cf_view(h: &Home) -> CfView {
+    let c = &h.cf;
+    let status = if let Some(e) = &c.error {
+        e.clone()
+    } else if c.loading {
+        t(Msg::CfSearching).into()
+    } else if c.loaded && c.rows.is_empty() {
+        t(Msg::CfNoResults).into()
+    } else if c.loaded {
+        t(Msg::CfCount).replacen("{}", &c.total.to_string(), 1).replacen("{}", &(c.page + 1).to_string(), 1).replacen("{}", &c.pages().to_string(), 1)
+    } else {
+        String::new()
+    };
+    let rows: Vec<CfRow> = c
+        .rows
+        .iter()
+        .map(|r| CfRow { name: r.name.clone().into(), meta: r.meta.clone().into(), summary: r.summary.clone().into() })
+        .collect();
+    let detail_open = c.detail.is_some() || c.detail_loading || c.detail_error.is_some();
+    let d = c.detail.as_ref();
+    let selected_closed = d.and_then(|d| d.files.get(d.sel)).is_some_and(|f| f.manual_only);
+    let (detail_name, detail_text) = match (d, c.detail_loading, &c.detail_error) {
+        (Some(d), _, _) => (d.name.clone(), d.text.clone()),
+        (None, true, _) => (String::new(), t(Msg::CfLoading).into()),
+        (None, false, Some(e)) => (String::new(), e.clone()),
+        _ => (String::new(), String::new()),
+    };
+    CfView {
+        rows: ModelRc::from(Rc::new(VecModel::from(rows))),
+        status: status.into(),
+        error: c.error.is_some(),
+        has_prev: c.page > 0 && !c.loading,
+        has_next: c.page + 1 < c.pages() && !c.loading,
+        loader: c.loader as i32,
+        sort: c.sort as i32,
+        detail_open,
+        detail_name: detail_name.into(),
+        detail_text: detail_text.into(),
+        detail_note: if d.is_some_and(|d| d.manual_only) || selected_closed { t(Msg::CfManualNote).into() } else { "".into() },
+        files: file_rows(d.map_or(&[], |d| d.files.as_slice())),
+        file_sel: d.map_or(0, |d| d.sel as i32),
+        can_install: h.cf_can_install(),
+    }
+}
+
+/// Sürüm değiştirme ekranı.
+pub fn cf_ver_view(h: &Home) -> CfVerView {
+    let c = &h.cf;
+    let status = if let Some(e) = &c.versions_error {
+        e.clone()
+    } else if c.versions_loading {
+        t(Msg::CfLoading).into()
+    } else if c.versions.is_empty() {
+        t(Msg::CfNoVersions).into()
+    } else {
+        String::new()
+    };
+    CfVerView { files: file_rows(&c.versions), status: status.into(), error: c.versions_error.is_some(), enabled: h.cf_can_switch() }
+}
+
 /// Durumu pencereye yazar.
 pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_screen(match h.screen {
@@ -113,6 +183,10 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_job_text(h.job.as_ref().map(|j| j.text.clone()).unwrap_or_default().into());
     ui.set_job_error(h.job_error.clone().unwrap_or_default().into());
     let cur = h.current();
+    ui.set_cf(cf_view(h));
+    ui.set_cf_ver(cf_ver_view(h));
+    ui.set_inst_cf(cur.is_some_and(|c| c.cf_modpack));
+    ui.set_inst_modpack_version(cur.map(|c| c.modpack_version.clone()).unwrap_or_default().into());
     ui.set_inst_update(cur.is_some_and(|c| c.update_available) && h.online);
     ui.set_inst_ram(cur.map_or(0, |c| c.ram_gb as i32));
     let manual: Vec<ManualRow> = cur
@@ -319,5 +393,27 @@ mod tests {
         ui.set_play_kind(2);
         btn().invoke_accessible_default_action();
         assert_eq!(*clicks.borrow(), 1);
+    }
+
+    #[test]
+    fn curseforge_card_opens_search_and_rows_open_details() {
+        let ui = window();
+        ui.set_screen(2);
+        ui.invoke_open_modal(1);
+        let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+        let (o1, o2, o3) = (opened.clone(), opened.clone(), opened.clone());
+        ui.on_cf_open(move || o1.borrow_mut().push("open".into()));
+        ui.on_cf_details(move |i| o2.borrow_mut().push(format!("details {i}")));
+        ui.on_cf_search(move |q, m| o3.borrow_mut().push(format!("search {q}|{m}")));
+        el(&ui, "CurseForge").invoke_accessible_default_action();
+        let view = CfView {
+            rows: slint::ModelRc::new(slint::VecModel::from(vec![CfRow { name: "Büyük Paket".into(), meta: "ali".into(), summary: "".into() }])),
+            status: "1 sonuç".into(),
+            ..Default::default()
+        };
+        ui.set_cf(view);
+        el(&ui, "Büyük Paket").invoke_accessible_default_action();
+        el(&ui, "Ara").invoke_accessible_default_action();
+        assert_eq!(*opened.borrow(), ["open", "details 0", "search |"]);
     }
 }

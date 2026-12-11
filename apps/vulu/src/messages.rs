@@ -95,6 +95,16 @@ pub enum Msg {
     BackupKindManual,
     BackupKindAuto,
     BackupKindPre,
+    CfOffline,
+    CfGameRunning,
+    PickModpack,
+    CfSearching,
+    CfNoResults,
+    /// "{} sonuç · sayfa {}/{}"
+    CfCount,
+    CfLoading,
+    CfNoVersions,
+    CfManualNote,
 }
 
 #[cfg(test)]
@@ -161,6 +171,15 @@ pub const ALL: &[Msg] = &[
     Msg::BackupKindManual,
     Msg::BackupKindAuto,
     Msg::BackupKindPre,
+    Msg::CfOffline,
+    Msg::CfGameRunning,
+    Msg::PickModpack,
+    Msg::CfSearching,
+    Msg::CfNoResults,
+    Msg::CfCount,
+    Msg::CfLoading,
+    Msg::CfNoVersions,
+    Msg::CfManualNote,
 ];
 
 pub fn text(key: Msg, lang: Lang) -> &'static str {
@@ -265,6 +284,21 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         Msg::BackupKindManual => ("Elle", "Manual"),
         Msg::BackupKindAuto => ("Otomatik", "Automatic"),
         Msg::BackupKindPre => ("Geri yükleme öncesi", "Before restore"),
+        Msg::CfOffline => ("CurseForge için internet bağlantısı gerekli.", "CurseForge needs an internet connection."),
+        Msg::CfGameRunning => (
+            "Oyun açıkken modpack sürümü değiştirilemez; önce oyunu kapat.",
+            "The modpack version cannot be changed while the game is running; close it first.",
+        ),
+        Msg::CfSearching => ("Aranıyor…", "Searching…"),
+        Msg::CfNoResults => ("Sonuç yok.", "No results."),
+        Msg::CfCount => ("{} sonuç · sayfa {}/{}", "{} results · page {}/{}"),
+        Msg::CfLoading => ("Yükleniyor…", "Loading…"),
+        Msg::CfNoVersions => ("Sürüm bulunamadı.", "No versions found."),
+        Msg::CfManualNote => (
+            "Yapımcı bu sürümün başka uygulamalardan indirilmesine izin vermiyor; launcher kuramaz. CurseForge uygulamasıyla kurulabilir.",
+            "The author does not allow this version to be downloaded by other apps, so the launcher cannot install it. Use the CurseForge app.",
+        ),
+        Msg::PickModpack => ("CurseForge modpack zip'i seç", "Choose a CurseForge modpack zip"),
         Msg::IssueNotAbsolute => ("Tam bir klasör yolu yaz (ör. /home/ali/vulu)", "Enter a full folder path (e.g. /home/ali/vulu)"),
     };
     match lang {

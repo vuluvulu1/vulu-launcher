@@ -351,3 +351,66 @@ msgstr "Open backups"
 
 msgid "dünya silinmiş"
 msgstr "world deleted"
+
+msgid "Alaka"
+msgstr "Relevance"
+
+msgid "Ara"
+msgstr "Search"
+
+msgid "Bu sürüme geç"
+msgstr "Switch to this version"
+
+msgid "Güncellenen"
+msgstr "Updated"
+
+msgid "Hepsi"
+msgstr "All"
+
+msgid "Modpack ara"
+msgstr "Search modpacks"
+
+msgid "Modpack sürümü"
+msgstr "Modpack version"
+
+msgid "Popüler"
+msgstr "Popular"
+
+msgid "Sürüm"
+msgstr "Version"
+
+msgid "Sürüm değişince paketin dosyaları yenisine eşitlenir; kendi eklediğin mod ve ayarlara dokunulmaz. Önce dünyaların yedeği alınır."
+msgstr "When the version changes, the pack's files are synced to the new one; mods and settings you added yourself are left alone. Your worlds are backed up first."
+
+msgid "Sürümü değiştir"
+msgstr "Change version"
+
+msgid "Sıralama"
+msgstr "Sort"
+
+msgid "Yeni"
+msgstr "Newest"
+
+msgid "Yükleyici"
+msgstr "Loader"
+
+msgid "Zip içe aktar…"
+msgstr "Import zip…"
+
+msgid "alpha"
+msgstr "alpha"
+
+msgid "beta"
+msgstr "beta"
+
+msgid "elle indirilir"
+msgstr "manual download"
+
+msgid "modpack ara, kur"
+msgstr "search and install modpacks"
+
+msgid "İndirme"
+msgstr "Downloads"
+
+msgid "‹ Geri"
+msgstr "‹ Back"

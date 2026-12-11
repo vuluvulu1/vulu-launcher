@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use vulu_auth::{Auth, KeyringStore};
 use vulu_core::backups;
+use vulu_core::cf_modpack;
+use vulu_core::curseforge::{self, CfFile, CfMod, PAGE_SIZE, Sort};
 use vulu_core::pack_apply::{self, Job};
 use vulu_core::settings::Settings;
 use vulu_core::ui_state::UiState;
@@ -13,7 +15,9 @@ use vulu_net::{CancellationToken, Net, ServerConfig};
 use vulu_play::{Event, PlayError};
 
 use crate::messages::{Msg, t};
-use crate::state::{Announce, InstanceView, JobUpdate, PackRow, Profile, SettingsForm, Update};
+use crate::state::{
+    Announce, CfDetail, CfFileRow, CfKey, CfRow, InstanceView, JobUpdate, PackRow, Profile, SettingsForm, Update, compact, html_text,
+};
 
 /// Arayüzden denetleyiciye.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +61,17 @@ pub enum Cmd {
     CheckUpdateNow,
     /// Bulunan sürümü indir, doğrula, yerine koy.
     ApplyUpdate,
+    /// CurseForge modpack araması (süzgeçler arayüz adlarıyla; `loader`/`sort` boş = varsayılan).
+    CfSearch { query: String, mc: String, loader: String, sort: String, page: u32 },
+    /// Modpack ayrıntısı: açıklama ve sürümler.
+    CfDetails(u32),
+    /// Modpack'i yeni instance olarak kur (`file` yoksa en yeni release).
+    CfInstall { id: u32, file: Option<u32> },
+    /// Dosya seçiciyle CurseForge modpack zip'i içe aktar.
+    CfImportZip,
+    /// Instance'ın modpack sürümleri.
+    CfVersions(String),
+    CfSwitch { folder: String, file: u32 },
 }
 
 /// Kendini güncelleme bağlamı; yalnız kurulu (Portable olmayan) çalışmada vardır.
@@ -481,6 +496,12 @@ impl Worker {
             Cmd::CheckUpdate => self.check_update().await,
             Cmd::CheckUpdateNow => self.check_update_now().await,
             Cmd::ApplyUpdate => self.apply_update().await,
+            Cmd::CfSearch { query, mc, loader, sort, page } => self.cf_search(CfKey { query, mc, loader, sort, page }).await,
+            Cmd::CfDetails(id) => self.cf_details(id).await,
+            Cmd::CfInstall { id, file } => self.cf_install(id, file).await,
+            Cmd::CfImportZip => self.cf_import_zip().await,
+            Cmd::CfVersions(folder) => self.cf_versions(folder).await,
+            Cmd::CfSwitch { folder, file } => self.cf_switch(folder, file).await,
         }
     }
 
@@ -710,6 +731,159 @@ impl Worker {
         }
     }
 
+
+    // --- CurseForge ---
+
+    /// CurseForge hatasının kullanıcıya gösterilen metni: ağ kopması çevrilmiş, gerisi sunucunun/çekirdeğin metni.
+    fn cf_error(e: &vulu_core::Error) -> String {
+        match e {
+            vulu_core::Error::Net(n) if n.is_transient() => t(Msg::NoNetwork).into(),
+            other => other.to_string(),
+        }
+    }
+
+    fn cf_online(&self) -> bool {
+        *self.online.lock().unwrap()
+    }
+
+    async fn cf_search(&self, key: CfKey) {
+        let result = if !self.cf_online() {
+            Err(t(Msg::CfOffline).to_string())
+        } else {
+            fn opt(s: &str) -> Option<&str> {
+                Some(s).filter(|s| !s.is_empty())
+            }
+            curseforge::search(&self.net, &key.query, opt(&key.mc), opt(&key.loader), Sort::from_name(&key.sort), key.page * PAGE_SIZE)
+                .await
+                .map(|(hits, total)| (hits.iter().map(cf_row).collect(), total))
+                .map_err(|e| Self::cf_error(&e))
+        };
+        self.send(Update::CfResults { key, result });
+    }
+
+    async fn cf_details(&self, id: u32) {
+        let result = if !self.cf_online() {
+            Err(t(Msg::CfOffline).to_string())
+        } else {
+            async {
+                let m = curseforge::modpack(&self.net, id).await?;
+                let files = curseforge::files(&self.net, id).await?;
+                // Açıklama gelmezse (ya da boşsa) kısa özet gösterilir
+                let desc = curseforge::description(&self.net, id).await.map(|d| html_text(&d)).unwrap_or_default();
+                let sel = files.iter().position(|f| f.release_type == 1).unwrap_or(0);
+                Ok::<_, vulu_core::Error>(CfDetail {
+                    id,
+                    text: if desc.is_empty() { m.summary.clone() } else { desc },
+                    manual_only: m.allow_mod_distribution == Some(false),
+                    name: m.name,
+                    files: files.iter().map(cf_file_row).collect(),
+                    sel,
+                })
+            }
+            .await
+            .map_err(|e| Self::cf_error(&e))
+        };
+        self.send(Update::CfDetails { id, result });
+    }
+
+    async fn cf_versions(&self, folder: String) {
+        let result = if !self.cf_online() {
+            Err(t(Msg::CfOffline).to_string())
+        } else {
+            async {
+                let meta = self.store().get(&folder)?;
+                let id = meta
+                    .modpack_project_id
+                    .as_deref()
+                    .and_then(|r| r.strip_prefix("curseforge:"))
+                    .and_then(|i| i.parse::<u32>().ok())
+                    .ok_or_else(|| vulu_core::Error::Invalid("Bu paket bir CurseForge modpack'i değil.".into()))?;
+                Ok::<_, vulu_core::Error>(curseforge::files(&self.net, id).await?.iter().map(cf_file_row).collect())
+            }
+            .await
+            .map_err(|e| Self::cf_error(&e))
+        };
+        self.send(Update::CfVersions { folder, result });
+    }
+
+    /// Tek iş yuvası: boşsa alır; doluysa arayüzdeki iş kapatılır.
+    fn cf_take_job(&self) -> Option<CancellationToken> {
+        let mut job = self.job.lock().unwrap();
+        if job.is_some() {
+            drop(job);
+            self.send(Update::Job(JobUpdate::Failed(t(Msg::BackupBusy).into())));
+            return None;
+        }
+        let c = CancellationToken::new();
+        *job = Some(c.clone());
+        Some(c)
+    }
+
+    fn cf_log(&self) -> Box<dyn Fn(&str) + Send + Sync> {
+        let sink = self.sink.clone();
+        Box::new(move |s| sink(Update::Job(JobUpdate::Progress { text: s.to_string() })))
+    }
+
+    /// İşi bitirir: iş yuvası bırakılır, liste yenilenir, sonuç bildirilir.
+    async fn cf_finish(&self, r: vulu_core::Result<String>, cancel: &CancellationToken) {
+        *self.job.lock().unwrap() = None;
+        match r {
+            Ok(folder) => {
+                self.refresh_instances().await;
+                self.send(Update::Job(JobUpdate::Done { folder }));
+            }
+            Err(_) if cancel.is_cancelled() => self.send(Update::Job(JobUpdate::Cancelled)),
+            Err(e) => self.send(Update::Job(JobUpdate::Failed(Self::cf_error(&e)))),
+        }
+    }
+
+    async fn cf_install(&self, id: u32, file: Option<u32>) {
+        let Some(cancel) = self.cf_take_job() else { return };
+        let log = self.cf_log();
+        let r = cf_modpack::install_modpack(&self.net, &self.store(), id, file, &Job { cancel: &cancel, log: &*log }).await;
+        self.cf_finish(r.map(|m| m.folder), &cancel).await;
+    }
+
+    async fn cf_import_zip(&self) {
+        let Some(path) = pick_file(t(Msg::PickModpack), "zip", &["zip"]).await else {
+            // seçici kapatıldı: arayüzün açtığı iş kapanır
+            self.send(Update::Job(JobUpdate::Cancelled));
+            return;
+        };
+        let Some(cancel) = self.cf_take_job() else { return };
+        let log = self.cf_log();
+        let r = cf_modpack::import_zip(&self.net, &self.store(), &path, &Job { cancel: &cancel, log: &*log }).await;
+        self.cf_finish(r.map(|m| m.folder), &cancel).await;
+    }
+
+    async fn cf_switch(&self, folder: String, file: u32) {
+        // Oyun ve iş denetimi tek seferde (play ile aynı kilit sırası); sürerken OYNA başlamaz
+        let cancel = {
+            let playing = self.playing.lock().unwrap();
+            let mut job = self.job.lock().unwrap();
+            let refusal = if playing.contains(&folder) {
+                Some(Msg::CfGameRunning)
+            } else if job.is_some() {
+                Some(Msg::BackupBusy)
+            } else {
+                None
+            };
+            if let Some(m) = refusal {
+                drop((playing, job));
+                self.send(Update::Job(JobUpdate::Failed(t(m).into())));
+                return;
+            }
+            let c = CancellationToken::new();
+            *job = Some(c.clone());
+            self.backup_busy.store(true, std::sync::atomic::Ordering::SeqCst);
+            c
+        };
+        let log = self.cf_log();
+        let r = cf_modpack::switch_version(&self.net, &self.store(), &self.paths, &folder, file, &Job { cancel: &cancel, log: &*log }).await;
+        self.backup_busy.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.cf_finish(r.map(|m| m.folder), &cancel).await;
+    }
+
     // --- dünya yedekleri ---
 
     async fn load_backups(&self, folder: &str) {
@@ -930,6 +1104,31 @@ impl Worker {
             Err(_) if cancel.is_cancelled() => self.send(Update::Job(JobUpdate::Cancelled)),
             Err(e) => self.send(Update::Job(JobUpdate::Failed(e.to_string()))),
         }
+    }
+}
+
+/// Arama sonucu satırı.
+fn cf_row(m: &CfMod) -> CfRow {
+    let author = m.authors.first().map(|a| a.name.as_str()).filter(|a| !a.is_empty());
+    let downloads = format!("{} ↓", compact(m.download_count));
+    CfRow {
+        id: m.id,
+        name: m.name.clone(),
+        meta: author.map_or(downloads.clone(), |a| format!("{a} · {downloads}")),
+        summary: m.summary.clone(),
+    }
+}
+
+/// Sürüm satırı: Minecraft sürümleri (en çok 3) ve yayın türü.
+fn cf_file_row(f: &CfFile) -> CfFileRow {
+    let versions: Vec<&str> = f.game_versions.iter().map(String::as_str).filter(|v| v.starts_with(|c: char| c.is_ascii_digit()) && v.contains('.')).collect();
+    let shown = versions.iter().rev().take(3).rev().copied().collect::<Vec<_>>().join(", ");
+    CfFileRow {
+        id: f.id,
+        name: f.display_name.clone(),
+        mc: shown,
+        kind: (f.release_type.clamp(1, 3) - 1) as i32,
+        manual_only: f.manual_only(),
     }
 }
 
@@ -1682,5 +1881,108 @@ mod tests {
         let (w, _) = worker_with(dir.path(), Some(updater(dir.path(), srv.port, &key, "0.1.0")));
         w.clone().handle(Cmd::ApplyUpdate).await;
         assert!(swapped(), "yerine koyma başarılı olunca UpdateApplied'dan önce bayrak kalkar");
+    }
+
+    // --- CurseForge ---
+
+    use crate::state::CfKey;
+
+    fn cf_key(page: u32) -> CfKey {
+        CfKey { query: "paket".into(), mc: "1.20.1".into(), loader: "forge".into(), sort: "downloads".into(), page }
+    }
+
+    async fn cf_server() -> vulu_net::testsrv::Server {
+        serve(|_, path| {
+            let ok = |v: serde_json::Value| Reply::json(&v.to_string());
+            if path.starts_with("/api/curseforge/search?") {
+                assert!(path.contains("index=20") && path.contains("modLoaderType=1") && path.contains("sortField=6"), "{path}");
+                ok(serde_json::json!({"data": [{"id": 5, "name": "Paket", "classId": 4471, "summary": "özet", "downloadCount": 12300,
+                    "authors": [{"name": "ali"}]}], "pagination": {"totalCount": 41}}))
+            } else if path == "/api/curseforge/mods/5" {
+                ok(serde_json::json!({"data": {"id": 5, "name": "Paket", "classId": 4471, "summary": "özet", "allowModDistribution": false}}))
+            } else if path == "/api/curseforge/mods/5/description" {
+                ok(serde_json::json!({"data": "<p>Uzun <b>açıklama</b></p>"}))
+            } else if path == "/api/curseforge/mods/5/files?pageSize=50" {
+                ok(serde_json::json!({"data": [
+                    {"id": 51, "modId": 5, "displayName": "Paket 1.0", "releaseType": 2, "gameVersions": ["Forge", "1.20.1"], "fileDate": "2026-01-01T00:00:00Z"},
+                    {"id": 52, "modId": 5, "displayName": "Paket 0.9", "releaseType": 1, "downloadUrl": "https://edge.forgecdn.net/x.zip", "fileDate": "2025-01-01T00:00:00Z"}
+                ]}))
+            } else {
+                Reply::status(401, r#"{"error":"giriş gerekli"}"#)
+            }
+        })
+        .await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cf_search_details_and_versions_reach_the_ui() {
+        let srv = cf_server().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(srv.port, dir.path());
+        w.clone().handle(Cmd::CfSearch { query: "paket".into(), mc: "1.20.1".into(), loader: "forge".into(), sort: "downloads".into(), page: 1 }).await;
+        w.clone().handle(Cmd::CfDetails(5)).await;
+        // CurseForge instance'ı olmadan sürüm listesi hata verir; olunca dosyalar gelir
+        let store = InstanceStore::new(&w.paths.instances());
+        let mut m = store.create("Paket", "1.20.1", "forge", Some("47.2.0")).unwrap();
+        m.modpack_project_id = Some("curseforge:5".into());
+        store.save(&m).unwrap();
+        w.clone().handle(Cmd::CfVersions("Paket".into())).await;
+        let ups = got.lock().unwrap();
+        let Some(Update::CfResults { key, result: Ok((rows, total)) }) = ups.iter().find(|u| matches!(u, Update::CfResults { .. })) else {
+            panic!("{ups:?}")
+        };
+        assert_eq!((key, *total), (&cf_key(1), 41));
+        assert_eq!((rows[0].id, rows[0].meta.as_str()), (5, "ali · 12.3K ↓"));
+        let Some(Update::CfDetails { id: 5, result: Ok(d) }) = ups.iter().find(|u| matches!(u, Update::CfDetails { .. })) else { panic!("{ups:?}") };
+        assert_eq!((d.text.as_str(), d.manual_only, d.sel), ("Uzun açıklama", true, 1), "release olan sürüm seçili gelir");
+        assert_eq!((d.files[0].kind, d.files[0].manual_only, d.files[0].mc.as_str()), (1, true, "1.20.1"));
+        let Some(Update::CfVersions { folder, result: Ok(v) }) = ups.iter().find(|u| matches!(u, Update::CfVersions { .. })) else { panic!("{ups:?}") };
+        assert_eq!((folder.as_str(), v.len()), ("Paket", 2));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cf_search_failures_show_a_clear_error_instead_of_crashing() {
+        let dir = tempfile::tempdir().unwrap();
+        let no_filters = || Cmd::CfSearch { query: String::new(), mc: String::new(), loader: String::new(), sort: String::new(), page: 0 };
+        let last_error = |g: &StdMutex<Vec<Update>>| match g.lock().unwrap().last().cloned() {
+            Some(Update::CfResults { result: Err(e), .. }) | Some(Update::CfDetails { result: Err(e), .. }) => e,
+            other => panic!("{other:?}"),
+        };
+        // oturum yok: sunucu 401 döner
+        let srv = cf_server().await;
+        let (w, got) = worker(srv.port, dir.path());
+        w.clone().handle(Cmd::CfDetails(99)).await;
+        assert!(last_error(&got).contains("oturum gerekli"), "{}", last_error(&got));
+        // sunucuya hiç ulaşılamıyor
+        let (w2, got2) = worker(closed_port(), dir.path());
+        w2.clone().handle(no_filters()).await;
+        assert_eq!(last_error(&got2), t(Msg::NoNetwork));
+        // çevrimdışı mod ağa hiç çıkmaz
+        *w.online.lock().unwrap() = false;
+        let before = srv.hits();
+        w.clone().handle(no_filters()).await;
+        assert_eq!(srv.hits(), before);
+        assert_eq!(last_error(&got), t(Msg::CfOffline));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cf_switch_is_refused_while_the_game_runs_or_a_job_is_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(closed_port(), dir.path());
+        w.playing.lock().unwrap().push("Paket".into());
+        w.clone().handle(Cmd::CfSwitch { folder: "Paket".into(), file: 1 }).await;
+        assert!(w.job.lock().unwrap().is_none() && !w.backup_busy.load(std::sync::atomic::Ordering::SeqCst));
+        w.playing.lock().unwrap().clear();
+        *w.job.lock().unwrap() = Some(CancellationToken::new());
+        w.clone().handle(Cmd::CfSwitch { folder: "Paket".into(), file: 1 }).await;
+        w.clone().handle(Cmd::CfInstall { id: 1, file: None }).await;
+        assert!(w.job.lock().unwrap().is_some(), "çalışan işin yuvası bozulmaz");
+        let fails: Vec<String> = got
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|u| if let Update::Job(JobUpdate::Failed(m)) = u { Some(m.clone()) } else { None })
+            .collect();
+        assert_eq!(fails, [t(Msg::CfGameRunning), t(Msg::BackupBusy), t(Msg::BackupBusy)]);
     }
 }

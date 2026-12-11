@@ -4,6 +4,7 @@ import { HomeScreen, InstanceRow } from "home.slint";
 import { Modal } from "modal.slint";
 import { SplashWindow } from "splash.slint";
 import { AddPackBody, PackRow } from "add_pack.slint";
+import { CfView, CfVerView, CfRow, CfFileRow, CfVersionsBody } from "curseforge.slint";
 import { InstanceBody, ManualBody, UpdateBody, ManualRow } from "instance.slint";
 import { BackupsBody, WorldRow, BackupRow } from "backups.slint";
 import { SettingsBody } from "settings.slint";
@@ -13,7 +14,7 @@ import { ConsoleBody } from "console.slint";
 import { UpdateBanner } from "update_banner.slint";
 import { SetupWindow } from "setup.slint";
 import { UninstallWindow } from "uninstall.slint";
-export { Theme, InstanceRow, SplashWindow, PackRow, ManualRow, WorldRow, BackupRow, SetupWindow, UninstallWindow }
+export { Theme, InstanceRow, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, WorldRow, BackupRow, SetupWindow, UninstallWindow }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -37,7 +38,7 @@ export component MainWindow inherits Window {
     in property <string> play-text: "OYNA";
     in property <string> play-status;
     in property <float> play-progress: -1;
-    /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu, 9 yedekler
+    /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu, 9 yedekler, 10 CurseForge sürümleri
     in-out property <int> modal;
     /// pencere gösterilince true: içerik aşağıdan kayarak belirir
     in property <bool> entered: true;
@@ -50,6 +51,21 @@ export component MainWindow inherits Window {
     in property <string> job-text;
     in property <string> job-error;
     // seçili instance
+    in property <CfView> cf;
+    in property <CfVerView> cf-ver;
+    in property <bool> inst-cf;
+    in property <string> inst-modpack-version;
+    callback cf-open();
+    callback cf-search(string, string);
+    callback cf-set-loader(int);
+    callback cf-set-sort(int);
+    callback cf-page(int);
+    callback cf-details(int);
+    callback cf-back();
+    callback cf-select-file(int);
+    callback cf-install();
+    callback cf-import-zip();
+    callback cf-switch(int);
     in property <bool> inst-update;
     in property <int> inst-ram;
     in property <[ManualRow]> manual;
@@ -206,17 +222,30 @@ export component MainWindow inherits Window {
         }
     }
 
-    Modal { open: root.modal == 1; title: @tr("Paket ekle"); card-width: 560px; card-height: 360px; close => { root.close-modal(); }
+    Modal { open: root.modal == 1; title: @tr("Paket ekle"); card-width: 660px; card-height: 410px; close => { root.close-modal(); }
         AddPackBody {
             packs: root.packs; job-active: root.job-active; job-pack: root.job-pack; job-text: root.job-text; job-error: root.job-error;
+            cf: root.cf;
+            cf-open => { root.cf-open(); }
+            cf-search(q, m) => { root.cf-search(q, m); }
+            cf-set-loader(i) => { root.cf-set-loader(i); }
+            cf-set-sort(i) => { root.cf-set-sort(i); }
+            cf-page(d) => { root.cf-page(d); }
+            cf-details(i) => { root.cf-details(i); }
+            cf-back => { root.cf-back(); }
+            cf-select-file(i) => { root.cf-select-file(i); }
+            cf-install => { root.cf-install(); }
+            cf-import-zip => { root.cf-import-zip(); }
             install(id) => { root.install(id); }
             cancel-job => { root.cancel-job(); }
         } }
     Modal {
-        open: root.modal == 2; card-width: 560px; card-height: 330px; close => { root.close-modal(); }
+        open: root.modal == 2; card-width: 560px; card-height: 366px; close => { root.close-modal(); }
         title: root.instances.length > 0 ? root.instances[root.selected].name : "Instance";
         InstanceBody {
-            update: root.inst-update; ram: root.inst-ram; busy: root.play-kind == 1 || root.play-kind == 2;
+            update: root.inst-update; ram: root.inst-ram; busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
+            cf: root.inst-cf; modpack-version: root.inst-modpack-version;
+            open-versions => { root.open-modal(10); }
             update-now => { root.update-choice(true); }
             open-folder => { root.open-folder(); }
             open-backups => { root.open-modal(9); }
@@ -275,5 +304,12 @@ export component MainWindow inherits Window {
             cancel-confirm => { root.cancel-backup-confirm(); }
             cancel-job => { root.cancel-job(); }
             open-folder => { root.open-backups-folder(); }
+        } }
+    Modal { open: root.modal == 10; title: @tr("Modpack sürümü"); card-width: 600px; card-height: 380px; close => { root.close-modal(); }
+        CfVersionsBody {
+            vertical-stretch: 1;
+            v: root.cf-ver; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
+            choose(i) => { root.cf-switch(i); }
+            cancel-job => { root.cancel-job(); }
         } }
 }

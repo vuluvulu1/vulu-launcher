@@ -431,6 +431,61 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             let _ = tx.send(Cmd::OpenUrl(u.to_string()));
         });
     }
+    // CurseForge
+    {
+        let act = act.clone();
+        ui.on_cf_open(move || act(&|h| h.on_cf_open()));
+    }
+    {
+        let act = act.clone();
+        ui.on_cf_search(move |q, m| act(&|h| h.on_cf_search(&q, &m)));
+    }
+    {
+        let act = act.clone();
+        ui.on_cf_set_loader(move |i| act(&|h| h.on_cf_set_loader(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
+        ui.on_cf_set_sort(move |i| act(&|h| h.on_cf_set_sort(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
+        ui.on_cf_page(move |d| act(&|h| h.on_cf_page(d)));
+    }
+    {
+        let act = act.clone();
+        ui.on_cf_details(move |i| act(&|h| h.on_cf_details(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
+        ui.on_cf_back(move || {
+            act(&|h| {
+                h.on_cf_back();
+                None
+            })
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_cf_select_file(move |i| {
+            act(&|h| {
+                h.on_cf_select_file(i.max(0) as usize);
+                None
+            })
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_cf_install(move || act(&|h| h.on_cf_install()));
+    }
+    {
+        let act = act.clone();
+        ui.on_cf_import_zip(move || act(&|h| h.on_cf_import_zip()));
+    }
+    {
+        let act = act.clone();
+        ui.on_cf_switch(move |i| act(&|h| h.on_cf_switch(i.max(0) as usize)));
+    }
     {
         let act = act.clone();
         ui.on_modal_changed(move |m| {
@@ -444,6 +499,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 7 => Modal::Manual,
                 8 => Modal::UpdatePrompt,
                 9 => Modal::Backups,
+                10 => Modal::CfVersions,
                 _ => Modal::None,
             };
             act(&|h| h.on_modal(m))
