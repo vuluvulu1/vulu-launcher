@@ -29,7 +29,7 @@ pub(crate) struct Ctx<'a> {
 
 impl Ctx<'_> {
     /// İzinli adres gerçekte nereden inecek.
-    fn fetch_url(&self, url: &str) -> String {
+    pub(crate) fn fetch_url(&self, url: &str) -> String {
         match &self.cdn {
             Some(base) => {
                 let rest = url.strip_prefix("https://").unwrap_or(url);
@@ -151,7 +151,7 @@ struct Resolved {
     manual: Vec<ManualDownload>,
 }
 
-fn type_of(class_id: u32) -> &'static str {
+pub(crate) fn type_of(class_id: u32) -> &'static str {
     match class_id {
         12 => "resourcepack",
         6552 => "shader",
@@ -161,7 +161,7 @@ fn type_of(class_id: u32) -> &'static str {
 }
 
 /// Proje türünün instance klasörü (modpack ve bilinmeyenler `mods`; C# `FolderFor(...) ?? "mods"`).
-fn folder_of(class_id: u32) -> &'static str {
+pub(crate) fn folder_of(class_id: u32) -> &'static str {
     match class_id {
         12 => "resourcepacks",
         6552 => "shaderpacks",
@@ -169,11 +169,11 @@ fn folder_of(class_id: u32) -> &'static str {
     }
 }
 
-fn file_name_of(name: &str) -> String {
+pub(crate) fn file_name_of(name: &str) -> String {
     name.rsplit(['/', '\\']).next().unwrap_or(name).to_string()
 }
 
-fn manual_of(project: Option<&CfMod>, file: &CfFile, folder: &str) -> ManualDownload {
+pub(crate) fn manual_of(project: Option<&CfMod>, file: &CfFile, folder: &str) -> ManualDownload {
     let page = project.map(|p| format!("{}/download/{}", p.page_url(), file.id)).filter(|u| manual_page_ok(u));
     ManualDownload {
         title: project.map_or_else(|| file.display_name.clone(), |p| p.name.clone()),

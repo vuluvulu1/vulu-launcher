@@ -4,8 +4,13 @@
 
 use std::path::{Path, PathBuf};
 
+use vulu_net::DownloadItem;
+
+use crate::cf_modpack::Ctx;
+use crate::curseforge;
 use crate::fsutil::{make_writable, resolve_inside};
-use crate::instances::{InstalledContent, InstanceMeta, InstanceStore};
+use crate::instances::{InstalledContent, InstanceMeta, InstanceStore, ManualDownload};
+use crate::pack_apply::allowed_source;
 use crate::{Error, Result};
 
 pub const DISABLED: &str = ".disabled";
@@ -287,6 +292,205 @@ pub fn add_local(store: &InstanceStore, folder: &str, path: &Path, tab: Kind) ->
     });
     store.save(&meta)?;
     item_of(store, folder, &base)
+}
+
+/// Kurulum bağlamı ve bildirimleri.
+pub use crate::pack_apply::Job;
+
+/// CurseForge projesini (mod, kaynak paketi, shader) ve zorunlu bağımlılıklarını instance'a kurar. `file_id` yoksa en yeni
+/// release (yoksa en yeni dosya). (kurulan başlıklar, elle indirilecekler). Zaten kurulu bağımlılık atlanır; kapalı
+/// kopya varsa ikinci kopya açılmaz; aynı adlı başka dosyanın üzerine yazılmaz.
+pub async fn install_cf(
+    net: &vulu_net::Net,
+    store: &InstanceStore,
+    folder: &str,
+    project_id: u32,
+    file_id: Option<u32>,
+    job: &Job<'_>,
+) -> Result<(Vec<String>, Vec<ManualDownload>)> {
+    install_cf_in(&crate::cf_modpack::Ctx { net, cdn: None }, store, folder, project_id, file_id, job).await
+}
+
+/// Bağımlılık zincirinde en çok bu kadar proje işlenir (sonsuz/aşırı büyük zincirlere karşı).
+const MAX_PROJECTS: usize = 100;
+const CURSEFORGE: &str = "curseforge";
+
+fn kind_of_class(class_id: u32) -> Option<Kind> {
+    match class_id {
+        curseforge::MOD_CLASS => Some(Kind::Mod),
+        curseforge::RESOURCE_PACK_CLASS => Some(Kind::ResourcePack),
+        curseforge::SHADER_CLASS => Some(Kind::Shader),
+        _ => None,
+    }
+}
+
+fn own_record(c: &InstalledContent, id: &str) -> bool {
+    c.source.as_deref() == Some(CURSEFORGE) && c.project_id == id
+}
+
+fn remove_both(path: &Path) {
+    for p in [path.to_path_buf(), path_with_disabled(path)] {
+        if exists(&p) {
+            make_writable(&p);
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
+pub(crate) async fn install_cf_in(
+    ctx: &Ctx<'_>,
+    store: &InstanceStore,
+    folder: &str,
+    project_id: u32,
+    file_id: Option<u32>,
+    job: &Job<'_>,
+) -> Result<(Vec<String>, Vec<ManualDownload>)> {
+    let mut meta = writable(store, folder)?;
+    let dir = store.path_of(folder);
+    let mut visited = std::collections::HashSet::new();
+    let mut queue: std::collections::VecDeque<(u32, Option<u32>, bool)> = [(project_id, file_id, false)].into();
+    let (mut installed, mut manual) = (Vec::new(), Vec::new());
+
+    while let Some((id, wanted, is_dep)) = queue.pop_front() {
+        if job.cancel.is_cancelled() {
+            return Err(vulu_net::Error::Cancelled.into());
+        }
+        if !visited.insert(id) {
+            continue;
+        }
+        if visited.len() > MAX_PROJECTS {
+            (job.log)("Bağımlılık zinciri çok uzun; kalanı atlandı.");
+            break;
+        }
+        let sid = id.to_string();
+        // Kurulu bağımlılık (kapalı olsa da, paketten gelse de) yeniden kurulmaz
+        if is_dep && meta.content.iter().any(|c| own_record(c, &sid)) {
+            continue;
+        }
+        // Başarısızlık: doğrudan istenende hata, bağımlılıkta günlük ve atla
+        macro_rules! skip_or_fail {
+            ($msg:expr) => {{
+                let msg: String = $msg;
+                if is_dep {
+                    (job.log)(&format!("{msg} Atlandı."));
+                    continue;
+                }
+                return Err(invalid(msg));
+            }};
+        }
+        let Some(project) = curseforge::mods_by_ids(ctx.net, &[id]).await?.into_iter().next() else {
+            skip_or_fail!(format!("CurseForge projesi bulunamadı ({id})."));
+        };
+        let Some(kind) = kind_of_class(project.class_id) else {
+            skip_or_fail!(format!("{}: bu içerik türü instance'a kurulamıyor.", project.name));
+        };
+        if kind == Kind::Mod && meta.loader == "vanilla" {
+            skip_or_fail!("Vanilla instance'a mod kurulamaz; mod yükleyicili bir instance seçin.".to_string());
+        }
+        let files = curseforge::compatible_files(ctx.net, id, &meta.mc_version, &meta.loader, kind == Kind::Mod).await?;
+        let chosen = match wanted {
+            Some(w) => files.iter().find(|f| f.id == w),
+            None => files.iter().find(|f| f.release_type == 1).or(files.first()),
+        };
+        let Some(file) = chosen.cloned() else {
+            let target = if kind == Kind::Mod { format!("{} / {}", meta.mc_version, meta.loader) } else { meta.mc_version.clone() };
+            skip_or_fail!(format!("{}: {target} için uyumlu sürüm yok.", project.name));
+        };
+        let relative = format!("{}/{}", kind.folder(), crate::cf_modpack::file_name_of(&file.file_name));
+        if checked_base(&dir, kind, &relative).ok().as_deref() != Some(relative.as_str()) {
+            skip_or_fail!(format!("{}: geçersiz dosya adı ({}).", project.name, file.file_name));
+        }
+        let previous = meta.content.iter().position(|c| own_record(c, &sid));
+        if previous.is_some_and(|i| meta.content[i].from_pack) {
+            skip_or_fail!(format!("{}: paketten geliyor, değiştirilemez.", project.name));
+        }
+
+        let url = file.download_url.as_deref().unwrap_or("");
+        if url.is_empty() || !allowed_source(url) {
+            // Yapımcı başka uygulamalardan indirmeye izin vermiyor (ya da adres izinli değil): kullanıcı elle indirecek
+            (job.log)(&format!("{}: CurseForge sitesinden elle indirilmesi gerekiyor.", project.name));
+            let m = crate::cf_modpack::manual_of(Some(&project), &file, kind.folder());
+            meta.pending_manual.retain(|p| p.project_id.as_deref() != Some(sid.as_str()));
+            meta.pending_manual.push(m.clone());
+            manual.push(m);
+            store.save(&meta)?;
+        } else {
+            let target = resolve_inside(&dir, &relative).ok_or_else(|| invalid("Geçersiz dosya adı."))?;
+            let target_off = path_with_disabled(&target);
+            let (old_on, was_disabled) = match previous {
+                Some(i) => {
+                    let on = resolve_inside(&dir, &meta.content[i].file);
+                    let off_only = on.as_ref().is_some_and(|p| !exists(p) && exists(&path_with_disabled(p)));
+                    (on, off_only)
+                }
+                None => (None, false),
+            };
+            // Hedefte duran dosya bu projenin kendi önceki kurulumu değilse üzerine yazılmaz
+            let owned = previous.is_some_and(|i| same(&base_of(&meta.content[i].file), &relative));
+            let claimed_by_other = meta.content.iter().enumerate().any(|(i, c)| Some(i) != previous && same(&base_of(&c.file), &relative));
+            let present: Vec<PathBuf> = [target.clone(), target_off.clone()].into_iter().filter(|p| exists(p)).collect();
+            let mut adopt_disabled = None;
+            if !owned && !present.is_empty() {
+                let want = file.sha1();
+                let same_content = !claimed_by_other && want.is_some_and(|w| present.iter().any(|p| file_sha1(p).is_ok_and(|h| h.eq_ignore_ascii_case(&w))));
+                if !same_content {
+                    skip_or_fail!(format!("{}: {} zaten var ve içeriği farklı; önce onu sil.", project.name, relative));
+                }
+                adopt_disabled = Some(!exists(&target));
+            }
+            match adopt_disabled {
+                Some(_) => (job.log)(&format!("{} zaten kurulu, kaydedildi.", project.name)),
+                None => {
+                    (job.log)(&format!("{} indiriliyor ({})...", project.name, file.display_name));
+                    let item = DownloadItem {
+                        url: ctx.fetch_url(url),
+                        path: target.clone(),
+                        sha1: file.sha1(),
+                        size: (file.file_length > 0).then_some(file.file_length),
+                        sha512: None,
+                    };
+                    ctx.net.download_all_cancel(vec![item], 1, vulu_net::Existing::Hash, job.cancel, |_, _| {}).await?;
+                }
+            }
+            // Önceki sürümün dosyaları (açık/kapalı) kalkar; yeni dosya eski durumunu (kapalıysa kapalı) alır
+            if let Some(old) = old_on.as_ref().filter(|o| **o != target) {
+                remove_both(old);
+            }
+            if adopt_disabled.is_none() {
+                if exists(&target_off) {
+                    make_writable(&target_off);
+                    let _ = std::fs::remove_file(&target_off);
+                }
+                if was_disabled {
+                    rename(&target, &target_off)?;
+                }
+            }
+            let record = InstalledContent {
+                source: Some(CURSEFORGE.into()),
+                project_id: sid.clone(),
+                version_id: file.id.to_string(),
+                title: project.name.clone(),
+                version_number: file.display_name.clone(),
+                r#type: kind.type_name().into(),
+                file: relative.clone(),
+                icon_url: project.icon(),
+                from_pack: false,
+                extra: Default::default(),
+            };
+            match previous {
+                Some(i) => meta.content[i] = record,
+                None => meta.content.push(record),
+            }
+            meta.pending_manual.retain(|p| p.project_id.as_deref() != Some(sid.as_str()));
+            store.save(&meta)?;
+            installed.push(project.name.clone());
+        }
+
+        for d in file.dependencies.iter().filter(|d| d.relation_type == curseforge::RELATION_REQUIRED) {
+            queue.push_back((d.mod_id, None, true));
+        }
+    }
+    Ok((installed, manual))
 }
 
 #[cfg(test)]
@@ -572,5 +776,410 @@ mod tests {
         let elle = e.source_file("elle.jar", &zip_bytes("e"));
         assert!(add_local(&e.store, &m.folder, &elle, Kind::Mod).is_err());
         assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/elle.jar")).unwrap(), b"elle");
+    }
+
+    // --- CurseForge kurulumu ---
+
+    use std::collections::HashMap;
+    use vulu_net::testsrv::{Reply, Server, serve_body};
+    use vulu_net::{CancellationToken, Net, ServerConfig};
+
+    fn sha1(b: &[u8]) -> String {
+        use sha1::Digest;
+        hex::encode(sha1::Sha1::digest(b))
+    }
+
+    /// Sahte CurseForge: proje/dosya kayıtları (sürüm ve yükleyici süzmesi sunucu tarafında), CDN gövdeleri.
+    #[derive(Default)]
+    struct Cf {
+        mods: Vec<serde_json::Value>,
+        files: Vec<serde_json::Value>,
+        blobs: HashMap<String, Vec<u8>>,
+    }
+
+    impl Cf {
+        fn project(&mut self, id: u32, class: u32) {
+            self.mods.push(serde_json::json!({"id": id, "name": format!("Proje {id}"), "slug": format!("p{id}"), "classId": class}));
+        }
+
+        /// `loader`: "Fabric", "Forge", "Quilt" ya da boş (kaynak paketi).
+        #[allow(clippy::too_many_arguments)]
+        fn file(&mut self, mod_id: u32, id: u32, name: &str, body: &[u8], release: u32, date: &str, mc: &str, loader: &str, deps: &[(u32, u32)]) {
+            let path = format!("/f/{id}/{name}");
+            let mut gv = vec![mc.to_string()];
+            if !loader.is_empty() {
+                gv.push(loader.to_string());
+            }
+            self.files.push(serde_json::json!({
+                "id": id, "modId": mod_id, "displayName": format!("{name} v"), "fileName": name, "fileLength": body.len(),
+                "downloadUrl": format!("https://edge.forgecdn.net{path}"), "hashes": [{"value": sha1(body), "algo": 1}],
+                "releaseType": release, "fileDate": date, "gameVersions": gv,
+                "dependencies": deps.iter().map(|(m, r)| serde_json::json!({"modId": m, "relationType": r})).collect::<Vec<_>>()
+            }));
+            self.blobs.insert(path, body.to_vec());
+        }
+
+        fn simple(&mut self, mod_id: u32, id: u32, name: &str, body: &[u8], deps: &[(u32, u32)]) {
+            self.file(mod_id, id, name, body, 1, "2026-01-01T00:00:00Z", "1.21.1", "Fabric", deps);
+        }
+
+        async fn serve(self) -> Server {
+            serve_body(move |_, path, body| {
+                let json = |v: serde_json::Value| Reply::json(&serde_json::json!({ "data": v }).to_string());
+                if path == "/api/curseforge/mods" {
+                    let want: Vec<u64> = serde_json::from_str::<serde_json::Value>(body).unwrap()["modIds"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter_map(|x| x.as_u64())
+                        .collect();
+                    json(self.mods.iter().filter(|m| want.contains(&m["id"].as_u64().unwrap())).cloned().collect())
+                } else if let Some(rest) = path.strip_prefix("/api/curseforge/mods/") {
+                    let (id, query) = rest.split_once("/files?").expect("dosya sorgusu");
+                    let id: u64 = id.parse().unwrap();
+                    let q: HashMap<&str, &str> = query.split('&').filter_map(|p| p.split_once('=')).collect();
+                    let loader = q.get("modLoaderType").map(|t| match *t {
+                        "1" => "Forge",
+                        "4" => "Fabric",
+                        "5" => "Quilt",
+                        _ => "Neo",
+                    });
+                    let list: Vec<_> = self
+                        .files
+                        .iter()
+                        .filter(|f| f["modId"] == id)
+                        .filter(|f| q.get("gameVersion").is_none_or(|v| f["gameVersions"].as_array().unwrap().iter().any(|g| g == v)))
+                        .filter(|f| loader.is_none_or(|l| f["gameVersions"].as_array().unwrap().iter().any(|g| g == l)))
+                        .cloned()
+                        .collect();
+                    json(list.into())
+                } else if let Some(b) = self.blobs.get(path) {
+                    Reply { status: 200, content_type: "application/octet-stream", body: b.clone() }
+                } else {
+                    Reply::status(404, r#"{"error":"yok"}"#)
+                }
+            })
+            .await
+        }
+    }
+
+    fn net(port: u16) -> Net {
+        let n = Net::with_server(ServerConfig {
+            base: format!("http://127.0.0.1:{port}"),
+            static_addrs: vec![],
+            doh: vec![],
+            relays: vec![],
+            cache_path: None,
+        })
+        .unwrap();
+        n.set_token(Some("t".into()));
+        n
+    }
+
+    async fn run(e: &Env, srv: &Server, folder: &str, id: u32, file: Option<u32>) -> Result<(Vec<String>, Vec<ManualDownload>)> {
+        let n = net(srv.port);
+        let cancel = CancellationToken::new();
+        let job = Job { cancel: &cancel, log: &|_| {} };
+        install_cf_in(&Ctx { net: &n, cdn: Some(format!("http://127.0.0.1:{}", srv.port)) }, &e.store, folder, id, file, &job).await
+    }
+
+    fn blob_hits(srv: &Server) -> usize {
+        srv.seen.lock().unwrap().iter().filter(|s| s.path.starts_with("/f/")).count()
+    }
+
+    fn files_in(e: &Env, folder: &str, sub: &str) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(e.store.path_of(folder).join(sub))
+            .map(|r| r.flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect())
+            .unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    #[tokio::test]
+    async fn picks_newest_release_for_the_instance_version_and_loader() {
+        let mut cf = Cf::default();
+        cf.project(10, 6);
+        cf.file(10, 1, "eski.jar", b"1", 1, "2025-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        cf.file(10, 2, "yeni.jar", b"2", 1, "2025-06-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        cf.file(10, 3, "beta.jar", b"3", 2, "2026-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        cf.file(10, 4, "forge.jar", b"4", 1, "2026-02-01T00:00:00Z", "1.21.1", "Forge", &[]);
+        cf.file(10, 5, "sürüm.jar", b"5", 1, "2026-03-01T00:00:00Z", "1.20.1", "Fabric", &[]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        let (installed, manual) = run(&e, &srv, &m.folder, 10, None).await.unwrap();
+        assert_eq!((installed, manual.len()), (vec!["Proje 10".to_string()], 0));
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["yeni.jar"], "uyumlu en yeni release; beta, forge ve eski sürüm değil");
+        let rec = &e.store.get(&m.folder).unwrap().content[0];
+        assert_eq!((rec.source.as_deref(), rec.project_id.as_str(), rec.version_id.as_str(), rec.file.as_str(), rec.r#type.as_str()), (Some("curseforge"), "10", "2", "mods/yeni.jar", "mod"));
+        // Forge instance'ı forge dosyasını alır
+        let f = e.store.create("Forge", "1.21.1", "forge", Some("52.0.1")).unwrap();
+        run(&e, &srv, &f.folder, 10, None).await.unwrap();
+        assert_eq!(files_in(&e, &f.folder, "mods"), ["forge.jar"]);
+        // Yalnız beta varsa o seçilir
+        let g = e.store.create("Fabric2", "1.21.1", "fabric", Some("0.16.9")).unwrap();
+        let mut cf2 = Cf::default();
+        cf2.project(11, 6);
+        cf2.file(11, 9, "tek-beta.jar", b"b", 2, "2026-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        let srv2 = cf2.serve().await;
+        run(&e, &srv2, &g.folder, 11, None).await.unwrap();
+        assert_eq!(files_in(&e, &g.folder, "mods"), ["tek-beta.jar"]);
+    }
+
+    #[tokio::test]
+    async fn explicit_file_must_be_compatible() {
+        let mut cf = Cf::default();
+        cf.project(10, 6);
+        cf.file(10, 1, "a.jar", b"1", 1, "2025-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        cf.file(10, 3, "beta.jar", b"3", 2, "2026-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        cf.file(10, 5, "eski-surum.jar", b"5", 1, "2026-03-01T00:00:00Z", "1.20.1", "Fabric", &[]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        run(&e, &srv, &m.folder, 10, Some(3)).await.unwrap();
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["beta.jar"]);
+        assert!(run(&e, &srv, &m.folder, 10, Some(5)).await.is_err(), "başka sürümün dosyası");
+        assert!(run(&e, &srv, &m.folder, 10, Some(99)).await.is_err());
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["beta.jar"]);
+        // Uyumlu dosyası olmayan proje
+        let mut cf = Cf::default();
+        cf.project(12, 6);
+        cf.file(12, 7, "x.jar", b"7", 1, "2026-01-01T00:00:00Z", "1.19", "Fabric", &[]);
+        let srv = cf.serve().await;
+        let err = run(&e, &srv, &m.folder, 12, None).await.unwrap_err();
+        assert!(err.to_string().contains("uyumlu"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn required_dependencies_are_installed_recursively_and_others_are_not() {
+        let mut cf = Cf::default();
+        for (id, class) in [(10, 6), (20, 6), (30, 6), (40, 6), (50, 6)] {
+            cf.project(id, class);
+        }
+        cf.simple(10, 100, "ana.jar", b"ana", &[(20, 3), (30, 2), (40, 1)]);
+        cf.simple(20, 200, "kutuphane.jar", b"kutuphane", &[(50, 3)]);
+        cf.simple(30, 300, "istege-bagli.jar", b"o", &[]);
+        cf.simple(40, 400, "gomulu.jar", b"g", &[]);
+        cf.simple(50, 500, "alt.jar", b"alt", &[]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        let (installed, manual) = run(&e, &srv, &m.folder, 10, None).await.unwrap();
+        assert!(manual.is_empty());
+        assert_eq!(installed, ["Proje 10", "Proje 20", "Proje 50"]);
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["alt.jar", "ana.jar", "kutuphane.jar"]);
+        assert_eq!(e.store.get(&m.folder).unwrap().content.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn dependency_cycles_end_and_install_each_once() {
+        let mut cf = Cf::default();
+        cf.project(10, 6);
+        cf.project(20, 6);
+        cf.simple(10, 100, "a.jar", b"a", &[(20, 3), (10, 3)]);
+        cf.simple(20, 200, "b.jar", b"b", &[(10, 3)]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        let (installed, _) = run(&e, &srv, &m.folder, 10, None).await.unwrap();
+        assert_eq!(installed, ["Proje 10", "Proje 20"]);
+        assert_eq!(blob_hits(&srv), 2);
+        assert_eq!(e.store.get(&m.folder).unwrap().content.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn installed_dependency_is_skipped_even_when_disabled() {
+        let mut cf = Cf::default();
+        cf.project(10, 6);
+        cf.project(20, 6);
+        cf.simple(10, 100, "ana.jar", b"ana", &[(20, 3)]);
+        cf.simple(20, 200, "lib-yeni.jar", b"lib", &[]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        e.put(&m.folder, "mods/lib-eski.jar.disabled", b"eski lib");
+        let mut meta = e.store.get(&m.folder).unwrap();
+        meta.content.push(InstalledContent { source: Some("curseforge".into()), project_id: "20".into(), version_id: "199".into(), title: "Lib".into(), file: "mods/lib-eski.jar".into(), ..Default::default() });
+        e.store.save(&meta).unwrap();
+        let (installed, _) = run(&e, &srv, &m.folder, 10, None).await.unwrap();
+        assert_eq!(installed, ["Proje 10"]);
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["ana.jar", "lib-eski.jar.disabled"], "kapalı bağımlılık için ikinci kopya yok");
+        assert_eq!(blob_hits(&srv), 1);
+    }
+
+    #[tokio::test]
+    async fn reinstalling_a_disabled_mod_leaves_one_copy_and_stays_disabled() {
+        let mut cf = Cf::default();
+        cf.project(10, 6);
+        cf.file(10, 1, "mod-1.jar", b"v1", 1, "2025-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        cf.file(10, 2, "mod-2.jar", b"v2", 1, "2026-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        run(&e, &srv, &m.folder, 10, Some(1)).await.unwrap();
+        set_enabled(&e.store, &m.folder, Kind::Mod, "mods/mod-1.jar", false).unwrap();
+        // Başka dosya adıyla yeniden kurulum: eski kapalı kopya gider, yenisi kapalı kalır
+        run(&e, &srv, &m.folder, 10, Some(2)).await.unwrap();
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["mod-2.jar.disabled"]);
+        let meta = e.store.get(&m.folder).unwrap();
+        assert_eq!((meta.content.len(), meta.content[0].file.as_str(), meta.content[0].version_id.as_str()), (1, "mods/mod-2.jar", "2"));
+        // Aynı dosya adıyla yeniden kurulum: yine tek kopya
+        run(&e, &srv, &m.folder, 10, Some(2)).await.unwrap();
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["mod-2.jar.disabled"]);
+        // Açık kopya da tek kalır
+        set_enabled(&e.store, &m.folder, Kind::Mod, "mods/mod-2.jar", true).unwrap();
+        run(&e, &srv, &m.folder, 10, Some(1)).await.unwrap();
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["mod-1.jar"]);
+        assert_eq!(e.store.get(&m.folder).unwrap().content.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn never_overwrites_an_untracked_file_with_different_content() {
+        let mut cf = Cf::default();
+        cf.project(10, 6);
+        cf.project(20, 6);
+        cf.simple(10, 100, "ayni-ad.jar", b"curseforge icerigi", &[(20, 3)]);
+        cf.simple(20, 200, "dep.jar", b"dep", &[]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        e.put(&m.folder, "mods/ayni-ad.jar", b"elle konan");
+        assert!(run(&e, &srv, &m.folder, 10, None).await.is_err());
+        assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/ayni-ad.jar")).unwrap(), b"elle konan");
+        assert!(e.store.get(&m.folder).unwrap().content.is_empty());
+        assert_eq!(blob_hits(&srv), 0, "çakışma indirmeden önce görülür");
+        // Kapalı kopya olarak duran farklı dosya da korunur
+        std::fs::remove_file(e.store.path_of(&m.folder).join("mods/ayni-ad.jar")).unwrap();
+        e.put(&m.folder, "mods/ayni-ad.jar.disabled", b"elle konan");
+        assert!(run(&e, &srv, &m.folder, 10, None).await.is_err());
+        // Aynı içerik: kayıt alınır, indirilmez, kopya çoğalmaz
+        e.put(&m.folder, "mods/ayni-ad.jar.disabled", b"curseforge icerigi");
+        let (installed, _) = run(&e, &srv, &m.folder, 10, None).await.unwrap();
+        assert!(installed.contains(&"Proje 10".to_string()));
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["ayni-ad.jar.disabled", "dep.jar"]);
+        assert_eq!(e.store.get(&m.folder).unwrap().content.iter().filter(|c| c.project_id == "10").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_conflicting_dependency_file_is_skipped_not_overwritten() {
+        let mut cf = Cf::default();
+        cf.project(10, 6);
+        cf.project(20, 6);
+        cf.simple(10, 100, "ana.jar", b"ana", &[(20, 3)]);
+        cf.simple(20, 200, "lib.jar", b"lib", &[]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        e.put(&m.folder, "mods/lib.jar", b"baska lib");
+        let (installed, _) = run(&e, &srv, &m.folder, 10, None).await.unwrap();
+        assert_eq!(installed, ["Proje 10"]);
+        assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/lib.jar")).unwrap(), b"baska lib");
+    }
+
+    #[tokio::test]
+    async fn forbidden_and_foreign_downloads_go_to_manual_list() {
+        let mut cf = Cf::default();
+        for id in [10, 20, 30] {
+            cf.project(id, 6);
+        }
+        cf.simple(10, 100, "ana.jar", b"ana", &[(20, 3), (30, 3)]);
+        cf.simple(20, 200, "kapali.jar", b"kapali", &[]);
+        cf.simple(30, 300, "kotu.jar", b"kotu", &[]);
+        for f in &mut cf.files {
+            if f["modId"] == 20 {
+                f["downloadUrl"] = serde_json::Value::Null;
+            }
+            if f["modId"] == 30 {
+                f["downloadUrl"] = "https://evil.example/kotu.jar".into();
+            }
+        }
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        let (installed, manual) = run(&e, &srv, &m.folder, 10, None).await.unwrap();
+        assert_eq!(installed, ["Proje 10"]);
+        assert_eq!(manual.iter().map(|x| (x.file_name.as_str(), x.folder.as_str(), x.project_id.as_deref())).collect::<Vec<_>>(), [("kapali.jar", "mods", Some("20")), ("kotu.jar", "mods", Some("30"))]);
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["ana.jar"]);
+        let meta = e.store.get(&m.folder).unwrap();
+        assert_eq!((meta.content.len(), meta.pending_manual.len()), (1, 2));
+        // Yinelenen kurulum bekleyeni çoğaltmaz
+        run(&e, &srv, &m.folder, 10, None).await.unwrap();
+        assert_eq!(e.store.get(&m.folder).unwrap().pending_manual.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn vanilla_takes_no_mods_but_takes_resource_packs_and_shaders() {
+        let mut cf = Cf::default();
+        cf.project(10, 6);
+        cf.project(11, 12);
+        cf.project(12, 6552);
+        cf.simple(10, 100, "mod.jar", b"m", &[]);
+        cf.file(11, 110, "doku.zip", b"d", 1, "2026-01-01T00:00:00Z", "1.21.1", "", &[]);
+        cf.file(12, 120, "golge.zip", b"g", 1, "2026-01-01T00:00:00Z", "1.21.1", "", &[]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("vanilla");
+        let err = run(&e, &srv, &m.folder, 10, None).await.unwrap_err();
+        assert!(err.to_string().contains("Vanilla"), "{err}");
+        assert_eq!(blob_hits(&srv), 0);
+        run(&e, &srv, &m.folder, 11, None).await.unwrap();
+        run(&e, &srv, &m.folder, 12, None).await.unwrap();
+        assert_eq!((files_in(&e, &m.folder, "resourcepacks"), files_in(&e, &m.folder, "shaderpacks")), (vec!["doku.zip".to_string()], vec!["golge.zip".to_string()]));
+        let types: Vec<String> = e.store.get(&m.folder).unwrap().content.iter().map(|c| c.r#type.clone()).collect();
+        assert_eq!(types, ["resourcepack", "shader"]);
+        let q = srv.seen.lock().unwrap().iter().filter(|s| s.path.contains("/files?")).map(|s| s.path.clone()).collect::<Vec<_>>();
+        assert!(q.iter().all(|p| !p.contains("modLoaderType")), "{q:?}");
+    }
+
+    #[tokio::test]
+    async fn quilt_instance_falls_back_to_fabric_files() {
+        let mut cf = Cf::default();
+        cf.project(10, 6);
+        cf.simple(10, 100, "fabric-modu.jar", b"f", &[]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("quilt");
+        run(&e, &srv, &m.folder, 10, None).await.unwrap();
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["fabric-modu.jar"]);
+    }
+
+    #[tokio::test]
+    async fn refuses_locked_and_pack_instances_and_non_content_projects() {
+        let mut cf = Cf::default();
+        cf.project(10, 6);
+        cf.project(99, 4471);
+        cf.simple(10, 100, "a.jar", b"a", &[]);
+        cf.simple(99, 990, "paket.zip", b"p", &[]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        // Modpack bir içerik türü değil
+        assert!(run(&e, &srv, &m.folder, 99, None).await.is_err());
+        // Paketten gelen aynı proje: değiştirilemez
+        e.put(&m.folder, "mods/a.jar", b"paketten");
+        e.record(&m.folder, "mods/a.jar", "A", true);
+        assert!(run(&e, &srv, &m.folder, 10, None).await.is_err());
+        assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/a.jar")).unwrap(), b"paketten");
+        // vulu Packs instance'ı
+        let mut p = e.store.create("Paket", "1.21.1", "fabric", Some("0.16.9")).unwrap();
+        p.shared_pack_id = Some("p1".into());
+        e.store.save(&p).unwrap();
+        assert!(run(&e, &srv, &p.folder, 10, None).await.is_err());
+        assert!(files_in(&e, &p.folder, "mods").is_empty());
+        assert!(run(&e, &srv, "yok", 10, None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn bad_checksum_installs_nothing() {
+        let mut cf = Cf::default();
+        cf.project(10, 6);
+        cf.simple(10, 100, "a.jar", b"gercek", &[]);
+        cf.blobs.insert("/f/100/a.jar".into(), b"bozuk".to_vec());
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        assert!(run(&e, &srv, &m.folder, 10, None).await.is_err());
+        assert!(files_in(&e, &m.folder, "mods").is_empty());
+        assert!(e.store.get(&m.folder).unwrap().content.is_empty());
     }
 }

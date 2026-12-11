@@ -265,16 +265,23 @@ async fn post<T: serde::de::DeserializeOwned>(net: &Net, path: &str, body: serde
     net.api_post(path, &body).await.map_err(api_err)
 }
 
-/// Modpack arar: ad, Minecraft sürümü, yükleyici, sıralama; sayfa `offset`'ten. (sonuçlar, toplam)
+/// CurseForge sınıfları: mod, kaynak paketi, shader (C# `CurseForgeService`).
+pub const MOD_CLASS: u32 = 6;
+pub const RESOURCE_PACK_CLASS: u32 = 12;
+pub const SHADER_CLASS: u32 = 6552;
+
+/// Verilen sınıfta arar (modpack, mod, kaynak paketi, shader): ad, Minecraft sürümü, yükleyici, sıralama; sayfa
+/// `offset`'ten. Yükleyici yalnız mod ve modpack aramasında anlamlıdır. (sonuçlar, toplam)
 pub async fn search(
     net: &Net,
+    class_id: u32,
     query: &str,
     mc_version: Option<&str>,
     loader: Option<&str>,
     sort: Sort,
     offset: u32,
 ) -> Result<(Vec<CfMod>, u32)> {
-    let mut q = vec![format!("classId={MODPACK_CLASS}"), format!("index={offset}"), format!("pageSize={PAGE_SIZE}")];
+    let mut q = vec![format!("classId={class_id}"), format!("index={offset}"), format!("pageSize={PAGE_SIZE}")];
     if !query.trim().is_empty() {
         q.push(format!("searchFilter={}", enc(query.trim())));
     }
@@ -310,6 +317,33 @@ pub async fn description(net: &Net, id: u32) -> Result<String> {
 /// Projenin dosyaları, en yeniden eskiye; kaldırılmışlar çıkar.
 pub async fn files(net: &Net, id: u32) -> Result<Vec<CfFile>> {
     let r: Resp<Vec<CfFile>> = get(net, &format!("/curseforge/mods/{id}/files?pageSize=50")).await?;
+    let mut v: Vec<CfFile> = r.data.unwrap_or_default().into_iter().filter(|f| f.is_available).collect();
+    v.sort_by(|a, b| b.file_date.cmp(&a.file_date));
+    Ok(v)
+}
+
+/// Instance'a uyan dosyalar, en yeniden eskiye (C# `CompatibleFilesAsync`): sürüm ve (modlarda) yükleyiciye göre;
+/// Quilt'te dosya yoksa Fabric dosyaları da uyar. Mod olmayanlar (kaynak paketi, shader) yalnız sürüme göre.
+pub async fn compatible_files(net: &Net, id: u32, mc_version: &str, loader: &str, is_mod: bool) -> Result<Vec<CfFile>> {
+    if !is_mod {
+        return files_for(net, id, Some(mc_version), None).await;
+    }
+    let found = files_for(net, id, Some(mc_version), Some(loader)).await?;
+    if found.is_empty() && loader == "quilt" {
+        return files_for(net, id, Some(mc_version), Some("fabric")).await;
+    }
+    Ok(found)
+}
+
+async fn files_for(net: &Net, id: u32, mc_version: Option<&str>, loader: Option<&str>) -> Result<Vec<CfFile>> {
+    let mut q = vec!["pageSize=50".to_string()];
+    if let Some(v) = mc_version.map(str::trim).filter(|v| !v.is_empty()) {
+        q.push(format!("gameVersion={}", enc(v)));
+    }
+    if let Some(t) = loader.and_then(loader_type) {
+        q.push(format!("modLoaderType={t}"));
+    }
+    let r: Resp<Vec<CfFile>> = get(net, &format!("/curseforge/mods/{id}/files?{}", q.join("&"))).await?;
     let mut v: Vec<CfFile> = r.data.unwrap_or_default().into_iter().filter(|f| f.is_available).collect();
     v.sort_by(|a, b| b.file_date.cmp(&a.file_date));
     Ok(v)
@@ -381,7 +415,7 @@ mod tests {
             }))
         })
         .await;
-        let (hits, total) = search(&net(s.port), "all the mods", Some("1.20.1"), Some("forge"), Sort::Downloads, 40).await.unwrap();
+        let (hits, total) = search(&net(s.port), MODPACK_CLASS, "all the mods", Some("1.20.1"), Some("forge"), Sort::Downloads, 40).await.unwrap();
         assert_eq!(total, 123);
         assert_eq!((hits[0].id, hits[0].name.as_str(), hits[0].authors[0].name.as_str()), (7, "Büyük Paket", "ali"));
         assert_eq!(hits[0].icon().as_deref(), Some("https://media.forgecdn.net/t.png"));
@@ -406,9 +440,9 @@ mod tests {
     async fn search_defaults_and_omissions() {
         let s = srv(|_, _| data(serde_json::json!({"data": []}))).await;
         let n = net(s.port);
-        search(&n, "  ", None, Some("vanilla"), Sort::Auto, 0).await.unwrap();
-        search(&n, "x", None, None, Sort::Relevance, 0).await.unwrap();
-        search(&n, "", Some(""), Some("neoforge"), Sort::from_name("newest"), 0).await.unwrap();
+        search(&n, MODPACK_CLASS, "  ", None, Some("vanilla"), Sort::Auto, 0).await.unwrap();
+        search(&n, MODPACK_CLASS, "x", None, None, Sort::Relevance, 0).await.unwrap();
+        search(&n, MODPACK_CLASS, "", Some(""), Some("neoforge"), Sort::from_name("newest"), 0).await.unwrap();
         let seen = s.seen.lock().unwrap();
         assert!(seen[0].path.contains("sortField=2&sortOrder=desc"), "{}", seen[0].path);
         assert!(!seen[0].path.contains("searchFilter") && !seen[0].path.contains("modLoaderType") && !seen[0].path.contains("gameVersion"));
@@ -435,7 +469,7 @@ mod tests {
     #[tokio::test]
     async fn unauthorized_is_a_clear_error() {
         let s = srv(|_, _| Reply::status(401, r#"{"error":"giriş gerekli"}"#)).await;
-        let e = search(&net(s.port), "x", None, None, Sort::Auto, 0).await.unwrap_err();
+        let e = search(&net(s.port), MODPACK_CLASS, "x", None, None, Sort::Auto, 0).await.unwrap_err();
         assert!(matches!(e, Error::Invalid(_)), "{e:?}");
         assert!(e.to_string().contains("oturum gerekli"), "{e}");
         let e = modpack(&net(s.port), 1).await.unwrap_err();
@@ -483,6 +517,34 @@ mod tests {
         let seen = s.seen.lock().unwrap();
         assert!(seen[0].path.ends_with("/curseforge/files") && seen[2].path.ends_with("/curseforge/mods"));
         assert_eq!(seen[0].method, "POST");
+    }
+
+    #[tokio::test]
+    async fn compatible_files_filter_by_version_and_loader() {
+        let s = srv(|path, _| {
+            if path.contains("modLoaderType=5") {
+                data(serde_json::json!({"data": []}))
+            } else {
+                data(serde_json::json!({"data": [{"id": 1, "fileDate": "2025-01-01T00:00:00Z"}, {"id": 2, "fileDate": "2026-01-01T00:00:00Z"}]}))
+            }
+        })
+        .await;
+        let n = net(s.port);
+        let f = compatible_files(&n, 7, "1.21.1", "fabric", true).await.unwrap();
+        assert_eq!(f.iter().map(|f| f.id).collect::<Vec<_>>(), [2, 1], "en yeni önde");
+        compatible_files(&n, 7, "1.21.1", "quilt", true).await.unwrap();
+        compatible_files(&n, 7, "1.21.1", "forge", false).await.unwrap();
+        let seen = s.seen.lock().unwrap();
+        assert!(seen[0].path.contains("/mods/7/files?pageSize=50&gameVersion=1.21.1&modLoaderType=4"), "{}", seen[0].path);
+        assert!(seen[1].path.contains("modLoaderType=5") && seen[2].path.contains("modLoaderType=4"), "quilt boşsa fabric: {:?}", (&seen[1].path, &seen[2].path));
+        assert!(!seen[3].path.contains("modLoaderType") && seen[3].path.contains("gameVersion=1.21.1"), "kaynak paketi/shader yükleyiciye bakmaz: {}", seen[3].path);
+    }
+
+    #[tokio::test]
+    async fn search_takes_the_class() {
+        let s = srv(|_, _| data(serde_json::json!({"data": []}))).await;
+        search(&net(s.port), SHADER_CLASS, "", None, None, Sort::Auto, 0).await.unwrap();
+        assert!(s.seen.lock().unwrap()[0].path.contains("classId=6552"));
     }
 
     #[tokio::test]

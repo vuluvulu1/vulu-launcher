@@ -760,7 +760,7 @@ impl Worker {
             fn opt(s: &str) -> Option<&str> {
                 Some(s).filter(|s| !s.is_empty())
             }
-            curseforge::search(&self.net, &key.query, opt(&key.mc), opt(&key.loader), Sort::from_name(&key.sort), key.page * PAGE_SIZE)
+            curseforge::search(&self.net, curseforge::MODPACK_CLASS, &key.query, opt(&key.mc), opt(&key.loader), Sort::from_name(&key.sort), key.page * PAGE_SIZE)
                 .await
                 .map(|(hits, total)| (hits.iter().map(cf_row).collect(), total))
                 .map_err(|e| Self::cf_error(&e))
