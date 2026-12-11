@@ -1,6 +1,7 @@
 //! vulu-core — launcher verisi: yollar, ayarlar, instance deposu, vulu Packs istemcisi ve paket uygulama.
 
 pub mod backups;
+pub mod curseforge;
 pub mod fsutil;
 pub mod instances;
 pub mod migrate;
