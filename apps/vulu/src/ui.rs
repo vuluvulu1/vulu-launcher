@@ -125,7 +125,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
         .unwrap_or_default();
     ui.set_manual(ModelRc::from(Rc::new(VecModel::from(manual))));
     let worlds: Vec<WorldRow> =
-        h.worlds.iter().map(|w| WorldRow { name: w.name.clone().into(), size: size_label(w.size).into() }).collect();
+        h.worlds.iter().map(|w| WorldRow { name: w.name.clone().into(), size: size_label(w.size).into(), deleted: w.deleted }).collect();
     ui.set_worlds(ModelRc::from(Rc::new(VecModel::from(worlds))));
     ui.set_world_sel(h.world_sel as i32);
     let rows: Vec<BackupRow> = h

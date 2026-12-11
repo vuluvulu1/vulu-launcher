@@ -348,3 +348,6 @@ msgstr "Back up"
 
 msgid "Yedekleri aç"
 msgstr "Open backups"
+
+msgid "dünya silinmiş"
+msgstr "world deleted"

@@ -144,6 +144,12 @@ struct Worker {
     job: Mutex<Option<CancellationToken>>,
     /// Oyunu hazırlanan ya da açık olan instance klasörleri (o sırada dünya yedeklenmez/geri yüklenmez).
     playing: Mutex<Vec<String>>,
+    /// Yedekleme/geri yükleme işi sürüyor (OYNA başlamaz). `playing` kilidi altında okunur/yazılır.
+    backup_busy: std::sync::atomic::AtomicBool,
+    /// Kanal değişince artar; eski kanalın yarım kalmış denetim sonucu atılır.
+    channel_gen: std::sync::atomic::AtomicU64,
+    /// Arka planda süren (kanal değişiminden doğan) denetimler.
+    checks: std::sync::atomic::AtomicUsize,
     /// settings.json / ui-state.json oku-değiştir-yaz sırası (eşzamanlı yazımlar birbirini ezmesin).
     files: Mutex<()>,
     /// Kendini güncelleme; Portable çalışmada `None` (hiç denetlenmez).
@@ -216,11 +222,25 @@ impl Worker {
             online: Mutex::new(true),
             job: Mutex::new(None),
             playing: Mutex::new(Vec::new()),
+            backup_busy: std::sync::atomic::AtomicBool::new(false),
+            channel_gen: std::sync::atomic::AtomicU64::new(0),
+            checks: std::sync::atomic::AtomicUsize::new(0),
             files: Mutex::new(()),
             updater,
             found: Mutex::new(None),
             applying: Mutex::new(false),
         })
+    }
+
+    /// Arka plandaki denetimlerin bitmesini bekler (testler).
+    #[cfg(test)]
+    async fn wait_checks(&self) {
+        for _ in 0..500 {
+            if self.checks.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
     }
 
     fn auth(&self) -> Auth<KeyringStore> {
@@ -382,8 +402,11 @@ impl Worker {
                 form.apply_to(&mut s);
                 let channel_changed = self.updater.is_some() && before != s.update_channel;
                 if channel_changed {
-                    // kanal değişti: eski kanalda bulunan sürüm artık geçerli değil
-                    *self.found.lock().unwrap() = None;
+                    // kanal değişti: eski kanalda bulunan sürüm artık geçerli değil; sürmekte olan denetimin sonucu da atılır
+                    let mut found = self.found.lock().unwrap();
+                    self.channel_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    *found = None;
+                    drop(found);
                     self.send(Update::UpdateCleared);
                 }
                 if let Err(e) = s.save(&path) {
@@ -392,7 +415,11 @@ impl Worker {
                 if channel_changed {
                     // yenisi arka planda aranır; kayıttan sonra, yoksa eski kanal okunurdu
                     let w = self.clone();
-                    tokio::spawn(async move { w.check_update().await });
+                    w.checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    tokio::spawn(async move {
+                        w.check_update().await;
+                        w.checks.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                    });
                 }
             }
             Cmd::SeenAnnouncement(id) => {
@@ -489,10 +516,15 @@ impl Worker {
         } else {
             vulu_update::feed::Channel::Stable
         };
+        let generation = self.channel_gen.load(std::sync::atomic::Ordering::SeqCst);
         let r = match &u.key {
             None => vulu_update::fetch::latest(&self.net, ch).await,
             Some(k) => vulu_update::fetch::latest_in(&self.net, ch, u.feed.as_deref(), k).await,
         };
+        // arama sürerken kanal değiştiyse sonuç eski kanalındır: atılır (yenisi ayrıca aranıyor)
+        if self.channel_gen.load(std::sync::atomic::Ordering::SeqCst) != generation {
+            return None;
+        }
         let skipped = vulu_update::swap::skipped_version(&u.exe);
         match r {
             // geri dönülen kötü sürüm yeniden sunulmaz
@@ -505,8 +537,15 @@ impl Worker {
                 if skipped.as_deref().is_none_or(|sk| vulu_update::version::is_newer(&l.feed.version, sk)) {
                     vulu_update::swap::clear_skipped(&u.exe);
                 }
+                {
+                    // kanal değişimi `found`'u aynı kilit altında temizler; kontrol ve yazma ayrılmaz
+                    let mut found = self.found.lock().unwrap();
+                    if self.channel_gen.load(std::sync::atomic::Ordering::SeqCst) != generation {
+                        return None;
+                    }
+                    *found = Some(l.clone());
+                }
                 self.send(Update::UpdateAvailable { version: l.feed.version.clone(), notes: l.feed.notes.clone() });
-                *self.found.lock().unwrap() = Some(l.clone());
                 Some(l)
             }
             Ok(_) => {
@@ -683,28 +722,40 @@ impl Worker {
         }
     }
 
-    /// Yedekle/geri yükle başlayabilir mi; başlayacaksa işin iptal anahtarını kaydeder.
+    /// Yedekle/geri yükle başlayabilir mi; başlayacaksa işin iptal anahtarını kaydeder. Oyun ve iş denetimi tek
+    /// seferde (iki kilit birlikte) yapılır; `play` aynı `playing` kilidiyle `backup_busy`'ye bakar.
     fn begin_backup_job(&self, folder: &str) -> Option<CancellationToken> {
-        let refusal = if self.playing.lock().unwrap().iter().any(|f| f == folder) {
-            Some(Msg::BackupGameRunning)
-        } else if self.job.lock().unwrap().is_some() {
-            Some(Msg::BackupBusy)
-        } else {
-            None
+        let (refusal, cancel) = {
+            let playing = self.playing.lock().unwrap();
+            let mut job = self.job.lock().unwrap();
+            if playing.iter().any(|f| f == folder) {
+                (Some(Msg::BackupGameRunning), None)
+            } else if job.is_some() {
+                (Some(Msg::BackupBusy), None)
+            } else {
+                let c = CancellationToken::new();
+                *job = Some(c.clone());
+                self.backup_busy.store(true, std::sync::atomic::Ordering::SeqCst);
+                (None, Some(c))
+            }
         };
         if let Some(m) = refusal {
             self.send(Update::BackupMsg { ok: false, text: t(m).into() });
             self.send(Update::Job(JobUpdate::Finished));
-            return None;
         }
-        let cancel = CancellationToken::new();
-        *self.job.lock().unwrap() = Some(cancel.clone());
-        Some(cancel)
+        cancel
+    }
+
+    /// Ad doğrulaması başarısızsa: hata bildirilir, arayüzdeki iş kapatılır (iş yuvası hiç alınmadı).
+    fn reject_backup(&self, text: String) {
+        self.send(Update::BackupMsg { ok: false, text });
+        self.send(Update::Job(JobUpdate::Finished));
     }
 
     /// İşi bitirir: iş anahtarı bırakılır, sonuç bildirilir, liste yenilenir.
     async fn end_backup_job(&self, folder: &str, cancel: &CancellationToken, r: Result<String, String>) {
         *self.job.lock().unwrap() = None;
+        self.backup_busy.store(false, std::sync::atomic::Ordering::SeqCst);
         match r {
             Ok(text) => {
                 self.send(Update::Job(JobUpdate::Finished));
@@ -732,9 +783,11 @@ impl Worker {
     }
 
     async fn backup_world(&self, folder: &str, world: &str) {
-        let (Ok(bd), Some(cancel)) = (backups::backup_dir(&self.paths, folder, world), self.begin_backup_job(folder)) else {
-            return;
+        let bd = match backups::backup_dir(&self.paths, folder, world) {
+            Ok(bd) => bd,
+            Err(e) => return self.reject_backup(e.to_string()),
         };
+        let Some(cancel) = self.begin_backup_job(folder) else { return };
         let world_dir = self.store().path_of(folder).join("saves").join(world);
         self.send(Update::Job(JobUpdate::Progress { text: t(Msg::BackingUp).replace("{}", world) }));
         let progress = self.backup_progress(t(Msg::BackingUp).replace("{}", world));
@@ -750,14 +803,10 @@ impl Worker {
 
     async fn restore_backup(&self, folder: &str, world: &str, file: &str) {
         let Ok(bd) = backups::backup_dir(&self.paths, folder, world) else {
-            self.send(Update::BackupMsg { ok: false, text: t(Msg::BackupBadName).into() });
-            self.send(Update::Job(JobUpdate::Finished));
-            return;
+            return self.reject_backup(t(Msg::BackupBadName).into());
         };
         let Ok(zip) = backups::backup_file(&bd, file) else {
-            self.send(Update::BackupMsg { ok: false, text: t(Msg::BackupBadName).into() });
-            self.send(Update::Job(JobUpdate::Finished));
-            return;
+            return self.reject_backup(t(Msg::BackupBadName).into());
         };
         let Some(cancel) = self.begin_backup_job(folder) else { return };
         let world_dir = self.store().path_of(folder).join("saves").join(world);
@@ -809,7 +858,16 @@ impl Worker {
     }
 
     async fn play(&self, folder: String, update: bool) {
-        self.playing.lock().unwrap().push(folder.clone());
+        {
+            // backup_busy `playing` kilidi altında okunur: begin_backup_job ile yarışmaz
+            let mut playing = self.playing.lock().unwrap();
+            if self.backup_busy.load(std::sync::atomic::Ordering::SeqCst) {
+                drop(playing);
+                self.send(Update::PlayFailed(t(Msg::BackupBusyPlay).into()));
+                return;
+            }
+            playing.push(folder.clone());
+        }
         self.play_inner(&folder, update).await;
         let mut p = self.playing.lock().unwrap();
         if let Some(i) = p.iter().position(|f| *f == folder) {
@@ -1406,6 +1464,70 @@ mod tests {
         assert!(ups.iter().any(|u| matches!(u, Update::Job(JobUpdate::Cancelled) | Update::Job(JobUpdate::Finished))), "{ups:?}");
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn play_refused_while_backup_job_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(closed_port(), dir.path());
+        *w.user.lock().unwrap() = Some("ali".into());
+        world_in(dir.path(), "inst", "Dunya");
+        let cancel = w.begin_backup_job("inst").expect("iş başlar");
+        w.clone().handle(Cmd::Play { folder: "inst".into(), update: false }).await;
+        assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::PlayFailed(m) if *m == t(Msg::BackupBusyPlay))), "{:?}", got.lock().unwrap());
+        assert!(w.playing.lock().unwrap().is_empty(), "oyun işaretlenmemeli");
+        // iş bitince tekrar yedek başlayabilir; oyun varken başlayamaz
+        w.end_backup_job("inst", &cancel, Ok(String::new())).await;
+        assert!(w.begin_backup_job("inst").is_some());
+        assert!(w.begin_backup_job("inst").is_none(), "aynı anda tek iş");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn bad_names_do_not_leak_job_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(closed_port(), dir.path());
+        w.clone().handle(Cmd::BackupWorld { folder: "inst".into(), world: "../x".into() }).await;
+        assert!(w.job.lock().unwrap().is_none(), "iş yuvası sızmamalı");
+        {
+            let ups = got.lock().unwrap();
+            assert!(ups.iter().any(|u| matches!(u, Update::BackupMsg { ok: false, .. })), "{ups:?}");
+            assert!(ups.iter().any(|u| matches!(u, Update::Job(JobUpdate::Finished))), "arayüz işi kapanmalı: {ups:?}");
+        }
+        w.clone().handle(Cmd::RestoreBackup { folder: "inst".into(), world: "Dunya".into(), file: "../a.zip".into() }).await;
+        assert!(w.job.lock().unwrap().is_none());
+        assert!(w.begin_backup_job("inst").is_some(), "sonraki iş başlayabilmeli");
+    }
+
+    /// Kanal değişince eski kanalın yarım kalmış denetimi sonucu yazamaz.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn stale_check_result_is_discarded_after_channel_switch() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let sf = feed_json("1.0.0", b"YENI");
+        let ss = sign(&key, sf.as_bytes());
+        let bf = feed_json("1.1.0-beta.1", b"YENI");
+        let bs = sign(&key, bf.as_bytes());
+        let srv = serve(move |_, p| match p {
+            "/rs/vulu-linux.json" => Reply::json(&sf),
+            "/rs/vulu-linux.json.sig" => Reply::json(&ss),
+            "/rs/vulu-linux-beta.json" => {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                Reply::json(&bf)
+            }
+            "/rs/vulu-linux-beta.json.sig" => Reply::json(&bs),
+            _ => Reply::status(404, "{}"),
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker_with(dir.path(), Some(updater(dir.path(), srv.port, &key, "1.0.0")));
+        std::fs::create_dir_all(&w.paths.data).unwrap();
+        // beta açılır: arka plan denetimi yavaş beta beslemesini bekler
+        w.clone().handle(Cmd::SaveSettings(SettingsForm { beta: true, ..SettingsForm::default() })).await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        // beta denetimi sürerken kararlıya dönülür
+        w.clone().handle(Cmd::SaveSettings(SettingsForm { beta: false, ..SettingsForm::default() })).await;
+        w.wait_checks().await;
+        assert!(w.found.lock().unwrap().is_none(), "bayat beta sonucu yazılmamalı");
+        assert!(!got.lock().unwrap().iter().any(|u| matches!(u, Update::UpdateAvailable { .. })), "{:?}", got.lock().unwrap());
+    }
+
     #[tokio::test]
     async fn unreachable_server_counts_as_offline() {
         // kapalı bir bağlantı noktası
@@ -1524,10 +1646,12 @@ mod tests {
         let (w, got) = worker_with(dir.path(), Some(updater(dir.path(), srv.port, &key, "1.0.0")));
         std::fs::create_dir_all(&w.paths.data).unwrap();
         w.clone().handle(Cmd::SaveSettings(SettingsForm { beta: true, ..SettingsForm::default() })).await;
+        w.wait_checks().await;
         w.clone().handle(Cmd::CheckUpdate).await;
         assert!(w.found.lock().unwrap().is_some(), "beta bulundu");
         got.lock().unwrap().clear();
         w.clone().handle(Cmd::SaveSettings(SettingsForm { beta: false, ..SettingsForm::default() })).await;
+        w.wait_checks().await;
         assert!(w.found.lock().unwrap().is_none(), "kanal değişince eski bulgu silinir");
         assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::UpdateCleared)));
         // eski şeritten Güncelle: beta indirilmez

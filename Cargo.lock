@@ -6468,6 +6468,7 @@ dependencies = [
 name = "vulu-core"
 version = "0.0.1"
 dependencies = [
+ "chrono",
  "futures-util",
  "hex",
  "serde",

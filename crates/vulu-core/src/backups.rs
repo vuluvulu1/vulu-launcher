@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use vulu_net::CancellationToken;
 
-use crate::fsutil::{resolve_inside, zip_guard, ZIP_MAX_BYTES};
+use crate::fsutil::resolve_inside;
 use crate::{Error, Paths, Result};
 
 /// Dünya başına tutulan otomatik yedek sayısı.
@@ -18,6 +18,14 @@ pub const AUTO_KEPT: usize = 5;
 /// Dünya adı için en çok karakter (C# ile aynı); yedek dosya adı ek olarak ek taşır, onun sınırı ayrı.
 const MAX_WORLD_CHARS: usize = 120;
 const MAX_FILE_CHARS: usize = 200;
+/// Dosya sistemi ad sınırı 255 bayt: dünya adı + `-geri-yukleme-oncesi-yyyyMMdd-HHmmss-NN.zip` (≤ 45 bayt) sığmalı.
+const MAX_WORLD_BYTES: usize = 200;
+const MAX_FILE_BYTES: usize = 251;
+/// Kullanıcının kendi dünya yedeğini geri yüklerken açılmış toplam boyut sınırı (zip bombası koruması için yine var;
+/// `fsutil::ZIP_MAX_BYTES` indirilen paketler içindir ve yedeğin kendisinden küçüktür).
+pub const RESTORE_MAX_BYTES: u64 = 256 * 1024 * 1024 * 1024;
+/// Bu kadar eski `.part` ve `.restore-*` artıkları silinir.
+const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
 const CHUNK: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +51,7 @@ impl Kind {
 pub struct BackupInfo {
     pub file: String,
     pub kind: Kind,
-    /// "yyyy-MM-dd HH:mm" (dosya adındaki damgadan; damgasız dosyada değiştirme zamanından, UTC).
+    /// "yyyy-MM-dd HH:mm" (dosya adındaki damgadan; damgasız dosyada değiştirme zamanından, yerel saat).
     pub when: String,
     pub size: u64,
 }
@@ -52,6 +60,8 @@ pub struct BackupInfo {
 pub struct WorldInfo {
     pub name: String,
     pub size: u64,
+    /// Dünya klasörü artık yok; yalnız yedekleri duruyor (geri yüklenebilir, yedeklenemez).
+    pub deleted: bool,
     /// Yeniden eskiye.
     pub backups: Vec<BackupInfo>,
 }
@@ -65,9 +75,10 @@ fn cancelled() -> Error {
 }
 
 /// Tek seviyeli, yol karakteri ve Windows'ta geçersiz karakter içermeyen güvenli ad.
-fn safe_name(name: &str, max_chars: usize, what: &str) -> Result<()> {
+fn safe_name(name: &str, max_chars: usize, max_bytes: usize, what: &str) -> Result<()> {
     let bad = name.trim().is_empty()
         || name.chars().count() > max_chars
+        || name.len() > max_bytes
         || name == "."
         || name == ".."
         || name.ends_with('.')
@@ -78,45 +89,35 @@ fn safe_name(name: &str, max_chars: usize, what: &str) -> Result<()> {
 
 fn backup_file_name_ok(file: &str) -> Result<()> {
     let stem = file.strip_suffix(".zip").ok_or_else(|| invalid("Geçersiz yedek adı."))?;
-    safe_name(stem, MAX_FILE_CHARS, "yedek")
+    safe_name(stem, MAX_FILE_CHARS, MAX_FILE_BYTES, "yedek")
 }
 
 /// `backups/<instance>` (galeride "Klasörü aç").
 pub fn instance_backups(paths: &Paths, instance: &str) -> Result<PathBuf> {
-    safe_name(instance, MAX_WORLD_CHARS, "instance")?;
+    safe_name(instance, MAX_WORLD_CHARS, MAX_WORLD_BYTES, "instance")?;
     Ok(paths.backups().join(instance))
 }
 
 /// `backups/<instance>/<dünya>`; iki ad da doğrulanır.
 pub fn backup_dir(paths: &Paths, instance: &str, world: &str) -> Result<PathBuf> {
-    safe_name(instance, MAX_WORLD_CHARS, "instance")?;
-    safe_name(world, MAX_WORLD_CHARS, "dünya")?;
+    safe_name(instance, MAX_WORLD_CHARS, MAX_WORLD_BYTES, "instance")?;
+    safe_name(world, MAX_WORLD_CHARS, MAX_WORLD_BYTES, "dünya")?;
     Ok(paths.backups().join(instance).join(world))
 }
 
 // ── zaman ────────────────────────────────────────────────────────────────
 
-/// UTC saniyeden (yıl, ay, gün, saat, dakika, saniye).
-fn civil(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
-    let days = (secs / 86400) as i64;
-    let rem = secs % 86400;
-    // Howard Hinnant, days_from_civil'in tersi
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    (y, m, d, (rem / 3600) as u32, (rem % 3600 / 60) as u32, (rem % 60) as u32)
+/// Zaman damgası verilen saat diliminde (`yyyyMMdd-HHmmss`).
+fn stamp_in<Tz: chrono::TimeZone>(t: SystemTime, tz: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    chrono::DateTime::<chrono::Utc>::from(t).with_timezone(tz).format("%Y%m%d-%H%M%S").to_string()
 }
 
+/// Yerel saatle damga (C# `DateTime.Now` gibi; devralınan yedeklerle uyumlu).
 fn stamp_at(t: SystemTime) -> String {
-    let secs = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let (y, mo, d, h, mi, s) = civil(secs);
-    format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}")
+    stamp_in(t, &chrono::Local)
 }
 
 /// "yyyyMMdd-HHmmss" → "yyyy-MM-dd HH:mm".
@@ -196,11 +197,12 @@ fn backup_stamped(
         return Err(invalid("Dünya bulunamadı."));
     }
     let world = world_dir.file_name().and_then(|n| n.to_str()).ok_or_else(|| invalid("Geçersiz dünya adı."))?;
-    safe_name(world, MAX_WORLD_CHARS, "dünya")?;
+    safe_name(world, MAX_WORLD_CHARS, MAX_WORLD_BYTES, "dünya")?;
     if cancel.is_cancelled() {
         return Err(cancelled());
     }
     let files = collect_files(world_dir)?;
+    clean_stale(Some(backup_dir), world_dir.parent());
     std::fs::create_dir_all(backup_dir).map_err(|e| Error::io(backup_dir, e))?;
     let base = format!("{world}-{}-{stamp}", kind.tag());
     let mut name = format!("{base}.zip");
@@ -293,15 +295,70 @@ impl Drop for DirGuard {
     }
 }
 
-/// Yedeği geri yükler. Dünya şimdi varsa önce `geri-yukleme-oncesi` yedeği alınır; zip yan klasöre açılır,
-/// `level.dat` yoksa hata ve dünya değişmez.
+/// Zip gerçekten bir dünya yedeği mi (kökte `level.dat`) ve makul boyutta mı. Hiçbir şeye dokunmadan, yedek almadan önce.
+fn validate_world_zip<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, max_bytes: u64) -> Result<()> {
+    if zip.len() > crate::fsutil::ZIP_MAX_ENTRIES {
+        return Err(invalid("Yedekte çok fazla dosya var; bozuk olabilir, geri yüklenmedi."));
+    }
+    let root = Path::new("/r");
+    let (mut total, mut has_level) = (0u64, false);
+    for i in 0..zip.len() {
+        let e = zip.by_index_raw(i)?;
+        total = total.saturating_add(e.size());
+        if let Ok(name) = e.name()
+            && !e.is_dir()
+            && resolve_inside(root, &name).is_some_and(|p| p == root.join("level.dat"))
+        {
+            has_level = true;
+        }
+    }
+    if total > max_bytes {
+        return Err(invalid("Yedek açılınca çok büyük; bozuk olabilir, geri yüklenmedi."));
+    }
+    if !has_level {
+        return Err(invalid("Yedekte level.dat yok; bu bir dünya yedeği değil."));
+    }
+    Ok(())
+}
+
+/// Eski `*.zip.part` (backup_dir) ve `.restore-<rastgele>` klasörlerini (saves) siler. Kenara alınmış eski dünya
+/// (`.restore-old-*`) çift rename hatasında tek kalan kopya olabilir; ona asla dokunulmaz.
+fn clean_stale(backup_dir: Option<&Path>, saves: Option<&Path>) {
+    let old = |meta: &std::fs::Metadata| {
+        meta.modified().ok().and_then(|m| SystemTime::now().duration_since(m).ok()).is_some_and(|age| age > STALE_AFTER)
+    };
+    if let Some(dir) = backup_dir
+        && let Ok(rd) = std::fs::read_dir(dir)
+    {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".zip.part") && e.metadata().is_ok_and(|m| m.is_file() && old(&m)) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    if let Some(dir) = saves
+        && let Ok(rd) = std::fs::read_dir(dir)
+    {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with(".restore-") && !name.starts_with(".restore-old-") && e.metadata().is_ok_and(|m| m.is_dir() && old(&m)) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+}
+
+/// Yedeği geri yükler. Önce zip'in dünya olduğu doğrulanır (kötü zip için yedek alınmaz); dünya şimdi varsa
+/// `geri-yukleme-oncesi` yedeği alınır; zip yan klasöre açılır, ancak sonra eski dünyanın yerine konur.
 pub fn restore(zip_path: &Path, world_dir: &Path, backup_dir: &Path, cancel: &CancellationToken, progress: &dyn Fn(u64, u64)) -> Result<()> {
     let file = std::fs::File::open(zip_path).map_err(|e| Error::io(zip_path, e))?;
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file))?;
-    zip_guard(&mut zip, ZIP_MAX_BYTES)?;
+    validate_world_zip(&mut zip, RESTORE_MAX_BYTES)?;
     let world = world_dir.file_name().and_then(|n| n.to_str()).ok_or_else(|| invalid("Geçersiz dünya adı."))?;
-    safe_name(world, MAX_WORLD_CHARS, "dünya")?;
+    safe_name(world, MAX_WORLD_CHARS, MAX_WORLD_BYTES, "dünya")?;
     let saves = world_dir.parent().ok_or_else(|| invalid("Geçersiz dünya yolu."))?;
+    clean_stale(Some(backup_dir), Some(saves));
     if world_dir.exists() {
         backup(world_dir, backup_dir, Kind::PreRestore, cancel, progress)?;
     }
@@ -315,15 +372,18 @@ pub fn restore(zip_path: &Path, world_dir: &Path, backup_dir: &Path, cancel: &Ca
     if cancel.is_cancelled() {
         return Err(cancelled());
     }
-    // eski dünya önce kenara alınır; yeni yerine oturamazsa geri konur
+    // eski dünya önce kenara alınır; yeni yerine oturamazsa geri konur. Kenardaki kopya yalnız takas başarılıysa silinir:
+    // geri koyma da başarısız olursa orijinal dünya `.restore-old-*` altında kalır ve hata yolunu söyler.
     if world_dir.exists() {
         let old = saves.join(format!(".restore-old-{}", unique_suffix()));
-        let _old_guard = DirGuard(old.clone());
         std::fs::rename(world_dir, &old).map_err(|e| Error::io(world_dir, e))?;
         if let Err(e) = std::fs::rename(&staging, world_dir) {
-            let _ = std::fs::rename(&old, world_dir);
+            if std::fs::rename(&old, world_dir).is_err() {
+                return Err(invalid(format!("Dünya geri konamadı; özgün dünya burada duruyor: {} ({e})", old.display())));
+            }
             return Err(Error::io(world_dir, e));
         }
+        let _ = std::fs::remove_dir_all(&old);
     } else {
         std::fs::rename(&staging, world_dir).map_err(|e| Error::io(world_dir, e))?;
     }
@@ -403,12 +463,10 @@ fn world_dirs(instance_dir: &Path) -> Vec<(String, PathBuf, SystemTime)> {
 }
 
 pub fn list(paths: &Paths, instance_dir: &Path, instance: &str) -> Result<Vec<WorldInfo>> {
-    safe_name(instance, MAX_WORLD_CHARS, "instance")?;
-    let mut out = Vec::new();
-    for (name, dir, _) in world_dirs(instance_dir) {
-        // yedeklenemeyecek adlı dünya listelenmez
-        let Ok(bd) = backup_dir(paths, instance, &name) else { continue };
-        let backups = zips_newest_first(&bd)
+    safe_name(instance, MAX_WORLD_CHARS, MAX_WORLD_BYTES, "instance")?;
+    clean_stale(None, Some(&instance_dir.join("saves")));
+    let backups_of = |bd: &Path| -> Vec<BackupInfo> {
+        zips_newest_first(bd)
             .into_iter()
             .map(|(file, mtime, size)| {
                 let (kind, when) = match parse_name(&file) {
@@ -417,9 +475,33 @@ pub fn list(paths: &Paths, instance_dir: &Path, instance: &str) -> Result<Vec<Wo
                 };
                 BackupInfo { file, kind, when, size }
             })
-            .collect();
-        out.push(WorldInfo { size: dir_size(&dir), name, backups });
+            .collect()
+    };
+    let mut out = Vec::new();
+    for (name, dir, _) in world_dirs(instance_dir) {
+        // yedeklenemeyecek adlı dünya listelenmez
+        let Ok(bd) = backup_dir(paths, instance, &name) else { continue };
+        clean_stale(Some(&bd), None);
+        out.push(WorldInfo { size: dir_size(&dir), deleted: false, backups: backups_of(&bd), name });
     }
+    // dünya klasörü silinmiş ama yedekleri duruyor: geri yüklenebilsin
+    let mut gone = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(instance_backups(paths, instance)?) {
+        for e in rd.flatten() {
+            let Ok(name) = e.file_name().into_string() else { continue };
+            if !e.file_type().is_ok_and(|t| t.is_dir()) || out.iter().any(|w| w.name == name) {
+                continue;
+            }
+            let Ok(bd) = backup_dir(paths, instance, &name) else { continue };
+            clean_stale(Some(&bd), None);
+            let backups = backups_of(&bd);
+            if !backups.is_empty() {
+                gone.push(WorldInfo { name, size: 0, deleted: true, backups });
+            }
+        }
+    }
+    gone.sort_by(|a, b| a.name.cmp(&b.name));
+    out.extend(gone);
     Ok(out)
 }
 
@@ -437,9 +519,10 @@ pub fn backup_all_before_update(
         if cancel.is_cancelled() {
             return Err(cancelled());
         }
-        let bd = backup_dir(paths, instance, name)?;
+        let named = |e: Error| invalid(format!("{name}: {e}"));
+        let bd = backup_dir(paths, instance, name).map_err(named)?;
         progress(name);
-        backup(dir, &bd, Kind::Auto, cancel, &|_, _| {})?;
+        backup(dir, &bd, Kind::Auto, cancel, &|_, _| {}).map_err(named)?;
     }
     Ok(worlds.len())
 }
@@ -718,6 +801,121 @@ mod tests {
         assert_eq!(worlds[0].backups[0].file, name);
         write(&w.join("level.dat"), b"v2");
         restore(&bd.join(&name), &w, &bd, &token(), &|_, _| {}).unwrap();
+        assert_eq!(std::fs::read(w.join("level.dat")).unwrap(), b"v1");
+    }
+
+    fn age(path: &Path, hours: u64) {
+        let t = SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+        std::fs::File::open(path).unwrap().set_modified(t).unwrap();
+    }
+
+    #[test]
+    fn stamp_uses_given_zone_offset() {
+        let t = UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000); // 2001-09-09 01:46:40 UTC
+        assert_eq!(stamp_in(t, &chrono::FixedOffset::east_opt(3 * 3600).unwrap()), "20010909-044640");
+        assert_eq!(stamp_in(t, &chrono::Utc), "20010909-014640");
+        assert_eq!(stamp_in(t, &chrono::FixedOffset::west_opt(5 * 3600).unwrap()), "20010908-204640");
+    }
+
+    #[test]
+    fn deleted_world_backups_are_listed_and_restorable() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paths::under(dir.path());
+        let w = fake_world(dir.path(), "Silinmis");
+        fake_world(dir.path(), "Duran");
+        let bd = backup_dir(&p, "inst", "Silinmis").unwrap();
+        let name = backup(&w, &bd, Kind::Manual, &token(), &|_, _| {}).unwrap();
+        std::fs::remove_dir_all(&w).unwrap();
+        let inst = dir.path().join("instances/inst");
+        let worlds = list(&p, &inst, "inst").unwrap();
+        let d = worlds.iter().find(|x| x.name == "Silinmis").expect("silinmiş dünya listelenmeli");
+        assert!(d.deleted && d.size == 0 && d.backups.len() == 1);
+        assert!(!worlds.iter().find(|x| x.name == "Duran").unwrap().deleted);
+        assert_eq!(worlds.last().unwrap().name, "Silinmis", "silinmişler sonda");
+        restore(&bd.join(&name), &w, &bd, &token(), &|_, _| {}).unwrap();
+        assert_eq!(std::fs::read(w.join("level.dat")).unwrap(), b"v1");
+        assert!(!list(&p, &inst, "inst").unwrap().iter().any(|x| x.deleted));
+        // yedeği olmayan boş yedek klasörü listelenmez
+        std::fs::create_dir_all(backup_dir(&p, "inst", "Bos").unwrap()).unwrap();
+        assert!(!list(&p, &inst, "inst").unwrap().iter().any(|x| x.name == "Bos"));
+    }
+
+    #[test]
+    fn restore_limit_exceeds_backup_zip_limit() {
+        const { assert!(RESTORE_MAX_BYTES >= 256 * 1024 * 1024 * 1024 && RESTORE_MAX_BYTES > crate::fsutil::ZIP_MAX_BYTES) };
+        let dir = tempfile::tempdir().unwrap();
+        let z = dir.path().join("a.zip");
+        make_zip(&z, &[("level.dat", b"v1"), ("x.bin", &[0u8; 1000])]);
+        let open = || zip::ZipArchive::new(std::io::BufReader::new(std::fs::File::open(&z).unwrap())).unwrap();
+        assert!(validate_world_zip(&mut open(), 2000).is_ok());
+        assert!(validate_world_zip(&mut open(), 500).is_err(), "sınır aşılınca red");
+    }
+
+    #[test]
+    fn backup_all_error_names_the_world() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paths::under(dir.path());
+        fake_world(dir.path(), "a:b");
+        let e = backup_all_before_update(&p, &dir.path().join("instances/inst"), "inst", &token(), &|_| {}).unwrap_err();
+        assert!(e.to_string().contains("a:b"), "{e}");
+    }
+
+    #[test]
+    fn name_limit_counts_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paths::under(dir.path());
+        assert!(backup_dir(&p, "inst", &"ü".repeat(100)).is_ok(), "200 bayt");
+        assert!(backup_dir(&p, "inst", &"ü".repeat(101)).is_err(), "202 bayt, dosya adı 255'i aşar");
+        let bd = dir.path().join("b");
+        assert!(backup_file(&bd, &format!("{}.zip", "ü".repeat(125))).is_ok());
+        assert!(backup_file(&bd, &format!("{}.zip", "ü".repeat(126))).is_err());
+    }
+
+    #[test]
+    fn stale_part_and_staging_are_cleaned_but_fresh_and_old_world_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paths::under(dir.path());
+        let w = fake_world(dir.path(), "Dunya");
+        let saves = w.parent().unwrap().to_path_buf();
+        let bd = backup_dir(&p, "inst", "Dunya").unwrap();
+        std::fs::create_dir_all(&bd).unwrap();
+        let stale = bd.join("Dunya-elle-20200101-000000.zip.part");
+        let fresh = bd.join("Dunya-elle-20200101-000001.zip.part");
+        write(&stale, b"x");
+        write(&fresh, b"x");
+        age(&stale, 2);
+        let st = saves.join(".restore-abc123");
+        let st_old_world = saves.join(".restore-old-abc123");
+        write(&st.join("level.dat"), b"x");
+        write(&st_old_world.join("level.dat"), b"x");
+        age(&st, 2);
+        age(&st_old_world, 2);
+        let inst = dir.path().join("instances/inst");
+        list(&p, &inst, "inst").unwrap();
+        assert!(!stale.exists() && !st.exists(), "eskimiş artıklar silinmeli");
+        assert!(fresh.exists(), "taze .part (süren yedek) kalmalı");
+        assert!(st_old_world.exists(), "kenara alınan eski dünya asla silinmez");
+        // yedek alırken de temizlenir
+        write(&stale, b"x");
+        age(&stale, 2);
+        backup(&w, &bd, Kind::Manual, &token(), &|_, _| {}).unwrap();
+        assert!(!stale.exists());
+    }
+
+    #[test]
+    fn bad_zip_creates_no_pre_restore_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = fake_world(dir.path(), "Dunya");
+        let bd = dir.path().join("b");
+        std::fs::create_dir_all(&bd).unwrap();
+        let nolevel = bd.join("Dunya-elle-20260101-000000.zip");
+        make_zip(&nolevel, &[("foo.txt", b"x"), ("sub/level.dat", b"y")]);
+        assert!(restore(&nolevel, &w, &bd, &token(), &|_, _| {}).is_err());
+        let bad = bd.join("Dunya-elle-20260101-000001.zip");
+        std::fs::write(&bad, b"zip degil").unwrap();
+        assert!(restore(&bad, &w, &bd, &token(), &|_, _| {}).is_err());
+        let pre: Vec<_> = files_in(&bd).into_iter().filter(|f| f.contains("geri-yukleme-oncesi")).collect();
+        assert!(pre.is_empty(), "{pre:?}");
         assert_eq!(std::fs::read(w.join("level.dat")).unwrap(), b"v1");
     }
 }

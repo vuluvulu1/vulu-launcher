@@ -420,6 +420,11 @@ impl Home {
         self.game_active() || self.job.is_some()
     }
 
+    /// Dünya yedekleme/geri yükleme işi sürüyor: oyun başlayıp dünyaya yazmasın.
+    fn backup_job_active(&self) -> bool {
+        self.job.as_ref().is_some_and(|j| j.backup)
+    }
+
     fn update_applying(&self) -> bool {
         self.update.as_ref().is_some_and(|u| u.applying)
     }
@@ -474,7 +479,7 @@ impl Home {
 
     /// Oyna düğmesi.
     pub fn on_play(&mut self) -> Option<Cmd> {
-        if self.screen != Screen::Home || self.game_active() || self.update_applying() {
+        if self.screen != Screen::Home || self.game_active() || self.update_applying() || self.backup_job_active() {
             return None;
         }
         let cur = self.current()?.clone();
@@ -496,7 +501,7 @@ impl Home {
 
     /// Güncelleme sorusunun cevabı: "Güncelle ve oyna" / "Şimdilik oyna".
     pub fn on_update_choice(&mut self, update: bool) -> Option<Cmd> {
-        if self.game_active() || self.update_applying() {
+        if self.game_active() || self.update_applying() || self.backup_job_active() {
             return None;
         }
         self.start_play(update)
@@ -556,7 +561,7 @@ impl Home {
 
     /// "Yedekle": seçili instance'taki dünyayı elle yedekler.
     pub fn on_backup(&mut self, world: &str) -> Option<Cmd> {
-        if !self.backups_enabled() || !self.worlds.iter().any(|w| w.name == world) {
+        if !self.backups_enabled() || !self.worlds.iter().any(|w| w.name == world && !w.deleted) {
             return None;
         }
         let folder = self.current()?.folder.clone();
@@ -1216,6 +1221,7 @@ mod tests {
         vulu_core::backups::WorldInfo {
             name: name.into(),
             size: 10,
+            deleted: false,
             backups: vec![
                 BackupInfo { file: format!("{name}-elle-20260101-000002.zip"), kind: Kind::Manual, when: "2026-01-01 00:00".into(), size: 5 },
                 BackupInfo { file: format!("{name}-otomatik-20260101-000001.zip"), kind: Kind::Auto, when: "2026-01-01 00:00".into(), size: 5 },
@@ -1285,5 +1291,28 @@ mod tests {
         h.on_select_world(1);
         assert!(h.backup_confirm.is_none());
         assert_eq!(h.world_sel, 1);
+    }
+
+    #[test]
+    fn play_blocked_while_backup_job_runs() {
+        let mut h = home_with_worlds();
+        assert!(matches!(h.on_backup("Dunya"), Some(Cmd::BackupWorld { .. })));
+        assert!(h.on_play().is_none(), "yedek sürerken OYNA başlamaz");
+        assert!(h.on_update_choice(true).is_none() && h.on_update_choice(false).is_none());
+        assert!(matches!(h.play, PlayButton::Play), "düğme durumu değişmemeli");
+        h.apply(Update::Job(JobUpdate::Cancelled));
+        assert!(matches!(h.on_play(), Some(Cmd::Play { .. })));
+    }
+
+    #[test]
+    fn deleted_world_can_restore_but_not_backup() {
+        let mut h = home(&["a"]);
+        let mut w = world("Silinmis");
+        w.deleted = true;
+        h.apply(Update::Backups { folder: "a".into(), worlds: vec![w] });
+        assert!(h.on_backup("Silinmis").is_none());
+        let file = "Silinmis-elle-20260101-000002.zip";
+        assert!(h.on_restore(file).is_none());
+        assert!(matches!(h.on_restore(file), Some(Cmd::RestoreBackup { .. })));
     }
 }

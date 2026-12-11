@@ -5,6 +5,8 @@ export struct WorldRow {
     name: string,
     /// "12.3 MB"
     size: string,
+    /// Dünya klasörü silinmiş; yalnız yedekleri var.
+    deleted: bool,
 }
 
 export struct BackupRow {
@@ -62,7 +64,7 @@ export component BackupsBody inherits VerticalLayout {
                     VerticalLayout {
                         padding-left: 10px; padding-right: 8px; alignment: center; spacing: 1px;
                         Text { text: w.name; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
-                        Text { text: w.size; color: Theme.muted; font-size: 11px; }
+                        Text { text: w.deleted ? @tr("dünya silinmiş") : w.size; color: w.deleted ? Theme.danger : Theme.muted; font-size: 11px; }
                     }
                     wt := TouchArea { clicked => { root.select-world(i); } mouse-cursor: pointer; }
                 }
@@ -78,7 +80,7 @@ export component BackupsBody inherits VerticalLayout {
                     vertical-alignment: center; overflow: elide;
                 }
                 PrimaryButton {
-                    width: 110px; height: 32px; text: @tr("Yedekle"); enabled: root.enabled;
+                    width: 110px; height: 32px; text: @tr("Yedekle"); enabled: root.enabled && !root.worlds[root.selected].deleted;
                     clicked => { root.backup-world(root.worlds[root.selected].name); }
                 }
             }

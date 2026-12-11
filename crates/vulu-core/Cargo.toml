@@ -16,6 +16,7 @@ sha1.workspace = true
 hex.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
