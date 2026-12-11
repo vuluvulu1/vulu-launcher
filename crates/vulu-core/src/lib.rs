@@ -2,6 +2,7 @@
 
 pub mod backups;
 pub mod cf_modpack;
+pub mod content;
 pub mod curseforge;
 pub mod fsutil;
 pub mod instances;
