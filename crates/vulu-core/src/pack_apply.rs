@@ -82,7 +82,7 @@ fn same_file(a: &str, b: &str) -> bool {
     if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b }
 }
 
-fn manual_page_ok(url: &str) -> bool {
+pub(crate) fn manual_page_ok(url: &str) -> bool {
     url.strip_prefix("https://www.curseforge.com").is_some_and(|r| r.is_empty() || r.starts_with('/'))
 }
 

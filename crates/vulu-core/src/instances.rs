@@ -90,6 +90,18 @@ pub struct InstanceMeta {
     /// 0 = ayarlardaki varsayılan.
     #[serde(default)]
     pub ram_gb: u32,
+    /// Modpack'in simgesi (CurseForge kurulumunda).
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    /// Modpack'ten kurulduysa projenin kimliği: CurseForge'da `curseforge:<id>`.
+    #[serde(default)]
+    pub modpack_project_id: Option<String>,
+    #[serde(default)]
+    pub modpack_version: Option<String>,
+    /// Modpack'in getirdiği içerik dosyaları (mods/, resourcepacks/, shaderpacks/); sürüm değişince bunlar yenisiyle
+    /// eşitlenir. Eski kurulumlarda yok (null).
+    #[serde(default)]
+    pub pack_files: Option<Vec<String>>,
     #[serde(default)]
     pub shared_pack_id: Option<String>,
     #[serde(default)]
@@ -355,6 +367,32 @@ mod tests {
         let mut expected = before.clone();
         expected["sharedPackRevision"] = (before["sharedPackRevision"].as_u64().unwrap() + 1).into();
         assert_eq!(after, expected, "bilinmeyen alanlar ve değerler korunmalı");
+    }
+
+    #[test]
+    fn modpack_fields_use_csharp_names_and_keep_unknowns() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(dir.path());
+        let mut m = store.create("Paket", "1.20.1", "forge", Some("47.2.0")).unwrap();
+        m.icon_url = Some("https://media.forgecdn.net/i.png".into());
+        m.modpack_project_id = Some("curseforge:238222".into());
+        m.modpack_version = Some("Paket 1.2".into());
+        m.pack_files = Some(vec!["mods/a.jar".into(), "config/x.toml".into()]);
+        m.extra.insert("ileriAlan".into(), serde_json::json!({"x": 1}));
+        store.save(&m).unwrap();
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(store.path_of("Paket").join(META_FILE)).unwrap()).unwrap();
+        assert_eq!(raw["iconUrl"], "https://media.forgecdn.net/i.png");
+        assert_eq!(raw["modpackProjectId"], "curseforge:238222");
+        assert_eq!(raw["modpackVersion"], "Paket 1.2");
+        assert_eq!(raw["packFiles"], serde_json::json!(["mods/a.jar", "config/x.toml"]));
+        assert_eq!(raw["ileriAlan"]["x"], 1);
+        let back = store.get("Paket").unwrap();
+        assert_eq!(back.pack_files.as_deref().map(<[String]>::len), Some(2));
+        assert_eq!(back.modpack_project_id.as_deref(), Some("curseforge:238222"));
+        assert_eq!(back.extra["ileriAlan"]["x"], 1);
+        // null ve eksik alanlar None
+        let plain = store.create("Duz", "1.21.1", "vanilla", None).unwrap();
+        assert!(plain.pack_files.is_none() && plain.icon_url.is_none());
     }
 
     #[test]
