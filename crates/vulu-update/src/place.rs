@@ -6,6 +6,8 @@ pub const MIN_FREE: u64 = 1_073_741_824;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Issue {
+    /// Yol boş ya da göreli (mutlak bir klasör gerekir).
+    NotAbsolute,
     /// Klasöre yazılamıyor.
     NotWritable,
     /// Yönetici izni gerektiren sistem klasörü (Windows).
@@ -147,8 +149,36 @@ pub fn check(dir: &Path) -> PlaceReport {
     check_with(dir, &RealProbe)
 }
 
+/// Başındaki `~` ev klasörüne açılır (`~` ve `~/yol`); başka yola dokunulmaz. Ev bilinmiyorsa olduğu gibi kalır.
+pub fn expand_tilde(path: &str, home: Option<&Path>) -> PathBuf {
+    let p = path.trim();
+    if let Some(h) = home {
+        if p == "~" {
+            return h.to_path_buf();
+        }
+        if let Some(rest) = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
+            return h.join(rest);
+        }
+    }
+    PathBuf::from(p)
+}
+
+/// Klasörde vulu'nun kendi dosyalarından başka bir şey var mı (yarım kalmış kurulum "dolu" sayılmaz).
+fn has_foreign_files(dir: &Path) -> bool {
+    let own: Vec<std::ffi::OsString> = crate::install::own_files(dir)
+        .iter()
+        .filter_map(|p| p.file_name().map(|n| n.to_os_string()))
+        .collect();
+    std::fs::read_dir(dir).is_ok_and(|d| d.flatten().any(|e| !own.contains(&e.file_name())))
+}
+
 pub fn check_with(dir: &Path, probe: &dyn Probe) -> PlaceReport {
     let mut r = PlaceReport::default();
+    if dir.as_os_str().is_empty() || !dir.is_absolute() {
+        // boş/göreli yolda yazılabilirlik ve boş alan anlamsız (çalışma klasörüne bakardı)
+        r.blockers.push(Issue::NotAbsolute);
+        return r;
+    }
     let text = dir.to_string_lossy().to_string();
 
     // Engelleyenler
@@ -176,15 +206,12 @@ pub fn check_with(dir: &Path, probe: &dyn Probe) -> PlaceReport {
             r.blockers.push(Issue::NeedsAdmin);
         }
     }
-    if dir.is_dir()
-        && !dir.join("install.json").exists()
-        && std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some())
-    {
+    if dir.is_dir() && !dir.join("install.json").exists() && has_foreign_files(dir) {
         r.blockers.push(Issue::NotEmpty);
     }
 
     // Uyaranlar
-    const SYNCED: [&str; 4] = ["onedrive", "dropbox", "google drive", "icloudrive"];
+    const SYNCED: [&str; 5] = ["onedrive", "dropbox", "google drive", "iclouddrive", "icloud drive"];
     let synced = dir.components().find_map(|c| {
         let n = c.as_os_str().to_string_lossy();
         SYNCED
@@ -260,6 +287,47 @@ mod tests {
         std::fs::write(t.path().join("vulu"), "x").unwrap();
         let r = check_with(t.path(), &plenty());
         assert!(r.blockers.is_empty(), "{:?}", r.blockers);
+    }
+
+    #[test]
+    fn own_files_only_dir_is_not_non_empty() {
+        let t = tempfile::tempdir().unwrap();
+        // yarım kalmış kurulum: exe + yarım kopya + güncelleme artıkları, install.json yok
+        for p in crate::install::own_files(t.path()) {
+            if p.file_name().is_some_and(|n| n != "install.json") {
+                std::fs::write(&p, "x").unwrap();
+            }
+        }
+        let r = check_with(t.path(), &plenty());
+        assert!(!r.blockers.contains(&Issue::NotEmpty), "{:?}", r.blockers);
+        // yanında yabancı dosya varsa yine engeller
+        std::fs::write(t.path().join("belgem.txt"), "x").unwrap();
+        assert!(check_with(t.path(), &plenty()).blockers.contains(&Issue::NotEmpty));
+    }
+
+    #[test]
+    fn empty_or_relative_path_blocks() {
+        for bad in ["", "goreli/yol", "~/vulu", "."] {
+            let r = check_with(Path::new(bad), &plenty());
+            assert_eq!(r.blockers, vec![Issue::NotAbsolute], "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn tilde_expands_to_home() {
+        let h = Path::new("/home/ali");
+        assert_eq!(expand_tilde("~", Some(h)), h);
+        assert_eq!(expand_tilde(" ~/oyun/vulu ", Some(h)), h.join("oyun/vulu"));
+        assert_eq!(expand_tilde("~ali/x", Some(h)), Path::new("~ali/x"));
+        assert_eq!(expand_tilde("/mutlak", Some(h)), Path::new("/mutlak"));
+        assert_eq!(expand_tilde("~/x", None), Path::new("~/x"));
+    }
+
+    #[test]
+    fn warns_icloud_drive_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let r = check_with(&t.path().join("iCloudDrive").join("vulu"), &plenty());
+        assert_eq!(r.warnings, vec![Issue::Synced("iCloudDrive".into())]);
     }
 
     #[test]

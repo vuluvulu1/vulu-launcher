@@ -117,6 +117,15 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_banner_kind(bk);
     ui.set_banner_text(bt.into());
     ui.set_banner_progress(bp);
+    ui.set_banner_notes(h.update.as_ref().map(|u| u.notes.clone()).unwrap_or_default().into());
+    ui.set_banner_notes_open(h.update.as_ref().is_some_and(|u| u.notes_open));
+    let (check_err, check_text) = match (&h.check_status, h.checking_update) {
+        (_, true) => (false, t(Msg::UpdateChecking).to_string()),
+        (Some((e, s)), _) => (*e, s.clone()),
+        (None, _) => (false, String::new()),
+    };
+    ui.set_check_error(check_err);
+    ui.set_check_text(check_text.into());
     ui.set_has_unseen(h.has_unseen());
     let ann = h.announcement.clone().unwrap_or_default();
     ui.set_ann_text(ann.text.into());

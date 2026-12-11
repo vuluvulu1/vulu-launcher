@@ -7,6 +7,7 @@ pub mod integ_linux;
 // Saf yardımcılar her platformda derlenir; kayıt/kısayol işleri yalnız Windows'ta.
 pub mod integ_windows;
 pub mod place;
+pub mod selftest;
 pub mod swap;
 pub mod verify;
 pub mod version;

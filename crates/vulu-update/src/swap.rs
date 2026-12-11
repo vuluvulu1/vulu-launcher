@@ -42,6 +42,37 @@ pub fn try_path(exe: &Path) -> PathBuf {
     sibling(exe, "health-try", false)
 }
 
+/// Yarım indirme dosyası (`vulu.new.part` / `vulu.new.exe.part`).
+pub fn part_path(exe: &Path) -> PathBuf {
+    let stage = stage_path(exe);
+    let mut name = stage.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    stage.with_file_name(name)
+}
+/// Geri dönülen kötü sürüm işareti (`vulu.skip`); içinde sürüm yazar.
+pub fn skip_path(exe: &Path) -> PathBuf {
+    sibling(exe, "skip", false)
+}
+
+/// Güncellemenin exe yanında bıraktığı bütün yan dosyalar (tek liste: başlangıç temizliği, kurulum, kaldırma).
+pub fn swap_files(exe: &Path) -> Vec<PathBuf> {
+    vec![
+        stage_path(exe),
+        part_path(exe),
+        old_path(exe),
+        bad_path(exe),
+        try_path(exe),
+        skip_path(exe),
+    ]
+}
+
+/// Kurulum/onarımda eski güncelleme artıklarını siler.
+pub fn clear_swap_files(exe: &Path) {
+    for p in swap_files(exe) {
+        remove_if_exists(&p);
+    }
+}
+
 fn remove_if_exists(p: &Path) {
     let _ = std::fs::remove_file(p);
 }
@@ -72,6 +103,7 @@ pub fn apply(exe: &Path, staged: &Path) -> Result<()> {
 /// Açılışta çağrılır; artıkları siler ve sağlık/geri dönüş durumunu belirler.
 pub fn on_start(exe: &Path, running_version: &str) -> StartState {
     remove_if_exists(&stage_path(exe));
+    remove_if_exists(&part_path(exe));
     remove_if_exists(&bad_path(exe));
     let old = old_path(exe);
     if !old.exists() {
@@ -94,7 +126,38 @@ pub fn on_start(exe: &Path, running_version: &str) -> StartState {
         return StartState::Normal;
     }
     remove_if_exists(&marker);
+    // Kötü sürümü kaydet: besleme aynı sürümü yeniden sunarsa atlanır.
+    let _ = std::fs::write(skip_path(exe), &from);
     StartState::RolledBack { from }
+}
+
+/// Yeni sürüm başlatılamadıysa (yeniden başlatma hatası) hemen geri al: exe → bad, old → exe.
+/// Geri alınacak yedek yoksa `false`.
+pub fn rollback_now(exe: &Path, bad_version: &str) -> bool {
+    let old = old_path(exe);
+    if !old.exists() {
+        return false;
+    }
+    let _ = std::fs::rename(exe, bad_path(exe));
+    if std::fs::rename(&old, exe).is_err() {
+        let _ = std::fs::rename(bad_path(exe), exe);
+        return false;
+    }
+    remove_if_exists(&try_path(exe));
+    let _ = std::fs::write(skip_path(exe), bad_version);
+    true
+}
+
+/// Geri dönülmüş kötü sürüm (varsa).
+pub fn skipped_version(exe: &Path) -> Option<String> {
+    let v = std::fs::read_to_string(skip_path(exe)).ok()?;
+    let v = v.trim();
+    (!v.is_empty()).then(|| v.to_string())
+}
+
+/// Atlama işaretini siler (daha yeni sürüm sunulduğunda/uygulandığında).
+pub fn clear_skipped(exe: &Path) {
+    remove_if_exists(&skip_path(exe));
 }
 
 /// Ana pencere açıldı: yedek ve deneme işareti silinir.
@@ -192,6 +255,42 @@ mod tests {
         assert!(bad_path(&exe).exists());
         assert_eq!(on_start(&exe, "1.0.0"), StartState::Normal);
         assert!(!bad_path(&exe).exists());
+    }
+
+    #[test]
+    fn leftover_part_is_removed() {
+        let (_d, exe, _staged) = setup();
+        let part = part_path(&exe);
+        assert_eq!(part, exe.with_file_name("vulu.new.part"));
+        assert_eq!(
+            part_path(Path::new("/x/vulu.exe")),
+            Path::new("/x/vulu.new.exe.part")
+        );
+        std::fs::write(&part, "yarim").unwrap();
+        assert_eq!(on_start(&exe, "1.0.0"), StartState::Normal);
+        assert!(!part.exists());
+    }
+
+    #[test]
+    fn rollback_records_skip_version() {
+        let (_d, exe, staged) = setup();
+        apply(&exe, &staged).unwrap();
+        on_start(&exe, "2.0.0");
+        on_start(&exe, "2.0.0");
+        assert_eq!(skipped_version(&exe).as_deref(), Some("2.0.0"));
+        clear_skipped(&exe);
+        assert_eq!(skipped_version(&exe), None);
+    }
+
+    #[test]
+    fn rollback_now_restores_old_and_marks_skip() {
+        let (_d, exe, staged) = setup();
+        assert!(!rollback_now(&exe, "2.0.0"), "yedek yokken geri alınamaz");
+        apply(&exe, &staged).unwrap();
+        assert!(rollback_now(&exe, "2.0.0"));
+        assert_eq!(read(&exe), "V1");
+        assert_eq!(skipped_version(&exe).as_deref(), Some("2.0.0"));
+        assert!(!old_path(&exe).exists());
     }
 
     #[cfg(unix)]

@@ -210,6 +210,8 @@ pub enum JobUpdate {
 pub struct UpdateOffer {
     pub version: String,
     pub notes: String,
+    /// Şeritteki sürüm notları açık mı (metne tıklanınca).
+    pub notes_open: bool,
     /// "Güncelle"ye basıldı ama oyun/kurulum sürüyor: bitince kendiliğinden başlar.
     pub waiting: bool,
     /// İndirme/değiştirme sürüyor.
@@ -230,7 +232,9 @@ pub enum Update {
     UpdateCleared,
     UpdateFailed(String),
     /// Yeni sürüm yerine kondu; arayüz yeniden başlatıp çıkar (`old`: şimdiki sürüm).
-    UpdateApplied { old: String },
+    UpdateApplied { old: String, new: String },
+    /// Elle "Şimdi denetle"nin sonucu (güncel / sunu / hata); arka plan denetimleri bunu göndermez.
+    CheckResult { error: bool, text: String },
     /// Bu açılış sağlıksız sürümden geri dönüşle geldi (kötü sürüm).
     RolledBack(String),
     /// Bu açılış güncellemeyle geldi (yeni sürüm).
@@ -315,6 +319,10 @@ pub struct Home {
     pub account_msg: Option<(bool, String)>,
     pub account_busy: bool,
     pub update: Option<UpdateOffer>,
+    /// Ayarlardaki "Şimdi denetle" sürüyor.
+    pub checking_update: bool,
+    /// Son elle denetimin sonucu: (hata mı, metin).
+    pub check_status: Option<(bool, String)>,
     /// Şeritteki kısa bildirim (geri dönüldü / güncellendi); kapatılınca silinir.
     pub notice: Option<String>,
 }
@@ -346,6 +354,8 @@ impl Default for Home {
             account_msg: None,
             account_busy: false,
             update: None,
+            checking_update: false,
+            check_status: None,
             notice: None,
         }
     }
@@ -408,6 +418,23 @@ impl Home {
     /// Beklemedeki güncelleme, oyun/kurulum bitince başlatılır (her `apply`'dan sonra sorulur).
     pub fn take_deferred_update(&mut self) -> Option<Cmd> {
         if self.update.as_ref().is_some_and(|u| u.waiting) { self.on_apply_update() } else { None }
+    }
+
+    /// Şerit metnine tıklama: sürüm notlarını aç/kapat.
+    pub fn on_toggle_notes(&mut self) -> Option<()> {
+        let u = self.update.as_mut()?;
+        u.notes_open = !u.notes_open;
+        Some(())
+    }
+
+    /// Ayarlardaki "Şimdi denetle": sonucu her zaman bildirilen elle denetim.
+    pub fn on_check_update(&mut self) -> Option<Cmd> {
+        if self.checking_update {
+            return None;
+        }
+        self.checking_update = true;
+        self.check_status = None;
+        Some(Cmd::CheckUpdateNow)
     }
 
     /// Bildirimi ya da başarısız güncelleme iletisini kapatır.
@@ -567,6 +594,10 @@ impl Home {
             }
             // arayüz iş parçacığı bunu yakalayıp yeniden başlatır; durumda iz kalmaz
             Update::UpdateApplied { .. } => {}
+            Update::CheckResult { error, text } => {
+                self.checking_update = false;
+                self.check_status = Some((error, text));
+            }
             Update::RolledBack(v) => self.notice = Some(t(Msg::RolledBackNotice).replace("{}", &v)),
             Update::Updated(v) => self.notice = Some(t(Msg::UpdatedNotice).replace("{}", &v)),
             Update::NeedLogin(err) => {
@@ -939,6 +970,36 @@ mod tests {
 
     fn offer(h: &mut Home) {
         h.apply(Update::UpdateAvailable { version: "0.5.0".into(), notes: "yenilikler".into() });
+    }
+
+    #[test]
+    fn banner_notes_toggle_and_survive_same_offer() {
+        let mut h = home(&["a"]);
+        assert!(h.on_toggle_notes().is_none(), "sunu yokken bir şey olmaz");
+        offer(&mut h);
+        assert!(!h.update.as_ref().unwrap().notes_open);
+        h.on_toggle_notes();
+        assert!(h.update.as_ref().unwrap().notes_open);
+        assert_eq!(h.update.as_ref().unwrap().notes, "yenilikler");
+        offer(&mut h); // aynı sürüm yeniden sunuldu: açık kalır
+        assert!(h.update.as_ref().unwrap().notes_open);
+        h.on_toggle_notes();
+        assert!(!h.update.as_ref().unwrap().notes_open);
+    }
+
+    #[test]
+    fn manual_check_flow_sets_status() {
+        let mut h = home(&["a"]);
+        assert!(matches!(h.on_check_update(), Some(Cmd::CheckUpdateNow)));
+        assert!(h.checking_update);
+        assert!(h.on_check_update().is_none(), "denetim sürerken ikincisi başlamaz");
+        h.apply(Update::CheckResult { error: false, text: "vulu güncel".into() });
+        assert!(!h.checking_update);
+        assert_eq!(h.check_status, Some((false, "vulu güncel".to_string())));
+        assert!(matches!(h.on_check_update(), Some(Cmd::CheckUpdateNow)));
+        assert!(h.check_status.is_none(), "yeni denetim eski sonucu siler");
+        h.apply(Update::CheckResult { error: true, text: "imza".into() });
+        assert_eq!(h.check_status, Some((true, "imza".to_string())));
     }
 
     #[test]

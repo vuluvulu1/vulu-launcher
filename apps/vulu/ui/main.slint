@@ -66,7 +66,13 @@ export component MainWindow inherits Window {
     in property <int> banner-kind;
     in property <string> banner-text;
     in property <float> banner-progress;
+    in property <string> banner-notes;
+    in property <bool> banner-notes-open;
+    in property <string> check-text;
+    in property <bool> check-error;
     callback apply-update();
+    callback toggle-notes();
+    callback check-update();
     callback dismiss-banner();
     callback set-beta(bool);
     callback set-default-ram(int);
@@ -147,6 +153,8 @@ export component MainWindow inherits Window {
     if root.screen == 2 && root.banner-kind != 0: UpdateBanner {
         x: 180px; y: root.height - 38px; width: root.width - 200px;
         kind: root.banner-kind; text: root.banner-text; progress: root.banner-progress;
+        notes: root.banner-notes; notes-open: root.banner-notes-open;
+        toggle-notes => { root.toggle-notes(); }
         apply => { root.apply-update(); }
         dismiss => { root.dismiss-banner(); }
     }
@@ -200,7 +208,8 @@ export component MainWindow inherits Window {
         SettingsBody {
             ram: root.s-ram; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
             game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; beta: root.s-beta;
-            version: root.version;
+            version: root.version; check-text: root.check-text; check-error: root.check-error;
+            check-update => { root.check-update(); }
             set-ram(gb) => { root.set-default-ram(gb); }
             set-java-custom(c) => { root.set-java-custom(c); }
             pick-java => { root.pick-java(); }

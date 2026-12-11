@@ -72,6 +72,13 @@ pub enum Msg {
     UpdateFailedBanner,
     RolledBackNotice,
     UpdatedNotice,
+    UpdateUpToDate,
+    UpdateChecking,
+    UpdateCheckFailed,
+    UpdateSigMissing,
+    UpdateSigBad,
+    UpdateSelfTestFailed,
+    IssueNotAbsolute,
 }
 
 #[cfg(test)]
@@ -119,6 +126,13 @@ pub const ALL: &[Msg] = &[
     Msg::UpdateFailedBanner,
     Msg::RolledBackNotice,
     Msg::UpdatedNotice,
+    Msg::UpdateUpToDate,
+    Msg::UpdateChecking,
+    Msg::UpdateCheckFailed,
+    Msg::UpdateSigMissing,
+    Msg::UpdateSigBad,
+    Msg::UpdateSelfTestFailed,
+    Msg::IssueNotAbsolute,
 ];
 
 pub fn text(key: Msg, lang: Lang) -> &'static str {
@@ -190,6 +204,22 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         Msg::UpdateFailedBanner => ("Güncellenemedi", "Update failed"),
         Msg::RolledBackNotice => ("{} sürümü sorun çıkardı, geri dönüldü", "Version {} had a problem, rolled back"),
         Msg::UpdatedNotice => ("vulu {} sürümüne güncellendi", "vulu was updated to {}"),
+        Msg::UpdateUpToDate => ("vulu güncel", "vulu is up to date"),
+        Msg::UpdateChecking => ("Denetleniyor…", "Checking…"),
+        Msg::UpdateCheckFailed => ("Güncelleme denetlenemedi", "Could not check for updates"),
+        Msg::UpdateSigMissing => (
+            "Güncelleme imzası bulunamadı; güvenlik için kurulmadı.",
+            "The update signature was not found; not installed for your safety.",
+        ),
+        Msg::UpdateSigBad => (
+            "Güncellemenin imzası geçersiz; dosyalar değiştirilmiş olabilir. Güvenlik için kurulmadı.",
+            "The update signature is invalid; the files may have been tampered with. Not installed for your safety.",
+        ),
+        Msg::UpdateSelfTestFailed => (
+            "Yeni sürüm bu bilgisayarda çalışmadı; güncelleme iptal edildi",
+            "The new version did not run on this computer; update cancelled",
+        ),
+        Msg::IssueNotAbsolute => ("Tam bir klasör yolu yaz (ör. /home/ali/vulu)", "Enter a full folder path (e.g. /home/ali/vulu)"),
     };
     match lang {
         Lang::Tr => tr,

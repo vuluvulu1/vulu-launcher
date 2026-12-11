@@ -7,14 +7,32 @@ export component UpdateBanner inherits Rectangle {
     in property <int> kind;
     in property <string> text;
     in property <float> progress;
+    /// Sürüm notları; şerit metnine tıklanınca üstte açılır (yalnız yeni sürüm hazırken).
+    in property <string> notes;
+    in property <bool> notes-open;
+    callback toggle-notes();
     callback apply();
     callback dismiss();
     height: 30px;
+    if root.notes-open && (root.kind == 1 || root.kind == 2) && root.notes != "": Rectangle {
+        y: -(self.height + 6px); height: 120px;
+        background: Theme.card; border-radius: Theme.radius; border-width: 1px; border-color: Theme.rule;
+        Flickable {
+            x: 10px; y: 8px; width: parent.width - 20px; height: parent.height - 16px;
+            content-height: notes-text.preferred-height;
+            notes-text := Text { width: parent.width; text: root.notes; color: Theme.ink; font-size: 12px; wrap: word-wrap; }
+        }
+    }
     HorizontalLayout {
         alignment: end; spacing: 10px;
-        Text {
-            text: root.text; font-size: 12px; vertical-alignment: center; overflow: elide;
-            color: root.kind == 4 ? Theme.danger : root.kind == 1 ? Theme.accent : Theme.muted;
+        TouchArea {
+            mouse-cursor: root.notes != "" ? MouseCursor.pointer : MouseCursor.default;
+            clicked => { if (root.notes != "" && (root.kind == 1 || root.kind == 2)) { root.toggle-notes(); } }
+            Text {
+                width: parent.width; height: parent.height;
+                text: root.text; font-size: 12px; vertical-alignment: center; overflow: elide;
+                color: root.kind == 4 ? Theme.danger : root.kind == 1 ? Theme.accent : Theme.muted;
+            }
         }
         if root.kind == 3: Rectangle {
             width: 80px; height: 6px; y: (parent.height - self.height) / 2; border-radius: 3px; background: Theme.paper-deep;

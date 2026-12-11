@@ -321,3 +321,6 @@ msgstr "Updates"
 
 msgid "Beta sürümlerini de al"
 msgstr "Also get beta versions"
+
+msgid "Şimdi denetle"
+msgstr "Check now"

@@ -39,6 +39,7 @@ pub fn default_install_dir() -> Option<PathBuf> {
 
 fn issue_text(i: &Issue) -> String {
     match i {
+        Issue::NotAbsolute => t(Msg::IssueNotAbsolute).into(),
         Issue::NotWritable => t(Msg::IssueNotWritable).into(),
         Issue::NeedsAdmin => t(Msg::IssueNeedsAdmin).into(),
         Issue::LowSpace { .. } => t(Msg::IssueLowSpace).into(),
@@ -61,14 +62,28 @@ pub fn apply_report(ui: &SetupWindow, report: &PlaceReport) {
     ui.set_warnings(strings(&report.warnings));
 }
 
-/// Seçilen yeri denetler ve sonucu yazar.
+/// Kullanıcının yazdığı yol: başındaki `~` ev klasörüne açılır.
+fn typed_path(text: &str) -> PathBuf {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    place::expand_tilde(text, home.as_deref())
+}
+
+/// Seçilen yeri denetler ve sonucu yazar (boş/göreli yol engelleyicidir).
 pub fn refresh(ui: &SetupWindow) {
-    let path = ui.get_path();
-    let path = path.trim();
-    if path.is_empty() {
-        apply_report(ui, &PlaceReport::default());
-    } else {
-        apply_report(ui, &place::check(Path::new(path)));
+    apply_report(ui, &place::check(&typed_path(ui.get_path().as_str())));
+}
+
+/// Kurulum sürerken pencere kapatma isteği yok sayılır (kopya yarıda kalmasın).
+fn close_response(installing: bool) -> slint::CloseRequestResponse {
+    if installing { slint::CloseRequestResponse::KeepWindowShown } else { slint::CloseRequestResponse::HideWindow }
+}
+
+/// Kurulum iş parçacığının sonucunu yoklar: iş parçacığı sonuç göndermeden öldüyse (çöktü) hata sayılır.
+fn poll_install(rx: &std::sync::mpsc::Receiver<Result<PathBuf, String>>) -> Option<Result<PathBuf, String>> {
+    match rx.try_recv() {
+        Ok(r) => Some(r),
+        Err(std::sync::mpsc::TryRecvError::Empty) => None,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err(t(Msg::InstallFailed).to_string())),
     }
 }
 
@@ -142,7 +157,7 @@ pub fn run_setup(exe: &Path) -> anyhow::Result<()> {
             }
             ui.set_busy(true);
             ui.set_error("".into());
-            let dir = PathBuf::from(ui.get_path().trim());
+            let dir = typed_path(ui.get_path().as_str());
             let opts = options(ui.get_desktop(), ui.get_menu());
             let launch = ui.get_launch();
             let (exe, w, installed_exe) = (exe.clone(), w.clone(), installed_exe.clone());
@@ -155,7 +170,7 @@ pub fn run_setup(exe: &Path) -> anyhow::Result<()> {
             let timer = Rc::new(slint::Timer::default());
             let t2 = timer.clone();
             timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(80), move || {
-                let Ok(r) = rx.try_recv() else { return };
+                let Some(r) = poll_install(&rx) else { return };
                 t2.stop();
                 let Some(ui) = w.upgrade() else { return };
                 ui.set_busy(false);
@@ -186,9 +201,15 @@ pub fn run_setup(exe: &Path) -> anyhow::Result<()> {
     ui.on_quit(|| {
         let _ = slint::quit_event_loop();
     });
-    ui.window().on_close_requested(|| {
-        let _ = slint::quit_event_loop();
-        slint::CloseRequestResponse::HideWindow
+    ui.window().on_close_requested({
+        let w = ui.as_weak();
+        move || {
+            let resp = close_response(w.upgrade().is_some_and(|u| u.get_busy()));
+            if matches!(resp, slint::CloseRequestResponse::HideWindow) {
+                let _ = slint::quit_event_loop();
+            }
+            resp
+        }
     });
     ui.show()?;
     slint::run_event_loop_until_quit()?;
@@ -342,6 +363,41 @@ mod tests {
         refresh(&ui);
         assert!(ui.get_blockers().row_count() >= 1, "dolu klasör engellenmeli");
         assert!(!ui.get_can_install());
+    }
+
+    #[test]
+    fn close_ignored_while_installing() {
+        assert!(matches!(close_response(true), slint::CloseRequestResponse::KeepWindowShown));
+        assert!(matches!(close_response(false), slint::CloseRequestResponse::HideWindow));
+    }
+
+    #[test]
+    fn install_thread_panic_reports_failure() {
+        let (tx, rx) = std::sync::mpsc::channel::<Result<PathBuf, String>>();
+        assert!(poll_install(&rx).is_none(), "henüz sonuç yok");
+        tx.send(Ok(PathBuf::from("/k/vulu"))).unwrap();
+        assert_eq!(poll_install(&rx), Some(Ok(PathBuf::from("/k/vulu"))));
+        drop(tx); // iş parçacığı sonuç göndermeden öldü
+        assert!(matches!(poll_install(&rx), Some(Err(m)) if m.contains(t(Msg::InstallFailed))));
+    }
+
+    #[test]
+    fn setup_blocks_empty_and_relative_path() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = SetupWindow::new().unwrap();
+        for bad in ["", "goreli/klasor"] {
+            ui.set_path(bad.into());
+            refresh(&ui);
+            assert!(!ui.get_can_install(), "{bad:?}");
+            assert_eq!(ui.get_blockers().row_count(), 1, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn tilde_is_expanded_for_check() {
+        if let Some(h) = std::env::var_os("HOME") {
+            assert_eq!(typed_path("~/vulu-deneme"), PathBuf::from(h).join("vulu-deneme"));
+        }
     }
 
     #[test]

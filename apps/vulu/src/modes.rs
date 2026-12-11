@@ -18,12 +18,32 @@ pub enum Mode {
     Uninstall,
     /// Kurulmadan çalışır (geliştirme ve deneme).
     Portable,
+    /// `--self-test`: sürümü yazıp çıkar; pencere, günlük, kilit ve geri dönüş mantığından önce.
+    SelfTest,
 }
 
 /// Çıkışta sağlık işareti konsun mu: pencere göründü ama 10 sn'lik zamanlayıcı henüz işaretlemedi (`pending`) ve
 /// ne yeniden başlatma bekliyor ne de bu oturumda yeni sürüm yerine kondu (yoksa o sürümün geri dönüş yedeği silinirdi).
 pub fn mark_healthy_on_exit(pending: bool, restart_set: bool, swapped: bool) -> bool {
     pending && !restart_set && !swapped
+}
+
+/// Güncelleme sonrası yeni sürümü başlatır; başlatılamazsa (yükleyici/glibc/mimari hatası) yedek hemen geri konur ve
+/// eski sürüm `--rolled-back <yeni sürüm>` ile yeniden başlatılır. `spawn(bayrak, değer)` gerçek başlatmadır.
+pub fn restart_or_rollback(
+    exe: &Path,
+    old: &str,
+    new: &str,
+    spawn: &dyn Fn(&str, &str) -> std::io::Result<()>,
+) -> anyhow::Result<()> {
+    let Err(e) = spawn("--updated", old) else { return Ok(()) };
+    tracing::error!("yeni sürüm başlatılamadı: {e}");
+    if !vulu_update::swap::rollback_now(exe, new) {
+        return Err(e.into());
+    }
+    tracing::warn!("yeni sürüm ({new}) başlatılamadı, eski sürüme dönüldü");
+    spawn("--rolled-back", new)?;
+    Ok(())
 }
 
 /// `--finish-uninstall <klasör> [--delete-data] [--parent-pid <n>]`: Windows'ta kaldırıcının geçici kopyası klasörü siler.
@@ -53,6 +73,10 @@ pub fn decide(args: &[String], exe: &Path) -> Mode {
 /// `decide`; geliştirme derlemesi bilgisi dışarıdan verilir (testlerde).
 pub fn decide_with(args: &[String], exe: &Path, dev: bool) -> Mode {
     let has = |f: &str| args.iter().any(|a| a == f);
+    // her şeyden önce: güncelleme uygulayıcısı yeni ikiliyi bununla sınar
+    if has("--self-test") {
+        return Mode::SelfTest;
+    }
     if has("--uninstall") {
         return Mode::Uninstall;
     }
@@ -198,6 +222,56 @@ mod tests {
         // geliştirme derlemesi kurulmadan çalışır; kurulu olsa da Run
         assert_eq!(decide_with(&[], &loose, true), Mode::Portable);
         assert_eq!(decide_with(&[], &inst, true), Mode::Run { updated_from: None, rolled_back: None });
+    }
+
+    #[test]
+    fn self_test_flag_wins_over_everything() {
+        let (_d, inst) = installed();
+        let loose = PathBuf::from("/tmp/indirilenler/vulu");
+        for exe in [&inst, &loose] {
+            assert_eq!(decide_with(&a(&["--self-test"]), exe, false), Mode::SelfTest);
+            assert_eq!(decide_with(&a(&["--self-test"]), exe, true), Mode::SelfTest);
+        }
+        assert_eq!(decide_with(&a(&["--install", "--self-test"]), &loose, false), Mode::SelfTest);
+        assert_eq!(decide_with(&a(&["--uninstall", "--self-test"]), &inst, false), Mode::SelfTest);
+    }
+
+    #[test]
+    fn failed_restart_rolls_back_and_relaunches_old() {
+        use std::cell::RefCell;
+        use vulu_update::swap;
+        let d = tempfile::tempdir().unwrap();
+        let exe = d.path().join("vulu");
+        std::fs::write(&exe, "V1").unwrap();
+        std::fs::write(swap::stage_path(&exe), "V2").unwrap();
+        swap::apply(&exe, &swap::stage_path(&exe)).unwrap();
+        let calls = RefCell::new(Vec::new());
+        let spawn = |flag: &str, val: &str| {
+            calls.borrow_mut().push((flag.to_string(), val.to_string()));
+            if flag == "--updated" { Err(std::io::Error::other("yükleyici yok")) } else { Ok(()) }
+        };
+        restart_or_rollback(&exe, "1.0.0", "2.0.0", &spawn).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "V1", "eski sürüm geri konmalı");
+        assert_eq!(swap::skipped_version(&exe).as_deref(), Some("2.0.0"));
+        assert_eq!(
+            *calls.borrow(),
+            vec![("--updated".to_string(), "1.0.0".to_string()), ("--rolled-back".to_string(), "2.0.0".to_string())]
+        );
+    }
+
+    #[test]
+    fn successful_restart_leaves_swap_alone() {
+        use vulu_update::swap;
+        let d = tempfile::tempdir().unwrap();
+        let exe = d.path().join("vulu");
+        std::fs::write(&exe, "V1").unwrap();
+        std::fs::write(swap::stage_path(&exe), "V2").unwrap();
+        swap::apply(&exe, &swap::stage_path(&exe)).unwrap();
+        restart_or_rollback(&exe, "1.0.0", "2.0.0", &|_, _| Ok(())).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "V2");
+        // yedek de yoksa hata olduğu gibi döner
+        std::fs::remove_file(swap::old_path(&exe)).unwrap();
+        assert!(restart_or_rollback(&exe, "1.0.0", "2.0.0", &|_, _| Err(std::io::Error::other("x"))).is_err());
     }
 
     #[test]

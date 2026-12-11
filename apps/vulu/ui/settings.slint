@@ -21,6 +21,9 @@ export component SettingsBody inherits VerticalLayout {
     in property <bool> tray;
     in property <bool> beta;
     in property <string> version;
+    in property <string> check-text;
+    in property <bool> check-error;
+    callback check-update();
     callback set-ram(int);
     callback set-java-custom(bool);
     callback pick-java();
@@ -72,7 +75,11 @@ export component SettingsBody inherits VerticalLayout {
     Row {
         label: @tr("Güncellemeler");
         Chip { text: @tr("Beta sürümlerini de al"); on: root.beta; clicked => { root.set-beta(!root.beta); } }
-        Rectangle { }
+        GhostButton { text: @tr("Şimdi denetle"); height: 28px; tint: Theme.accent; clicked => { root.check-update(); } }
+        Text {
+            text: root.check-text; font-size: 12px; vertical-alignment: center; overflow: elide;
+            color: root.check-error ? Theme.danger : Theme.muted;
+        }
     }
     Rectangle { }
     HorizontalLayout {

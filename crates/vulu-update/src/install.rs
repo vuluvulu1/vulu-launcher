@@ -45,6 +45,18 @@ impl Integration for NoopIntegration {
     }
 }
 
+/// vulu'nun bir kurulum klasöründe kendi bıraktığı bütün dosyalar (exe, install.json, güncelleme artıkları, yarım kopya).
+pub fn own_files(dir: &Path) -> Vec<PathBuf> {
+    let exe = dir.join(EXE_NAME);
+    let mut files = swap::swap_files(&exe);
+    files.extend([
+        exe,
+        dir.join(INFO_NAME),
+        dir.join(format!("{EXE_NAME}.kurulum")),
+    ]);
+    files
+}
+
 /// exe bir kurulumun içindeyse (yanında `install.json`) kurulum klasörü.
 pub fn installed_dir(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
@@ -78,6 +90,8 @@ pub fn install(
             return Err(e.into());
         }
     }
+    // Onarımda eski güncelleme artıkları (yedek, deneme işareti...) taze exe'yi geri aldırmasın.
+    swap::clear_swap_files(&exe);
     let info = InstallInfo {
         version: opts.version.clone(),
         channel: opts.channel,
@@ -146,16 +160,7 @@ pub fn uninstall_with_home(
     if let Some(data) = delete_data {
         check_data_path(data, dir, home)?;
     }
-    let exe = dir.join(EXE_NAME);
-    for p in [
-        exe.clone(),
-        dir.join(INFO_NAME),
-        swap::stage_path(&exe),
-        swap::old_path(&exe),
-        swap::bad_path(&exe),
-        swap::try_path(&exe),
-        dir.join(format!("{EXE_NAME}.kurulum")),
-    ] {
+    for p in own_files(dir) {
         remove_file_if_exists(&p)?;
     }
     // Kayıt (kısayol, Uninstall girdisi) dosyalardan sonra: dosyalar silinemezse (Windows'ta exe kilitli) kayıt
@@ -246,6 +251,28 @@ mod tests {
     }
 
     #[test]
+    fn reinstall_clears_swap_leftovers() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("vulu");
+        let exe = install(
+            &fake_src(t.path(), "v1"),
+            &dir,
+            &opts("0.1.0"),
+            &NoopIntegration,
+        )
+        .unwrap();
+        for p in swap::swap_files(&exe) {
+            std::fs::write(p, "x").unwrap();
+        }
+        install(&fake_src(t.path(), "v2"), &dir, &opts("0.2.0"), &NoopIntegration).unwrap();
+        for p in swap::swap_files(&exe) {
+            assert!(!p.exists(), "{p:?} kalmış");
+        }
+        assert_eq!(swap::on_start(&exe, "0.2.0"), swap::StartState::Normal);
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "v2");
+    }
+
+    #[test]
     fn install_from_itself_skips_copy() {
         let t = tempfile::tempdir().unwrap();
         let dir = t.path().join("vulu");
@@ -263,13 +290,9 @@ mod tests {
     fn installed(t: &Path) -> (PathBuf, PathBuf) {
         let dir = t.join("vulu");
         let exe = install(&fake_src(t, "v1"), &dir, &opts("0.1.0"), &NoopIntegration).unwrap();
-        for p in [
-            swap::stage_path(&exe),
-            swap::old_path(&exe),
-            swap::bad_path(&exe),
-            swap::try_path(&exe),
-            dir.join(format!("{EXE_NAME}.kurulum")),
-        ] {
+        let mut files = swap::swap_files(&exe);
+        files.push(dir.join(format!("{EXE_NAME}.kurulum")));
+        for p in files {
             std::fs::write(p, "x").unwrap();
         }
         (dir, exe)

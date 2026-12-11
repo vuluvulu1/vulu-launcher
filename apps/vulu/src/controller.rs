@@ -45,6 +45,8 @@ pub enum Cmd {
     Reconnect,
     /// Daha yeni bir launcher sürümü var mı (açılışta ve 6 saatte bir; yoksa sessiz).
     CheckUpdate,
+    /// Ayarlardaki "Şimdi denetle": sonucu (güncel / sunu / hata) her zaman bildirilir.
+    CheckUpdateNow,
     /// Bulunan sürümü indir, doğrula, yerine koy.
     ApplyUpdate,
 }
@@ -426,6 +428,7 @@ impl Worker {
             Cmd::OpenLogs => open_url(&self.paths.logs().display().to_string()),
             Cmd::Reconnect => self.clone().startup().await,
             Cmd::CheckUpdate => self.check_update().await,
+            Cmd::CheckUpdateNow => self.check_update_now().await,
             Cmd::ApplyUpdate => self.apply_update().await,
         }
     }
@@ -433,11 +436,29 @@ impl Worker {
     /// En yeni sürümü sorar (kanal ayardan). Daha yeni değilse ya da ağ yoksa sessiz; hata yalnız günlüğe.
     async fn check_update(&self) {
         if !*self.applying.lock().unwrap() {
-            self.find_update().await;
+            self.find_update(false).await;
         }
     }
 
-    async fn find_update(&self) -> Option<vulu_update::fetch::Latest> {
+    /// Elle denetim: sonuç her zaman arayüze gider (güncel / sunu / hata).
+    async fn check_update_now(&self) {
+        if self.updater.is_none() {
+            self.send(Update::CheckResult { error: true, text: t(Msg::UpdateCheckFailed).into() });
+            return;
+        }
+        if *self.applying.lock().unwrap() {
+            return;
+        }
+        let r = self.find_update(true).await;
+        if let Some(l) = r {
+            let text = t(Msg::UpdateAvailable).replace("{}", &l.feed.version);
+            self.send(Update::CheckResult { error: false, text });
+        }
+    }
+
+    /// Sunulacak sürümü arar. `manual` doluysa güncel/hata sonuçları `CheckResult` olarak bildirilir;
+    /// değilse yalnız yeni sürüm sunulur, hata günlüğe yazılır.
+    async fn find_update(&self, manual: bool) -> Option<vulu_update::fetch::Latest> {
         let u = self.updater.as_ref()?;
         let ch = if Settings::load_or_default(&self.paths.settings()).update_channel.as_deref() == Some("beta") {
             vulu_update::feed::Channel::Beta
@@ -448,23 +469,43 @@ impl Worker {
             None => vulu_update::fetch::latest(&self.net, ch).await,
             Some(k) => vulu_update::fetch::latest_in(&self.net, ch, u.feed.as_deref(), k).await,
         };
+        let skipped = vulu_update::swap::skipped_version(&u.exe);
         match r {
+            // geri dönülen kötü sürüm yeniden sunulmaz
+            Ok(Some(l)) if skipped.as_deref() == Some(l.feed.version.as_str()) => {
+                self.up_to_date(manual);
+                None
+            }
             Ok(Some(l)) if vulu_update::version::is_newer(&l.feed.version, &u.version) => {
+                // daha yeni bir sürüm çıktı: eski atlama işareti artık gereksiz
+                if skipped.as_deref().is_none_or(|sk| vulu_update::version::is_newer(&l.feed.version, sk)) {
+                    vulu_update::swap::clear_skipped(&u.exe);
+                }
                 self.send(Update::UpdateAvailable { version: l.feed.version.clone(), notes: l.feed.notes.clone() });
                 *self.found.lock().unwrap() = Some(l.clone());
                 Some(l)
             }
             Ok(_) => {
-                // daha yeni yok: eski bulgu ve şerit kalkar (ör. beta bulunmuştu, kanal kararlıya döndü)
-                if self.found.lock().unwrap().take().is_some() {
-                    self.send(Update::UpdateCleared);
-                }
+                self.up_to_date(manual);
                 None
             }
             Err(e) => {
                 tracing::warn!("güncelleme denetlenemedi: {e}");
+                if manual {
+                    self.send(Update::CheckResult { error: true, text: check_error_text(&e) });
+                }
                 None
             }
+        }
+    }
+
+    /// Daha yeni sürüm yok: eski bulgu ve şerit kalkar (ör. beta bulunmuştu, kanal kararlıya döndü).
+    fn up_to_date(&self, manual: bool) {
+        if self.found.lock().unwrap().take().is_some() {
+            self.send(Update::UpdateCleared);
+        }
+        if manual {
+            self.send(Update::CheckResult { error: false, text: t(Msg::UpdateUpToDate).into() });
         }
     }
 
@@ -482,7 +523,7 @@ impl Worker {
         let r = self.download_and_swap(u).await;
         *self.applying.lock().unwrap() = false;
         match r {
-            Ok(()) => self.send(Update::UpdateApplied { old: u.version.clone() }),
+            Ok(new) => self.send(Update::UpdateApplied { old: u.version.clone(), new }),
             Err(e) => {
                 tracing::warn!("güncelleme uygulanamadı: {e}");
                 self.send(Update::UpdateFailed(e));
@@ -490,11 +531,12 @@ impl Worker {
         }
     }
 
-    async fn download_and_swap(&self, u: &Updater) -> Result<(), String> {
+    /// Yeni sürümün sürümünü döner (yerine kondu).
+    async fn download_and_swap(&self, u: &Updater) -> Result<String, String> {
         let found = self.found.lock().unwrap().clone();
         let latest = match found {
             Some(l) => l,
-            None => self.find_update().await.ok_or_else(|| t(Msg::UpdateFailedBanner).to_string())?,
+            None => self.find_update(false).await.ok_or_else(|| t(Msg::UpdateFailedBanner).to_string())?,
         };
         let staged = vulu_update::swap::stage_path(&u.exe);
         let sink = self.sink.clone();
@@ -506,12 +548,20 @@ impl Worker {
             }
         };
         vulu_update::fetch::download_asset(&self.net, &latest, &staged, &progress).await.map_err(|e| e.to_string())?;
+        // Yerine koymadan önce yeni ikili çalıştırılıp sınanır: açılmayan sürüm kurulumu bozmasın.
+        if let Err(why) = vulu_update::selftest::check(&staged, &latest.feed.version, vulu_update::selftest::TIMEOUT).await {
+            tracing::warn!("yeni sürüm kendini sınamada tutmadı: {why}");
+            let _ = std::fs::remove_file(&staged);
+            return Err(t(Msg::UpdateSelfTestFailed).into());
+        }
         let (exe, staged2) = (u.exe.clone(), staged.clone());
         let applied = tokio::task::spawn_blocking(move || vulu_update::swap::apply(&exe, &staged2)).await;
         match applied {
             Ok(Ok(())) => {
                 SWAPPED.store(true, std::sync::atomic::Ordering::SeqCst);
-                Ok(())
+                // bu sürüm sunuldu ve uygulandı: eski atlama işareti kalmasın
+                vulu_update::swap::clear_skipped(&u.exe);
+                Ok(latest.feed.version.clone())
             }
             Ok(Err(e)) => {
                 let _ = std::fs::remove_file(&staged);
@@ -661,6 +711,15 @@ impl Worker {
     }
 }
 
+/// Elle denetimde gösterilen hata metni: imza hataları C# launcher'daki metinlerle, diğerleri genel iletiyle + ayrıntı.
+fn check_error_text(e: &vulu_update::Error) -> String {
+    match e {
+        vulu_update::Error::Signature(m) if m.contains("bulunamadı") => t(Msg::UpdateSigMissing).into(),
+        vulu_update::Error::Signature(_) => t(Msg::UpdateSigBad).into(),
+        other => format!("{}: {other}", t(Msg::UpdateCheckFailed)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -760,6 +819,9 @@ mod tests {
         .await
     }
 
+    /// Yeni sürüm olarak sunulan sahte ikili: `--self-test` ile sürümünü yazan kabuk betiği.
+    const GOOD: &[u8] = b"#!/bin/sh\necho 99.0.0\n";
+
     fn updater(dir: &std::path::Path, port: u16, key: &SigningKey, version: &str) -> Updater {
         let exe = dir.join("kurulu").join(if cfg!(windows) { "vulu.exe" } else { "vulu" });
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
@@ -832,17 +894,128 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn apply_downloads_swaps_and_reports() {
         let key = SigningKey::random(&mut rand_core::OsRng);
-        let srv = feed_server(&key, "99.0.0", None, b"YENI", b"YENI").await;
+        let srv = feed_server(&key, "99.0.0", None, GOOD, GOOD).await;
         let dir = tempfile::tempdir().unwrap();
         let up = updater(dir.path(), srv.port, &key, "0.1.0");
         let exe = up.exe.clone();
         let (w, got) = worker_with(dir.path(), Some(up));
         w.clone().handle(Cmd::ApplyUpdate).await; // önce denetim yapılmamış: kendisi bulur
         let ups = got.lock().unwrap();
-        assert!(ups.iter().any(|u| matches!(u, Update::UpdateApplied { old } if old == "0.1.0")), "{ups:?}");
+        assert!(ups.iter().any(|u| matches!(u, Update::UpdateApplied { old, new } if old == "0.1.0" && new == "99.0.0")), "{ups:?}");
         assert!(ups.iter().any(|u| matches!(u, Update::UpdateProgress(_))), "{ups:?}");
-        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "YENI");
+        assert_eq!(std::fs::read(&exe).unwrap(), GOOD);
         assert_eq!(std::fs::read_to_string(vulu_update::swap::old_path(&exe)).unwrap(), "ESKI");
+    }
+
+    /// Sunulan paket çalışmıyor ya da yanlış sürüm yazıyor: değiştirme hiç yapılmaz.
+    async fn apply_with_binary(body: &'static [u8]) -> (std::path::PathBuf, Vec<Update>) {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&key, "99.0.0", None, body, body).await;
+        let dir = tempfile::tempdir().unwrap();
+        let up = updater(dir.path(), srv.port, &key, "0.1.0");
+        let exe = up.exe.clone();
+        let (w, got) = worker_with(dir.path(), Some(up));
+        w.clone().handle(Cmd::ApplyUpdate).await;
+        let ups = got.lock().unwrap().clone();
+        // geçici klasör düşmeden dosya durumunu burada denetle
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "ESKI", "çalışan exe'ye dokunulmamalı");
+        assert!(!vulu_update::swap::stage_path(&exe).exists(), "hazırlanan dosya silinmeli");
+        assert!(!vulu_update::swap::old_path(&exe).exists());
+        (exe, ups)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn wrong_version_self_test_blocks_swap() {
+        let (_, ups) = apply_with_binary(b"#!/bin/sh\necho 1.0.0\n").await;
+        assert!(ups.iter().any(|u| matches!(u, Update::UpdateFailed(_))), "{ups:?}");
+        assert!(!ups.iter().any(|u| matches!(u, Update::UpdateApplied { .. })));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn failing_self_test_blocks_swap() {
+        let (_, ups) = apply_with_binary(b"#!/bin/sh\nexit 7\n").await;
+        assert!(ups.iter().any(|u| matches!(u, Update::UpdateFailed(_))), "{ups:?}");
+        let (_, ups) = apply_with_binary(b"bu bir ikili degil").await;
+        assert!(ups.iter().any(|u| matches!(u, Update::UpdateFailed(_))), "{ups:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn manual_check_up_to_date_reports() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&key, "0.1.0", None, GOOD, GOOD).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker_with(dir.path(), Some(updater(dir.path(), srv.port, &key, "0.1.0")));
+        w.clone().handle(Cmd::CheckUpdateNow).await;
+        let ups = got.lock().unwrap();
+        assert!(
+            ups.iter().any(|u| matches!(u, Update::CheckResult { error: false, text } if *text == t(Msg::UpdateUpToDate))),
+            "{ups:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn manual_check_offer_is_reported_too() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&key, "99.0.0", None, GOOD, GOOD).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker_with(dir.path(), Some(updater(dir.path(), srv.port, &key, "0.1.0")));
+        w.clone().handle(Cmd::CheckUpdateNow).await;
+        let ups = got.lock().unwrap();
+        assert!(ups.iter().any(|u| matches!(u, Update::UpdateAvailable { .. })), "{ups:?}");
+        assert!(ups.iter().any(|u| matches!(u, Update::CheckResult { error: false, text } if text.contains("99.0.0"))), "{ups:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn manual_check_bad_signature_shows_error_background_stays_quiet() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let other = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&other, "99.0.0", None, GOOD, GOOD).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker_with(dir.path(), Some(updater(dir.path(), srv.port, &key, "0.1.0")));
+        w.clone().handle(Cmd::CheckUpdate).await;
+        assert!(got.lock().unwrap().is_empty(), "arka plan denetimi sessiz kalmalı: {:?}", got.lock().unwrap());
+        w.clone().handle(Cmd::CheckUpdateNow).await;
+        let ups = got.lock().unwrap();
+        assert!(
+            ups.iter().any(|u| matches!(u, Update::CheckResult { error: true, text } if *text == t(Msg::UpdateSigBad))),
+            "{ups:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn manual_check_network_error_is_reported() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker_with(dir.path(), Some(updater(dir.path(), closed_port(), &key, "0.1.0")));
+        w.clone().handle(Cmd::CheckUpdateNow).await;
+        let ups = got.lock().unwrap();
+        assert!(ups.iter().any(|u| matches!(u, Update::CheckResult { error: true, .. })), "{ups:?}");
+    }
+
+    /// Geri dönülen sürüm yeniden sunulmaz; daha yeni bir sürüm çıkınca sunulur ve işaret silinir.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn rolled_back_version_is_not_offered_again() {
+        let key = SigningKey::random(&mut rand_core::OsRng);
+        let srv = feed_server(&key, "99.0.0", None, GOOD, GOOD).await;
+        let dir = tempfile::tempdir().unwrap();
+        let up = updater(dir.path(), srv.port, &key, "0.1.0");
+        std::fs::write(vulu_update::swap::skip_path(&up.exe), "99.0.0").unwrap();
+        let exe = up.exe.clone();
+        let (w, got) = worker_with(dir.path(), Some(up));
+        w.clone().handle(Cmd::CheckUpdate).await;
+        assert!(!got.lock().unwrap().iter().any(|u| matches!(u, Update::UpdateAvailable { .. })), "{:?}", got.lock().unwrap());
+        assert!(vulu_update::swap::skip_path(&exe).exists());
+        // daha yeni sürüm: sunulur, işaret silinir
+        let srv2 = feed_server(&key, "100.0.0", None, GOOD, GOOD).await;
+        let up2 = Updater { feed: Some(format!("http://127.0.0.1:{}/rs/vulu-linux.json", srv2.port)), ..updater_for(&exe, &key) };
+        let (w2, got2) = worker_with(dir.path(), Some(up2));
+        w2.clone().handle(Cmd::CheckUpdate).await;
+        assert!(got2.lock().unwrap().iter().any(|u| matches!(u, Update::UpdateAvailable { version, .. } if version == "100.0.0")));
+        assert!(!vulu_update::swap::skip_path(&exe).exists());
+    }
+
+    fn updater_for(exe: &std::path::Path, key: &SigningKey) -> Updater {
+        Updater { exe: exe.to_path_buf(), version: "0.1.0".into(), feed: None, key: Some(*key.verifying_key()) }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

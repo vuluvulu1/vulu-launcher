@@ -89,6 +89,10 @@ echo "==> Linux derlemesi (VULU_VERSION=$VERSION)"
 $LOW cargo build --release -p vulu -p vulu-sign
 cp target/release/vulu "$OUT/vulu-$VERSION-x86_64"
 chmod 755 "$OUT/vulu-$VERSION-x86_64"
+# Kendini sına: taze derlenen ikili çalışmalı ve doğru sürümü yazmalı (güncelleme uygulayıcısı aynı sınamayı yapar)
+GOT_VER="$(timeout 10 "$OUT/vulu-$VERSION-x86_64" --self-test 2>/dev/null | tr -d '[:space:]')" || GOT_VER=""
+[ "$GOT_VER" = "$VERSION" ] || { echo "kendini sınama başarısız: beklenen $VERSION, gelen '$GOT_VER'" >&2; exit 1; }
+echo "==> --self-test tamam ($GOT_VER)"
 if [ $LINUX_ONLY -eq 0 ]; then
     echo "==> Windows derlemesi"
     $LOW tools/build-windows.sh

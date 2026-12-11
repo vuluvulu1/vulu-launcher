@@ -37,7 +37,8 @@ thread_local! {
     /// Tepsi ("Tepside kal" açıkken ilk kapatmada başlar).
     static TRAY: RefCell<Option<tray::TrayHandle>> = const { RefCell::new(None) };
     /// Güncelleme yerine kondu: olay döngüsü bitince yeni sürüm bu eski sürüm bilgisiyle başlatılır.
-    static RESTART: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// (eski sürüm, yeni sürüm).
+    static RESTART: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     /// Ana pencere gösterildi ve sağlık işareti bekliyor (temiz çıkışta da işaretlenir).
     static HEALTH_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DEV_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -47,6 +48,11 @@ thread_local! {
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Güncelleme uygulayıcısı yeni ikiliyi bununla sınar: sürümü yazıp çıkar; pencere, günlük, kilit ve geri dönüş yok.
+    if args.iter().any(|a| a == "--self-test") {
+        println!("{}", vulu_core::VERSION);
+        return Ok(());
+    }
     // Windows kaldırma artığı (yalnız Windows'ta var): pencere yok, klasörü siler
     #[cfg(windows)]
     if let Some(f) = modes::parse_finish_uninstall(&args) {
@@ -76,8 +82,9 @@ fn main() -> anyhow::Result<()> {
                 }
                 match state {
                     vulu_update::swap::StartState::RolledBack { from } => {
-                        return restart_with(&exe, "--rolled-back", &from).inspect_err(|e| {
+                        return restart_with(&exe, "--rolled-back", &from).map_err(|e| {
                             tracing::error!("eski sürüm yeniden başlatılamadı: {e}");
+                            e.into()
                         });
                     }
                     vulu_update::swap::StartState::PendingHealth => pending_health = true,
@@ -88,6 +95,10 @@ fn main() -> anyhow::Result<()> {
         }
         // kurulmadan çalışır: geliştirme ve deneme (güncelleme denetimi yok)
         modes::Mode::Portable => run_launcher(Launch::default()),
+        modes::Mode::SelfTest => {
+            println!("{}", vulu_core::VERSION);
+            Ok(())
+        }
         modes::Mode::Install { quiet: true } => setup::run_quiet_install(&exe),
         modes::Mode::Install { quiet: false } => setup::run_setup(&exe),
         modes::Mode::Uninstall => {
@@ -119,7 +130,7 @@ fn quit_if_restart_due() {
 const HEALTH_AFTER_SHOW: Duration = Duration::from_secs(10);
 
 /// exe'yi `<bayrak> <değer>` ile yeniden başlatır (güncelleme sonrası ve geri dönüşte); bu süreç hemen çıkmalı.
-fn restart_with(exe: &std::path::Path, flag: &str, value: &str) -> anyhow::Result<()> {
+fn restart_with(exe: &std::path::Path, flag: &str, value: &str) -> std::io::Result<()> {
     std::process::Command::new(exe).arg(flag).arg(value).spawn()?;
     Ok(())
 }
@@ -227,8 +238,8 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         // oyun satırları yalnız konsol açıkken ekrana yansır (saniyede yüzlerce gelebilir)
         let quiet = matches!(&u, Update::Play(vulu_play::Event::GameLine(_)));
         let _ = slint::invoke_from_event_loop(move || {
-            if let Update::UpdateApplied { old } = &u {
-                RESTART.with(|r| *r.borrow_mut() = Some(old.clone()));
+            if let Update::UpdateApplied { old, new } = &u {
+                RESTART.with(|r| *r.borrow_mut() = Some((old.clone(), new.clone())));
                 // oyun ya da paket işi sürüyorsa çıkış bitene kadar bekler (aşağıdaki denetim)
                 quit_if_restart_due();
                 return;
@@ -445,6 +456,19 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_check_update(move || act(&|h| h.on_check_update()));
+    }
+    {
+        let act = act.clone();
+        ui.on_toggle_notes(move || {
+            act(&|h| {
+                h.on_toggle_notes();
+                None
+            })
+        });
+    }
+    {
+        let act = act.clone();
         ui.on_dismiss_banner(move || {
             act(&|h| {
                 h.on_dismiss_banner();
@@ -580,8 +604,9 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     drop(rt);
     // güncelleme: tek kopya kilidi bırakıldıktan sonra yeni sürüm başlatılır (yoksa kendini "ikinci kopya" sanırdı)
     drop(guard);
-    if let (Some(old), Some(exe)) = (RESTART.with(|r| r.borrow_mut().take()), &install_exe) {
-        return restart_with(exe, "--updated", &old).inspect_err(|e| tracing::error!("yeni sürüm başlatılamadı: {e}"));
+    if let (Some((old, new)), Some(exe)) = (RESTART.with(|r| r.borrow_mut().take()), &install_exe) {
+        // başlatılamazsa yedek hemen geri konur ve eski sürüm açılır (yeni sürümün on_start'a ulaşması beklenmez)
+        return modes::restart_or_rollback(exe, &old, &new, &|flag, value| restart_with(exe, flag, value));
     }
     Ok(())
 }
