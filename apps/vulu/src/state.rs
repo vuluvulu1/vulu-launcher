@@ -358,6 +358,8 @@ pub enum Modal {
 pub enum CareMode {
     #[default]
     Crash,
+    /// OYNA öncesi eksik bağımlılık uyarısı.
+    Missing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -365,11 +367,15 @@ pub struct CareRowData {
     pub title: String,
     pub detail: String,
     pub fix: String,
+    /// "Kur" ile kurulacak mod kimlikleri; boşsa düğme yok.
+    pub install_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CareState {
     pub mode: CareMode,
+    pub folder: String,
+    pub busy: bool,
     pub rows: Vec<CareRowData>,
     pub msg: Option<(bool, String)>,
 }
@@ -528,6 +534,10 @@ pub enum Update {
     CreateFailed(String),
     Content { folder: String, result: Result<Vec<ContentRow>, String> },
     ContentMsg { ok: bool, text: String },
+    /// OYNA öncesi denetim eksik bağımlılık buldu: (kimlik, isteyen modlar). Oyun açılmadı.
+    MissingDeps { folder: String, items: Vec<(String, Vec<String>)> },
+    /// Bakım katmanındaki "Kur" bitti: `remaining` hâlâ eksik olan kimlikler.
+    CareDone { ok: bool, text: String, remaining: Vec<String> },
     /// CurseForge içerik kurulumu bitti (`manual`: elle indirilecek dosya sayısı).
     ContentInstalled { text: String, manual: usize },
     CfContentResults { key: CfContentKey, result: Result<(Vec<CfRow>, u32), String> },
@@ -926,9 +936,32 @@ impl Home {
             CareMode::Crash => {
                 self.console_open = true;
                 self.modal = Modal::Console;
+                None
+            }
+            CareMode::Missing => {
+                if self.game_active() || self.care.busy {
+                    return None;
+                }
+                let folder = self.care.folder.clone();
+                self.modal = Modal::None;
+                self.play = PlayButton::Busy { stage: Stage::Java, pct: None };
+                Some(Cmd::PlayAnyway { folder })
             }
         }
-        None
+    }
+
+    /// Bakım katmanındaki "Kur" (satır `i`).
+    pub fn on_care_install(&mut self, i: usize) -> Option<Cmd> {
+        if self.care.busy || self.game_active() {
+            return None;
+        }
+        let ids = self.care.rows.get(i)?.install_ids.clone();
+        if ids.is_empty() {
+            return None;
+        }
+        self.care.busy = true;
+        self.care.msg = Some((true, t(Msg::CareInstalling).to_string()));
+        Some(Cmd::InstallMissing { folder: self.care.folder.clone(), ids })
     }
 
     /// Görülmemiş duyuru var mı (zil noktası).
@@ -1548,6 +1581,30 @@ impl Home {
                 }
             }
             Update::ContentMsg { ok, text } => self.content.msg = Some((ok, text)),
+            Update::MissingDeps { folder, items } => {
+                self.play = self.idle_button();
+                self.care = CareState {
+                    mode: CareMode::Missing,
+                    folder,
+                    busy: false,
+                    rows: items
+                        .into_iter()
+                        .map(|(id, by)| CareRowData {
+                            title: id.clone(),
+                            detail: t(Msg::MissingRequiredBy).replace("{}", &by.join(", ")),
+                            fix: String::new(),
+                            install_ids: vec![id],
+                        })
+                        .collect(),
+                    msg: None,
+                };
+                self.modal = Modal::Care;
+            }
+            Update::CareDone { ok, text, remaining } => {
+                self.care.busy = false;
+                self.care.rows.retain(|r| r.install_ids.is_empty() || r.install_ids.iter().any(|i| remaining.iter().any(|x| x.eq_ignore_ascii_case(i))));
+                self.care.msg = Some((ok, text));
+            }
             Update::ContentInstalled { text, manual } => {
                 self.content.msg = Some((true, text));
                 if manual > 0 && self.current().is_some_and(|c| !c.pending_manual.is_empty()) {
@@ -1622,7 +1679,16 @@ impl Home {
             Event::Crash(c) => {
                 self.care = CareState {
                     mode: CareMode::Crash,
-                    rows: c.findings.into_iter().map(|f| CareRowData { title: f.title, detail: f.detail, fix: f.fix }).collect(),
+                    folder: self.current().map(|c| c.folder.clone()).unwrap_or_default(),
+                    busy: false,
+                    rows: c
+                        .findings
+                        .into_iter()
+                        .map(|f| {
+                            let missing = f.kind == vulu_core::crash::Kind::Missing;
+                            CareRowData { title: f.title, detail: f.detail, fix: f.fix, install_ids: if missing { f.mod_ids } else { vec![] } }
+                        })
+                        .collect(),
                     msg: None,
                 };
                 self.modal = Modal::Care;
@@ -1768,6 +1834,24 @@ mod tests {
         assert_eq!(h.care.rows[0].title, "x modu çöktü");
         h.on_care_primary();
         assert_eq!(h.modal, Modal::Console);
+    }
+
+    #[test]
+    fn missing_deps_card_installs_and_plays_anyway() {
+        let mut h = home(&[]);
+        h.apply(Update::Instances(vec![inst("a")]));
+        h.on_play();
+        h.apply(Update::MissingDeps { folder: "a".into(), items: vec![("yacl".into(), vec!["A".into()]), ("lib".into(), vec!["B".into()])] });
+        assert_eq!((h.modal, h.play.clone()), (Modal::Care, PlayButton::Play));
+        assert_eq!(h.care.rows.len(), 2);
+        let Some(Cmd::InstallMissing { folder, ids }) = h.on_care_install(0) else { panic!() };
+        assert_eq!((folder.as_str(), ids), ("a", vec!["yacl".to_string()]));
+        assert!(h.on_care_install(1).is_none(), "kurulum sürerken ikincisi başlamaz");
+        h.apply(Update::CareDone { ok: true, text: "tamam".into(), remaining: vec!["lib".into()] });
+        assert_eq!(h.care.rows.len(), 1, "kurulan satır kalkar");
+        assert!(matches!(h.on_care_primary(), Some(Cmd::PlayAnyway { folder }) if folder == "a"));
+        assert_eq!(h.modal, Modal::None);
+        assert!(matches!(h.play, PlayButton::Busy { .. }));
     }
 
     #[test]

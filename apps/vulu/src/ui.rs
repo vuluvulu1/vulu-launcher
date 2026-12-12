@@ -271,11 +271,13 @@ pub fn render(ui: &MainWindow, h: &Home) {
         .unwrap_or_default();
     ui.set_manual(ModelRc::from(Rc::new(VecModel::from(manual))));
     let care: Vec<CareRow> =
-        h.care.rows.iter().map(|r| CareRow { title: r.title.clone().into(), detail: r.detail.clone().into(), fix: r.fix.clone().into(), install: false }).collect();
+        h.care.rows.iter().map(|r| CareRow { title: r.title.clone().into(), detail: r.detail.clone().into(), fix: r.fix.clone().into(), install: !r.install_ids.is_empty() }).collect();
     ui.set_care_rows(ModelRc::from(Rc::new(VecModel::from(care))));
     let (care_heading, care_primary) = match h.care.mode {
         crate::state::CareMode::Crash => (t(Msg::CrashHeading), t(Msg::CrashOpenConsole)),
+        crate::state::CareMode::Missing => (t(Msg::MissingHeading), t(Msg::MissingPlayAnyway)),
     };
+    ui.set_care_busy(h.care.busy);
     ui.set_care_heading(care_heading.into());
     ui.set_care_primary(care_primary.into());
     let (care_ok, care_msg) = h.care.msg.clone().unwrap_or_default();

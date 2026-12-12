@@ -26,6 +26,10 @@ pub enum Cmd {
     Login { user: String, pass: String },
     Logout,
     Play { folder: String, update: bool },
+    /// Eksik bağımlılık uyarısına rağmen oyna.
+    PlayAnyway { folder: String },
+    /// Eksik modları CurseForge'dan kur (kimlikler mod kimliğidir).
+    InstallMissing { folder: String, ids: Vec<String> },
     InstallPack(String),
     CancelJob,
     /// Seçim değişti (ui-state.json'a yazılır).
@@ -388,7 +392,9 @@ impl Worker {
                 *self.user.lock().unwrap() = None;
                 self.send(Update::NeedLogin(None));
             }
-            Cmd::Play { folder, update } => self.play(folder, update).await,
+            Cmd::Play { folder, update } => self.play(folder, update, true).await,
+            Cmd::PlayAnyway { folder } => self.play(folder, false, false).await,
+            Cmd::InstallMissing { folder, ids } => self.install_missing(folder, ids).await,
             Cmd::InstallPack(id) => self.install(id).await,
             Cmd::CancelJob => {
                 if let Some(t) = self.job.lock().unwrap().as_ref() {
@@ -1207,7 +1213,7 @@ impl Worker {
             .map_err(|e| format!("{}: {e}", t(Msg::UpdateFailed)))
     }
 
-    async fn play(&self, folder: String, update: bool) {
+    async fn play(&self, folder: String, update: bool, check: bool) {
         {
             // backup_busy `playing` kilidi altında okunur: begin_backup_job ile yarışmaz
             let mut playing = self.playing.lock().unwrap();
@@ -1218,20 +1224,23 @@ impl Worker {
             }
             playing.push(folder.clone());
         }
-        self.play_inner(&folder, update).await;
+        self.play_inner(&folder, update, check).await;
         let mut p = self.playing.lock().unwrap();
         if let Some(i) = p.iter().position(|f| *f == folder) {
             p.remove(i);
         }
     }
 
-    async fn play_inner(&self, folder: &str, update: bool) {
+    async fn play_inner(&self, folder: &str, update: bool, check: bool) {
         let folder = folder.to_string();
         let Some(user) = self.user.lock().unwrap().clone() else { return };
         let sink = self.sink.clone();
         let events: vulu_play::Events = Arc::new(move |e| sink(Update::Play(e)));
         if update && let Err(msg) = self.update_pack(&folder, &events).await {
             self.send(Update::PlayFailed(msg));
+            return;
+        }
+        if check && self.warn_missing(&folder).await {
             return;
         }
         let settings = Settings::load_or_default(&self.paths.settings());
@@ -1261,6 +1270,86 @@ impl Worker {
         if update {
             self.refresh_instances().await;
         }
+    }
+
+    /// OYNA öncesi eksik bağımlılık denetimi (vulu Packs dışındaki instance'larda). Eksik varsa uyarıyı gönderir, true döner.
+    async fn warn_missing(&self, folder: &str) -> bool {
+        let (store, f) = (self.store(), folder.to_string());
+        let found = tokio::task::spawn_blocking(move || {
+            let meta = store.get(&f).ok()?;
+            if meta.shared_pack_id.is_some() {
+                return None;
+            }
+            let missing = vulu_core::modscan::missing_dependencies(&store.path_of(&f), &meta.loader);
+            (!missing.is_empty()).then_some(missing)
+        })
+        .await
+        .ok()
+        .flatten();
+        let Some(missing) = found else { return false };
+        self.send(Update::MissingDeps { folder: folder.to_string(), items: missing.into_iter().map(|m| (m.id, m.required_by)).collect() });
+        true
+    }
+
+    /// Bakım katmanındaki "Kur": kimlikleri CurseForge'da bulur, kurar; kurulanların yeni eksikleri için en çok 3 tur.
+    async fn install_missing(&self, folder: String, ids: Vec<String>) {
+        let cancel = match self.try_take_instance_job(&folder, Msg::ContentGameRunning) {
+            Ok(c) => c,
+            Err((m, _)) => {
+                self.send(Update::CareDone { ok: false, text: t(m).into(), remaining: ids });
+                return;
+            }
+        };
+        let result = self.install_missing_rounds(&folder, ids.clone(), &cancel).await;
+        self.end_content_job();
+        let remaining = {
+            let (store, f) = (self.store(), folder.clone());
+            tokio::task::spawn_blocking(move || {
+                let loader = store.get(&f).map(|m| m.loader).unwrap_or_default();
+                vulu_core::modscan::missing_dependencies(&store.path_of(&f), &loader).into_iter().map(|m| m.id).collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default()
+        };
+        let (ok, text) = match result {
+            Ok((installed, not_found)) if not_found.is_empty() => {
+                (true, if installed.is_empty() { t(Msg::ContentNothing).to_string() } else { t(Msg::CareInstalled).replace("{}", &installed.join(", ")) })
+            }
+            Ok((_, not_found)) => (false, t(Msg::CareNotFound).replace("{}", &not_found.join(", "))),
+            Err(e) => (false, Self::cf_error(&e)),
+        };
+        self.refresh_instances().await;
+        self.send(Update::CareDone { ok, text, remaining });
+    }
+
+    async fn install_missing_rounds(&self, folder: &str, mut ids: Vec<String>, cancel: &CancellationToken) -> vulu_core::Result<(Vec<String>, Vec<String>)> {
+        let store = self.store();
+        let meta = store.get(folder)?;
+        let (mut installed, mut tried, mut not_found) = (Vec::<String>::new(), Vec::<String>::new(), Vec::<String>::new());
+        let mut last_missing = ids.clone();
+        for _ in 0..3 {
+            ids.retain(|i| !tried.iter().any(|t| t.eq_ignore_ascii_case(i)));
+            if ids.is_empty() {
+                break;
+            }
+            tried.extend(ids.iter().cloned());
+            let found = vulu_core::modscan::resolve_cf(&self.net, &meta.mc_version, &meta.loader, &ids).await?;
+            not_found.extend(ids.iter().filter(|i| !found.iter().any(|(f, _)| f == *i)).cloned());
+            for (_, project) in found {
+                let log: Box<dyn Fn(&str) + Send + Sync> = Box::new(|_| {});
+                let (done, _) = content::install_cf(&self.net, &store, folder, project.id, None, &Job { cancel, log: &*log }).await?;
+                installed.extend(done);
+            }
+            // Kurulanların eksik bağımlılıkları da kurulur (yeniden sorulmaz)
+            let (s, f, l) = (self.store(), folder.to_string(), meta.loader.clone());
+            ids = tokio::task::spawn_blocking(move || vulu_core::modscan::missing_dependencies(&s.path_of(&f), &l).into_iter().map(|m| m.id).collect())
+                .await
+                .unwrap_or_default();
+            last_missing = ids.clone();
+        }
+        // Sonradan kurulup artık eksik olmayanlar "bulunamadı" sayılmaz
+        not_found.retain(|n| last_missing.iter().any(|i| i.eq_ignore_ascii_case(n)));
+        Ok((installed, not_found))
     }
 
     async fn install(&self, id: String) {
@@ -1770,7 +1859,7 @@ mod tests {
         std::fs::write(inst.join("saves/Dunya/level.dat"), b"dunya").unwrap();
         // yedek klasörü yerine dosya: yazılamaz
         std::fs::write(dir.path().join("backups"), b"engel").unwrap();
-        w.play(folder.clone(), true).await;
+        w.play(folder.clone(), true, true).await;
         let ups = got.lock().unwrap();
         assert!(!ups.iter().any(|u| matches!(u, Update::Play(Event::Log(l)) if l.contains("güncelleniyor"))), "güncelleme başlamamalı: {ups:?}");
         assert!(
@@ -2323,6 +2412,52 @@ mod tests {
         assert!(ups.iter().any(|u| matches!(u, Update::ContentInstalled { manual: 1, .. })), "{ups:?}");
         assert_eq!(w.store().get(&m.folder).unwrap().pending_manual.len(), 1);
         assert!(ups.iter().any(|u| matches!(u, Update::Instances(v) if v[0].pending_manual.len() == 1)));
+    }
+
+    fn put_jar(dir: &std::path::Path, folder: &str, name: &str, json: &str) {
+        use std::io::Write;
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        w.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+        w.write_all(json.as_bytes()).unwrap();
+        let bytes = w.finish().unwrap().into_inner();
+        let mods = dir.join("instances").join(folder).join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join(name), bytes).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn play_with_missing_dependency_warns_instead_of_launching() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(closed_port(), dir.path());
+        *w.user.lock().unwrap() = Some("ali".into());
+        let m = w.store().create("Deneme", "1.21.1", "fabric", Some("0.16.9")).unwrap();
+        put_jar(dir.path(), &m.folder, "a.jar", r#"{"id":"a","name":"A","depends":{"yacl":"*","minecraft":"1.21"}}"#);
+        w.clone().handle(Cmd::Play { folder: m.folder.clone(), update: false }).await;
+        let ups = updates(&got);
+        assert!(ups.iter().any(|u| matches!(u, Update::MissingDeps { items, .. } if items == &[("yacl".to_string(), vec!["A".to_string()])])), "{ups:?}");
+        assert!(!ups.iter().any(|u| matches!(u, Update::PlayFailed(_))), "uyarı hata değil");
+        assert!(w.playing.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn install_missing_reports_unresolved_and_refuses_while_game_runs() {
+        let srv = serve_body_cf().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(srv.port, dir.path());
+        let m = w.store().create("Deneme", "1.21.1", "fabric", Some("0.16.9")).unwrap();
+        put_jar(dir.path(), &m.folder, "a.jar", r#"{"id":"a","name":"A","depends":{"zzz":"*"}}"#);
+        w.playing.lock().unwrap().push(m.folder.clone());
+        w.clone().handle(Cmd::InstallMissing { folder: m.folder.clone(), ids: vec!["zzz".into()] }).await;
+        assert!(matches!(updates(&got).last(), Some(Update::CareDone { ok: false, text, .. }) if *text == t(Msg::ContentGameRunning)));
+        w.playing.lock().unwrap().clear();
+        w.clone().handle(Cmd::InstallMissing { folder: m.folder.clone(), ids: vec!["zzz".into()] }).await;
+        let ups = updates(&got);
+        let Some(Update::CareDone { ok, text, remaining }) = ups.iter().rev().find(|u| matches!(u, Update::CareDone { .. })) else { panic!("{ups:?}") };
+        assert!(!ok && text.contains("zzz") && remaining == &["zzz".to_string()], "{text} {remaining:?}");
+        assert!(w.job.lock().unwrap().is_none(), "yuva bırakılmalı");
+        // bulunan proje kurulur (burada izinsiz dosya: elle-indir listesine girer)
+        w.clone().handle(Cmd::InstallMissing { folder: m.folder.clone(), ids: vec!["mod".into()] }).await;
+        assert_eq!(w.store().get(&m.folder).unwrap().pending_manual.len(), 1);
     }
 
     async fn serve_body_cf() -> vulu_net::testsrv::Server {
