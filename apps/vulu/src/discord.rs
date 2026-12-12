@@ -144,7 +144,13 @@ fn run(rx: Receiver<DMsg>, enabled: bool) {
             }
         }
         match rx.recv_timeout(RETRY) {
-            Ok(DMsg::Enabled(e)) => st.enabled = e,
+            Ok(DMsg::Enabled(e)) => {
+                // yeniden açılınca beklemeden bağlanılsın
+                if e && !st.enabled {
+                    last_try = None;
+                }
+                st.enabled = e;
+            }
             Ok(DMsg::Hidden(h)) => st.hidden = h,
             Ok(DMsg::Playing(p)) => {
                 if p.is_some() && st.playing.is_none() {
@@ -152,7 +158,8 @@ fn run(rx: Receiver<DMsg>, enabled: bool) {
                 }
                 st.playing = p;
             }
-            Err(RecvTimeoutError::Timeout) => {}
+            // Discord yeniden başlamış olabilir: durum ara ara yeniden gönderilir (bağlantı koptuysa yeniden bağlanılır)
+            Err(RecvTimeoutError::Timeout) => sent = None,
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }

@@ -71,7 +71,22 @@ pub fn decide(args: &[String], exe: &Path) -> Mode {
 }
 
 /// `decide`; geliştirme derlemesi bilgisi dışarıdan verilir (testlerde).
+/// Kısayol değerleri (`--play <ad>`, `--join <adres>` …) bayrak sayılmasın diye atılır.
+pub fn mode_args(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if matches!(a.as_str(), "--play" | "--join" | "--pack" | "--mc") {
+            it.next();
+        } else {
+            out.push(a.clone());
+        }
+    }
+    out
+}
+
 pub fn decide_with(args: &[String], exe: &Path, dev: bool) -> Mode {
+    let args = &mode_args(args);
     let has = |f: &str| args.iter().any(|a| a == f);
     // her şeyden önce: güncelleme uygulayıcısı yeni ikiliyi bununla sınar
     if has("--self-test") {
@@ -97,6 +112,7 @@ pub fn decide_with(args: &[String], exe: &Path, dev: bool) -> Mode {
 /// `--finish-uninstall` bayrağı varsa çözülür.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn parse_finish_uninstall(args: &[String]) -> Option<FinishUninstall> {
+    let args = &mode_args(args);
     let i = args.iter().position(|a| a == "--finish-uninstall")?;
     let dir = PathBuf::from(args.get(i + 1)?);
     let parent_pid = args.iter().position(|a| a == "--parent-pid").and_then(|j| args.get(j + 1)).and_then(|v| v.parse().ok());
@@ -215,6 +231,7 @@ mod tests {
         assert_eq!(decide_with(&a(&["--install", "--quiet"]), &loose, false), Mode::Install { quiet: true });
         assert_eq!(decide_with(&a(&["--uninstall"]), &inst, false), Mode::Uninstall);
         assert_eq!(decide_with(&a(&["--portable"]), &loose, false), Mode::Portable);
+        assert_eq!(decide_with(&a(&["--join", "--uninstall"]), &inst, false), Mode::Run { updated_from: None, rolled_back: None }, "kısayol değeri bayrak değil");
         assert_eq!(decide_with(&a(&["--updated", "0.3.0"]), &inst, false), Mode::Run { updated_from: Some("0.3.0".into()), rolled_back: None });
         // bayraksız: kurulu → Run, kurulu değil → Install
         assert_eq!(decide_with(&[], &inst, false), Mode::Run { updated_from: None, rolled_back: None });

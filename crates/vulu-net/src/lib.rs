@@ -228,7 +228,8 @@ impl Net {
         Err(Error::Api { status: status.as_u16(), message, code: body["code"].as_str().map(str::to_string) })
     }
 
-    fn api_url(&self, path: &str) -> String {
+    /// `{api_base}{path}` (kimlikli istekler için; `send` sunucu adresine token ekler).
+    pub fn api_url(&self, path: &str) -> String {
         let base = self.server().map(ServerConfig::api_base).unwrap_or_default();
         format!("{base}{path}")
     }

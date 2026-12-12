@@ -31,11 +31,38 @@ static COPY_SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" \(\d+\)$").
 pub fn downloads_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        std::env::var_os("USERPROFILE").map(|u| PathBuf::from(u).join("Downloads"))
+        // İndirilenler başka sürücüye / OneDrive'a taşınmış olabilir: bilinen klasör
+        known_downloads().or_else(|| std::env::var_os("USERPROFILE").map(|u| PathBuf::from(u).join("Downloads")))
     }
     #[cfg(not(windows))]
     {
         xdg_download_dir().or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Downloads")))
+    }
+}
+
+/// `FOLDERID_Downloads`.
+#[cfg(windows)]
+fn known_downloads() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
+    let mut ptr: *mut u16 = std::ptr::null_mut();
+    // SAFETY: başarıda `ptr` CoTaskMem ile ayrılmış, NUL ile biten bir dizgiyi gösterir; okuyup serbest bırakıyoruz.
+    unsafe {
+        let hr = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut ptr);
+        if hr != 0 || ptr.is_null() {
+            if !ptr.is_null() {
+                CoTaskMemFree(ptr.cast());
+            }
+            return None;
+        }
+        let mut len = 0;
+        while *ptr.add(len) != 0 {
+            len += 1;
+        }
+        let s = std::ffi::OsString::from_wide(std::slice::from_raw_parts(ptr, len));
+        CoTaskMemFree(ptr.cast());
+        Some(PathBuf::from(s))
     }
 }
 
@@ -74,7 +101,7 @@ fn matches(path: &Path, m: &ManualDownload) -> bool {
     }
     match m.sha1.as_deref().filter(|s| !s.is_empty()) {
         Some(expected) => sha1_of(path).is_some_and(|h| h.eq_ignore_ascii_case(expected)),
-        None => m.length > 0,
+        None => m.length > 0 && same_name(&file_name(path), &m.file_name),
     }
 }
 
@@ -278,6 +305,19 @@ mod tests {
         std::fs::write(mods.join("a-1.jar"), b"aaa").unwrap();
         let r = place(&store, &folder, &[dl]).unwrap();
         assert_eq!((r[0].1.clone(), r[1].1.clone()), (ManualStatus::Placed, ManualStatus::Waiting));
+    }
+
+    #[test]
+    fn without_hash_only_same_named_file_of_same_size_counts() {
+        let mut m = manual("isimli-1.0.jar", b"1234");
+        m.sha1 = None;
+        let (_d, store, folder, dl) = setup(vec![m]);
+        std::fs::write(dl.join("baska.jar"), b"abcd").unwrap();
+        let r = place(&store, &folder, std::slice::from_ref(&dl)).unwrap();
+        assert_eq!(r[0].1, ManualStatus::Waiting, "aynı boyutta başka dosya alınmaz");
+        assert!(dl.join("baska.jar").exists());
+        std::fs::write(dl.join("isimli-1.0.jar"), b"wxyz").unwrap();
+        assert_eq!(place(&store, &folder, &[dl]).unwrap()[0].1, ManualStatus::Placed);
     }
 
     #[test]

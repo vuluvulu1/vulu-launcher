@@ -17,7 +17,7 @@ export component ConsoleBody inherits VerticalLayout {
     // bağlantı gelince panoya kopyalanır
     changed share-state => {
         root.link-copied = false;
-        if (root.share-state == 3) { link.select-all(); link.copy(); link.clear-selection(); root.link-copied = true; }
+        if (root.share-state == 3 && root.open) { link.select-all(); link.copy(); link.clear-selection(); root.link-copied = true; }
     }
     spacing: 8px;
     // açılınca en alta kaydır; kapanınca "Kopyalandı" sıfırlanır

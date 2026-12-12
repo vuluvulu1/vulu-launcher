@@ -650,7 +650,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         ACTION_SINK.with(|s| {
             *s.borrow_mut() = Some(Box::new(move |a| {
                 act(&|h| {
-                    h.pending_action = Some(a.clone());
+                    // düz açılış ("göster") bekleyen kısayol işini silmez
+                    if a != single::Action::Show {
+                        h.pending_action = Some(a.clone());
+                    }
                     h.take_action()
                 })
             }))

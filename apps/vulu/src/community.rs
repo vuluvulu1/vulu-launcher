@@ -250,14 +250,23 @@ impl Home {
         Ok(cmd)
     }
 
-    /// Sunucu kısayolu (masaüstüne, `--join`).
+    /// Sunucu kısayolu (masaüstüne, `--join`). Sunucudan gelen değerler denetlenir: adres geçerli ana makine, paket ve
+    /// sürüm yalnız `[A-Za-z0-9._-]` ve `-` ile başlamaz.
     pub fn on_server_shortcut(&mut self, i: usize) -> Option<Cmd> {
-        let s = self.community.servers.get(i)?;
-        let mut args = vec!["--join".to_string(), s.address.trim().to_string()];
+        let s = self.community.servers.get(i)?.clone();
+        self.community.rev += 1;
+        let plain = |v: &str| !v.is_empty() && !v.starts_with('-') && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        let address = s.address.trim();
+        let (host, _) = vulu_net::ping::split_address(address);
+        if !vulu_net::ping::valid_host(&host) || address.starts_with('-') || s.pack_id.as_deref().is_some_and(|p| !plain(p)) {
+            self.community.join_msg = Some(t(Msg::JoinBadAddress).into());
+            return None;
+        }
+        let mut args = vec!["--join".to_string(), address.to_string()];
         if let Some(p) = &s.pack_id {
             args.extend(["--pack".to_string(), p.clone()]);
         }
-        if !s.mc_version.is_empty() {
+        if plain(&s.mc_version) {
             args.extend(["--mc".to_string(), s.mc_version.clone()]);
         }
         Some(Cmd::Shortcut { name: s.name.clone(), args, icon_of: None })

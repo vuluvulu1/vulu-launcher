@@ -6507,6 +6507,7 @@ dependencies = [
  "tokio",
  "unicode-normalization",
  "vulu-net",
+ "windows-sys 0.61.2",
  "winreg",
  "zip",
 ]

@@ -46,7 +46,8 @@ pub fn png_to_ico(png: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Dosya adı: harf, rakam, boşluk, `-`, `_`; en çok 60 karakter.
+/// Dosya adı: harf, rakam, boşluk, `-`, `_`; en çok 60 karakter. "vulu" ile başlamıyorsa başına "vulu " eklenir: kullanıcının
+/// kendi kısayolunun (ör. "Firefox") üstüne yazılmaz, Windows'un ayrılmış adları (CON, NUL…) da oluşmaz.
 pub fn file_stem(name: &str) -> String {
     let s: String = name
         .chars()
@@ -54,7 +55,13 @@ pub fn file_stem(name: &str) -> String {
         .take(60)
         .collect();
     let s = s.trim().to_string();
-    if s.is_empty() { "vulu".into() } else { s }
+    if s.is_empty() {
+        "vulu".into()
+    } else if s.to_lowercase().starts_with("vulu") {
+        s
+    } else {
+        format!("vulu {s}")
+    }
 }
 
 /// Kullanıcının masaüstü klasörü.
@@ -70,16 +77,17 @@ pub fn desktop_dir() -> Option<PathBuf> {
     }
 }
 
-/// Desktop Entry `Exec` için bir argüman: çift tırnak içinde `"`, `` ` ``, `$`, `\` kaçışlanır; `%` alan kodu
-/// sanılmasın diye `%%` olur.
+/// Desktop Entry `Exec` için bir argüman: çift tırnak içinde `"`, `` ` ``, `$`, `\` kaçışlanır; değer ayrıca dizgi olarak
+/// okunduğundan (önce `\\` → `\`) kaçış ters bölüsü iki kez yazılır. `%` alan kodu sanılmasın diye `%%` olur.
 fn exec_arg(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {
-            '"' | '`' | '$' | '\\' => {
-                out.push('\\');
+            '"' | '`' | '$' => {
+                out.push_str("\\\\");
                 out.push(c);
             }
+            '\\' => out.push_str("\\\\\\\\"),
             '%' => out.push_str("%%"),
             _ => out.push(c),
         }
@@ -95,7 +103,8 @@ pub fn desktop_entry(exe: &Path, name: &str, args: &[String], icon: &Path) -> St
         exec.push(' ');
         exec.push_str(&exec_arg(a));
     }
-    let one_line = |s: &str| s.replace(['\n', '\r'], " ");
+    // dizgi değeri: ters bölü kaçışlanır, satır sonu boşluk olur
+    let one_line = |s: &str| s.replace('\\', "\\\\").replace(['\n', '\r'], " ");
     format!(
         "[Desktop Entry]\nType=Application\nName={}\nExec={exec}\nIcon={}\nTerminal=false\nCategories=Game;\n",
         one_line(name),
@@ -105,7 +114,15 @@ pub fn desktop_entry(exe: &Path, name: &str, args: &[String], icon: &Path) -> St
 
 /// Windows komut satırı argümanı (adlarda `"` olamaz; sunucu adresi önceden denetlenir).
 pub fn win_args(args: &[String]) -> String {
-    args.iter().map(|a| format!("\"{}\"", a.replace('"', ""))).collect::<Vec<_>>().join(" ")
+    args.iter()
+        .map(|a| {
+            let a = a.replace('"', "");
+            // sondaki ters bölüler kapanış tırnağını kaçışlamasın
+            let tail = a.len() - a.trim_end_matches('\\').len();
+            format!("\"{a}{}\"", "\\".repeat(tail))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Kısayolu `dir`'e yazar; simgeler `icons` klasöründe tutulur. Yazılan dosyanın yolunu döndürür.
@@ -194,7 +211,9 @@ mod tests {
     fn stem_and_args_are_safe() {
         assert_eq!(file_stem("vulu SMP: 1.21/../x"), "vulu SMP 121x");
         assert_eq!(file_stem("///"), "vulu");
+        assert_eq!(file_stem("CON"), "vulu CON");
         assert_eq!(win_args(&["--play".into(), "Benim \"paket\"".into()]), r#""--play" "Benim paket""#);
+        assert_eq!(win_args(&[r"C:\x\".into()]), r#""C:\x\\""#);
     }
 
     #[cfg(unix)]
@@ -202,15 +221,16 @@ mod tests {
     fn linux_desktop_file_with_icon_and_quoted_args() {
         let dir = tempfile::tempdir().unwrap();
         let (desk, icons) = (dir.path().join("Masaüstü"), dir.path().join("icons"));
-        let args = vec!["--play".to_string(), "Benim $paket %f".to_string()];
+        let args = vec!["--play".to_string(), "Benim $paket %f a\\b".to_string()];
         let icon = png(32, 32);
         let f = create(&desk, &icons, Path::new("/opt/vulu/vulu"), &Shortcut { name: "Benim paket", args: &args, icon_png: Some(&icon) })
             .unwrap();
-        assert_eq!(f, desk.join("Benim paket.desktop"));
+        assert_eq!(f, desk.join("vulu Benim paket.desktop"));
         let s = std::fs::read_to_string(&f).unwrap();
-        assert!(s.contains(r#"Exec="/opt/vulu/vulu" "--play" "Benim \$paket %%f""#), "{s}");
-        assert!(s.contains(&format!("Icon={}", icons.join("Benim paket.png").display())));
-        assert_eq!(std::fs::read(icons.join("Benim paket.png")).unwrap(), icon);
+        // Desktop Entry: dizgi kaçışı (\\ → \) sonra tırnak kaçışı; GLib bu biçimi okur
+        assert!(s.contains(r#"Exec="/opt/vulu/vulu" "--play" "Benim \\$paket %%f a\\\\b""#), "{s}");
+        assert!(s.contains(&format!("Icon={}", icons.join("vulu Benim paket.png").display())));
+        assert_eq!(std::fs::read(icons.join("vulu Benim paket.png")).unwrap(), icon);
         // uygun olmayan görsel: launcher simgesi
         let big = png(1024, 1024);
         let f = create(&desk, &icons, Path::new("/x"), &Shortcut { name: "b", args: &[], icon_png: Some(&big) }).unwrap();

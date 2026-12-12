@@ -611,8 +611,8 @@ impl Worker {
             }
             Cmd::ShareLog(folder) => {
                 let log = self.store().path_of(&folder).join("logs").join("latest.log");
-                let user = vulu_play::logshare::os_user();
-                let r = vulu_play::logshare::share(&self.net, &log, vulu_play::logshare::ENDPOINT, &user).await;
+                let users = vulu_play::logshare::os_users();
+                let r = vulu_play::logshare::share(&self.net, &log, vulu_play::logshare::ENDPOINT, &users).await;
                 self.send(Update::LogShared(r));
             }
             Cmd::Reconnect => self.clone().startup().await,

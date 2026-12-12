@@ -31,7 +31,7 @@ pub enum Action {
 impl Action {
     pub fn from_args(args: &[String]) -> Action {
         let val = |flag: &str| {
-            args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).filter(|v| !v.starts_with("--") && !v.trim().is_empty()).cloned()
+            args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).filter(|v| !v.starts_with('-') && !v.trim().is_empty()).cloned()
         };
         if let Some(f) = val("--play") {
             return Action::Play(f);
@@ -88,10 +88,13 @@ pub fn acquire(data: &Path, ask: &Action, on_msg: impl Fn(Action) + Send + 'stat
         signal(&port_file, ask);
         return Instance::Second;
     }
+    // Yerel bağlantı noktasına başka süreçler de (başka kullanıcılar dahil) bağlanabilir: istek, yalnız bu kullanıcının
+    // veri klasöründeki gizli anahtarla gelirse kabul edilir.
+    let token = new_token();
     match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) {
         Ok(listener) => {
             if let Ok(addr) = listener.local_addr() {
-                let _ = std::fs::write(&port_file, addr.port().to_string());
+                write_private(&port_file, &format!("{} {token}", addr.port()));
             }
             std::thread::Builder::new()
                 .name("vulu-single".into())
@@ -101,7 +104,9 @@ pub fn acquire(data: &Path, ask: &Action, on_msg: impl Fn(Action) + Send + 'stat
                         let mut line = String::new();
                         // en çok 4 KB okunur
                         if BufReader::new(conn).take(4096).read_line(&mut line).is_ok()
-                            && let Some(a) = Action::decode(&line)
+                            && let Some((t, rest)) = line.split_once('\t')
+                            && t == token
+                            && let Some(a) = Action::decode(rest)
                         {
                             on_msg(a);
                         }
@@ -124,9 +129,37 @@ pub fn another_running(data: &Path) -> bool {
 }
 
 fn signal(port_file: &Path, ask: &Action) {
-    let Some(port) = std::fs::read_to_string(port_file).ok().and_then(|s| s.trim().parse::<u16>().ok()) else { return };
+    let Ok(text) = std::fs::read_to_string(port_file) else { return };
+    let mut parts = text.split_whitespace();
+    let (Some(port), Some(token)) = (parts.next().and_then(|p| p.parse::<u16>().ok()), parts.next()) else { return };
     if let Ok(mut s) = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(2)) {
-        let _ = s.write_all(format!("{}\n", ask.encode()).as_bytes());
+        let _ = s.write_all(format!("{token}\t{}\n", ask.encode()).as_bytes());
+    }
+}
+
+/// 128 bitlik rastgele anahtar (işletim sisteminin rastgeleliğiyle tohumlanan `RandomState`ten).
+fn new_token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let part = || {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+        h.finish()
+    };
+    format!("{:016x}{:016x}", part(), part())
+}
+
+/// Yalnız sahibinin okuyabileceği dosya (Unix'te 0600; Windows'ta kullanıcı profili zaten kişisel).
+fn write_private(path: &Path, text: &str) {
+    let _ = std::fs::remove_file(path);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    if let Ok(mut f) = o.open(path) {
+        let _ = f.write_all(text.as_bytes());
     }
 }
 
@@ -153,6 +186,12 @@ mod tests {
         });
         assert!(matches!(first, Instance::First(_)));
         let ask = Action::Join { address: "oyun.vulu:25565".into(), pack: Some("p1".into()), mc: None };
+        // anahtarsız istek yok sayılır
+        if let Some(port) = std::fs::read_to_string(dir.path().join("vulu.port")).unwrap().split_whitespace().next() {
+            let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port.parse::<u16>().unwrap())).unwrap();
+            s.write_all(b"play\tsahte\n").unwrap();
+            s.write_all(b"yanlis\tplay\tsahte\n").unwrap();
+        }
         let second = acquire(dir.path(), &ask, |_| panic!("ikinci kopya dinlememeli"));
         assert!(matches!(second, Instance::Second));
         for _ in 0..50 {

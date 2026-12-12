@@ -17,11 +17,12 @@ const MAX_BYTES: usize = 9 * 1024 * 1024;
 static TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)(--accessToken\s+|accessToken["']?\s*[:=]\s*["']?|token:)[A-Za-z0-9._\-]{16,}"#).unwrap());
 
-/// Günlükten kişisel bilgileri çıkarır: `/Users/<ad>/`, `/home/<ad>/` ve oturum anahtarları.
-pub fn redact(text: &str, user: &str) -> String {
+/// Günlükten kişisel bilgileri çıkarır: `/Users/<ad>`, `/home/<ad>` (adın ardından ayraç, tırnak, noktalama ya da satır
+/// sonu) ve oturum anahtarları. `users`: işletim sistemi kullanıcı adı ve ev klasörünün adı (farklı olabilir).
+pub fn redact(text: &str, users: &[String]) -> String {
     let mut text = text.to_string();
-    if user.chars().count() >= 2 {
-        let re = Regex::new(&format!(r"(?i)([\\/](?:Users|home)[\\/]){}([\\/])", regex::escape(user))).unwrap();
+    for user in users.iter().filter(|u| u.chars().count() >= 2) {
+        let re = Regex::new(&format!(r#"(?im)([\\/](?:Users|home)[\\/]){}([\\/"' ,;:=)\]]|$)"#, regex::escape(user))).unwrap();
         text = re.replace_all(&text, "${1}<kullanıcı>${2}").into_owned();
     }
     TOKEN.replace_all(&text, "${1}<gizlendi>").into_owned()
@@ -58,9 +59,16 @@ fn form_value(s: &str) -> String {
     out
 }
 
-/// İşletim sistemindeki kullanıcı adı.
-pub fn os_user() -> String {
-    std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default()
+/// İşletim sistemindeki kullanıcı adları: oturum adı ve ev klasörünün adı.
+pub fn os_users() -> Vec<String> {
+    let mut v: Vec<String> = ["USERNAME", "USER"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+    if let Some(name) = home.as_deref().map(Path::new).and_then(Path::file_name) {
+        v.push(name.to_string_lossy().into_owned());
+    }
+    v.retain(|u| !u.trim().is_empty());
+    v.dedup();
+    v
 }
 
 /// Dosyanın en çok son `max` baytı (dev günlükler belleğe tümüyle alınmaz).
@@ -77,7 +85,7 @@ fn read_tail(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
 }
 
 /// Günlüğü yükler, bağlantıyı döndürür. Hata metni kullanıcıya gösterilir.
-pub async fn share(net: &Net, log: &Path, endpoint: &str, user: &str) -> Result<String, String> {
+pub async fn share(net: &Net, log: &Path, endpoint: &str, users: &[String]) -> Result<String, String> {
     let bytes = match read_tail(log, 2 * MAX_BYTES as u64) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -85,7 +93,7 @@ pub async fn share(net: &Net, log: &Path, endpoint: &str, user: &str) -> Result<
         }
         Err(e) => return Err(format!("Günlük okunamadı: {e}")),
     };
-    let text = redact(&String::from_utf8_lossy(&bytes), user);
+    let text = redact(&String::from_utf8_lossy(&bytes), users);
     let text = trim(&text);
     if text.trim().is_empty() {
         return Err("Günlük boş.".into());
@@ -114,9 +122,15 @@ mod tests {
     #[test]
     fn redacts_user_paths_and_tokens() {
         let log = "C:\\Users\\Ali\\AppData\\x /home/ali/.local/y --accessToken eyJhbGciOiJIUzI1NiJ9.abcdefgh token:abcdefghijklmnopqrst /home/alican/z";
-        let r = redact(log, "ali");
+        let ali = ["ali".to_string()];
+        let r = redact(log, &ali);
         assert_eq!(r, "C:\\Users\\<kullanıcı>\\AppData\\x /home/<kullanıcı>/.local/y --accessToken <gizlendi> token:<gizlendi> /home/alican/z");
-        assert_eq!(redact("/home/a/x", "a"), "/home/a/x", "tek harfli ad gizlenmez");
+        assert_eq!(redact("/home/a/x", &["a".to_string()]), "/home/a/x", "tek harfli ad gizlenmez");
+        let tail = "user.home=/home/ali\n\"C:\\Users\\Ali\" C:\\Users\\ali, /Users/ALIVEL~1/x";
+        assert_eq!(
+            redact(tail, &["ali".to_string(), "ALIVEL~1".to_string()]),
+            "user.home=/home/<kullanıcı>\n\"C:\\Users\\<kullanıcı>\" C:\\Users\\<kullanıcı>, /Users/<kullanıcı>/x"
+        );
     }
 
     #[test]
@@ -139,7 +153,7 @@ mod tests {
         let log = dir.path().join("latest.log");
         std::fs::write(&log, "[main/INFO] --accessToken abcdefghijklmnopqrstu\n").unwrap();
         let net = Net::new().unwrap();
-        let url = share(&net, &log, &format!("http://127.0.0.1:{}/1/log", srv.port), "ali").await.unwrap();
+        let url = share(&net, &log, &format!("http://127.0.0.1:{}/1/log", srv.port), &["ali".to_string()]).await.unwrap();
         assert_eq!(url, "https://mclo.gs/abc");
         let seen = srv.seen.lock().unwrap()[0].clone();
         assert_eq!(seen.content_type.as_deref(), Some("application/x-www-form-urlencoded"));
@@ -149,12 +163,12 @@ mod tests {
     async fn missing_log_and_service_error_are_explained() {
         let net = Net::new().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let e = share(&net, &dir.path().join("yok.log"), "http://127.0.0.1:1/", "ali").await.unwrap_err();
+        let e = share(&net, &dir.path().join("yok.log"), "http://127.0.0.1:1/", &["ali".to_string()]).await.unwrap_err();
         assert!(e.contains("henüz günlüğü yok"));
         let srv = serve_body(|_, _, _| Reply::json(r#"{"success":false,"error":"Content too large"}"#)).await;
         let log = dir.path().join("l.log");
         std::fs::write(&log, "x").unwrap();
-        let e = share(&net, &log, &format!("http://127.0.0.1:{}/", srv.port), "ali").await.unwrap_err();
+        let e = share(&net, &log, &format!("http://127.0.0.1:{}/", srv.port), &["ali".to_string()]).await.unwrap_err();
         assert_eq!(e, "Günlük yüklenemedi: Content too large");
     }
 }
