@@ -23,7 +23,7 @@ F0 hazırlık · F1 başlatma motoru · F2 çekirdek servisler · F3 arayüz MVP
 F5 CurseForge ve mod araçları · F6 topluluk ve küçükler · F7 vulu Admin · F8 beta ve geçiş ·
 **F9 arayüz çalışmaları** (UI/UX son hâline getirilir). Repo bütün aşamalar bitince GitHub'a gönderilir.
 
-**Durum (2026-12-11):** F0–F4 tamam (ölçüm ve notlar: `docs/olcumler/f*.md`). Sıradaki: F5.
+**Durum (2026-12-12):** F0–F5 tamam (ölçüm ve notlar: `docs/olcumler/f*.md`). Sıradaki: F6.
 
 ## Derleme
 
