@@ -456,3 +456,6 @@ msgstr "Open content"
 
 msgid "‹ Listeye dön"
 msgstr "‹ Back to list"
+
+msgid "Bakım"
+msgstr "Maintenance"

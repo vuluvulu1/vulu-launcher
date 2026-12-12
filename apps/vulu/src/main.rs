@@ -415,6 +415,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_care_primary_clicked(move || act(&|h| h.on_care_primary()));
+    }
+    {
+        let act = act.clone();
         ui.on_recheck_manual(move || act(&|h| h.on_recheck()));
     }
     {
@@ -587,6 +591,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 9 => Modal::Backups,
                 10 => Modal::CfVersions,
                 11 => Modal::Content,
+                12 => Modal::Care,
                 _ => Modal::None,
             };
             act(&|h| h.on_modal(m))

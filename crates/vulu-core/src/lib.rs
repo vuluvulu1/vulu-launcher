@@ -3,10 +3,12 @@
 pub mod backups;
 pub mod cf_modpack;
 pub mod content;
+pub mod crash;
 pub mod curseforge;
 pub mod fsutil;
 pub mod instances;
 pub mod migrate;
+pub mod modscan;
 pub mod pack_apply;
 pub mod pack_options;
 pub mod packs;

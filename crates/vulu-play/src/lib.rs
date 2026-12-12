@@ -17,7 +17,7 @@ use vulu_launch::session::Session;
 use vulu_net::{Existing, Net};
 
 pub use prepare::{Ready, prepare};
-pub use run::{RunOpts, Running};
+pub use run::{RunOpts, Running, crash_event};
 
 /// Hazırlık aşaması (arayüzdeki metin).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +39,16 @@ pub enum Event {
     GameLine(String),
     /// Oyun penceresi açıldı.
     Started,
+    /// Oyun çöktü: çökme yardımcısının bulguları (`Exited`'tan önce gelir).
+    Crash(CrashReport),
     Exited(ExitInfo),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrashReport {
+    /// Çökme raporu dosyasının adı (`crash-reports/` içinde), yoksa `None`.
+    pub report_name: Option<String>,
+    pub findings: Vec<vulu_core::crash::Finding>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

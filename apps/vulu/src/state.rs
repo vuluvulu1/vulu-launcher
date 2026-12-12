@@ -349,6 +349,29 @@ pub enum Modal {
     Backups = 9,
     CfVersions = 10,
     Content = 11,
+    /// Bakım katmanı: çökme bulguları ya da eksik bağımlılık uyarısı.
+    Care = 12,
+}
+
+/// Bakım katmanının içeriği.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CareMode {
+    #[default]
+    Crash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CareRowData {
+    pub title: String,
+    pub detail: String,
+    pub fix: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CareState {
+    pub mode: CareMode,
+    pub rows: Vec<CareRowData>,
+    pub msg: Option<(bool, String)>,
 }
 
 /// Ayarlar katmanının alanları (`settings.json`'a C# adlarıyla yazılır).
@@ -589,6 +612,7 @@ pub struct Home {
     pub cf: CfState,
     pub create: CreateState,
     pub content: ContentState,
+    pub care: CareState,
 }
 
 /// Onay bekleyen yedek eylemi (iki adımlı düğme).
@@ -636,6 +660,7 @@ impl Default for Home {
             cf: CfState::default(),
             create: CreateState::default(),
             content: ContentState::default(),
+            care: CareState::default(),
         }
     }
 }
@@ -893,6 +918,17 @@ impl Home {
             }
             _ => None,
         }
+    }
+
+    /// Bakım katmanının ana düğmesi: çökmede konsolu açar.
+    pub fn on_care_primary(&mut self) -> Option<Cmd> {
+        match self.care.mode {
+            CareMode::Crash => {
+                self.console_open = true;
+                self.modal = Modal::Console;
+            }
+        }
+        None
     }
 
     /// Görülmemiş duyuru var mı (zil noktası).
@@ -1583,9 +1619,17 @@ impl Home {
                 }
             }
             Event::Started => self.play = PlayButton::InGame,
+            Event::Crash(c) => {
+                self.care = CareState {
+                    mode: CareMode::Crash,
+                    rows: c.findings.into_iter().map(|f| CareRowData { title: f.title, detail: f.detail, fix: f.fix }).collect(),
+                    msg: None,
+                };
+                self.modal = Modal::Care;
+            }
             Event::Exited(info) => {
                 self.play = self.idle_button();
-                if info.crashed {
+                if info.crashed && self.modal != Modal::Care {
                     self.console_open = true;
                     self.modal = Modal::Console;
                 }
@@ -1705,6 +1749,25 @@ mod tests {
         h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));
         h.on_play();
         assert!(matches!(h.on_update_choice(false), Some(Cmd::Play { update: false, .. })));
+    }
+
+    #[test]
+    fn crash_event_opens_care_card_instead_of_console() {
+        let mut h = home(&[]);
+        h.apply(Update::Instances(vec![inst("a")]));
+        let finding = vulu_core::crash::Finding {
+            kind: vulu_core::crash::Kind::ModError,
+            title: "x modu çöktü".into(),
+            detail: "d".into(),
+            fix: "f".into(),
+            mod_ids: vec!["x".into()],
+        };
+        h.apply(Update::Play(Event::Crash(vulu_play::CrashReport { report_name: None, findings: vec![finding] })));
+        h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(1), crashed: true })));
+        assert_eq!(h.modal, Modal::Care);
+        assert_eq!(h.care.rows[0].title, "x modu çöktü");
+        h.on_care_primary();
+        assert_eq!(h.modal, Modal::Console);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use vulu_play::Stage;
 use crate::messages::{Msg, t};
 use crate::state::{Home, Modal, PlayButton, Screen};
 use crate::state::CfFileRow as StFile;
-use crate::{BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InstanceRow, MainWindow, ManualRow, PackRow, WorldRow};
+use crate::{CareRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InstanceRow, MainWindow, ManualRow, PackRow, WorldRow};
 use crate::state::CfState;
 use vulu_core::backups::Kind;
 
@@ -270,6 +270,17 @@ pub fn render(ui: &MainWindow, h: &Home) {
         })
         .unwrap_or_default();
     ui.set_manual(ModelRc::from(Rc::new(VecModel::from(manual))));
+    let care: Vec<CareRow> =
+        h.care.rows.iter().map(|r| CareRow { title: r.title.clone().into(), detail: r.detail.clone().into(), fix: r.fix.clone().into(), install: false }).collect();
+    ui.set_care_rows(ModelRc::from(Rc::new(VecModel::from(care))));
+    let (care_heading, care_primary) = match h.care.mode {
+        crate::state::CareMode::Crash => (t(Msg::CrashHeading), t(Msg::CrashOpenConsole)),
+    };
+    ui.set_care_heading(care_heading.into());
+    ui.set_care_primary(care_primary.into());
+    let (care_ok, care_msg) = h.care.msg.clone().unwrap_or_default();
+    ui.set_care_msg(care_msg.into());
+    ui.set_care_msg_ok(care_ok);
     let worlds: Vec<WorldRow> =
         h.worlds.iter().map(|w| WorldRow { name: w.name.clone().into(), size: size_label(w.size).into(), deleted: w.deleted }).collect();
     ui.set_worlds(ModelRc::from(Rc::new(VecModel::from(worlds))));

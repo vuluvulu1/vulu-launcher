@@ -34,6 +34,7 @@ anyhow = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tempfile = "3"
 lzma-rs = "0.3"
+regex = "1"
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8", "pem"] }
 
 [profile.release]

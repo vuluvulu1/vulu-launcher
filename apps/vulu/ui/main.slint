@@ -13,10 +13,11 @@ import { SettingsBody } from "settings.slint";
 import { AccountBody } from "account.slint";
 import { AnnounceBody } from "announce.slint";
 import { ConsoleBody } from "console.slint";
+import { CareBody, CareRow } from "care.slint";
 import { UpdateBanner } from "update_banner.slint";
 import { SetupWindow } from "setup.slint";
 import { UninstallWindow } from "uninstall.slint";
-export { Theme, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, WorldRow, BackupRow, SetupWindow, UninstallWindow }
+export { Theme, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -157,6 +158,14 @@ export component MainWindow inherits Window {
     in property <string> ann-author;
     in property <string> ann-date;
     in property <string> console-text;
+    in property <string> care-heading;
+    in property <[CareRow]> care-rows;
+    in property <string> care-msg;
+    in property <bool> care-msg-ok;
+    in property <bool> care-busy;
+    in property <string> care-primary;
+    callback care-install(int);
+    callback care-primary-clicked();
     callback open-logs();
     callback install(string);
     callback cancel-job();
@@ -313,6 +322,15 @@ export component MainWindow inherits Window {
         AnnounceBody { text: root.ann-text; author: root.ann-author; date: root.ann-date; } }
     Modal { open: root.modal == 6; title: @tr("Konsol"); card-width: 660px; card-height: 390px; close => { root.close-modal(); }
         ConsoleBody { text: root.console-text; open: root.modal == 6; open-logs => { root.open-logs(); } } }
+    Modal { open: root.modal == 12; title: @tr("Bakım"); card-width: 600px; card-height: 380px; close => { root.close-modal(); }
+        CareBody {
+            vertical-stretch: 1;
+            heading: root.care-heading; rows: root.care-rows; msg: root.care-msg; msg-ok: root.care-msg-ok; busy: root.care-busy;
+            primary-text: root.care-primary;
+            install(i) => { root.care-install(i); }
+            primary => { root.care-primary-clicked(); }
+            close => { root.close-modal(); }
+        } }
     Modal { open: root.modal == 7; title: @tr("Elle indirilecek dosyalar"); card-width: 560px; card-height: 340px; close => { root.close-modal(); }
         ManualBody {
             files: root.manual;

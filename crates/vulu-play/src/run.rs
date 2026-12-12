@@ -1,12 +1,16 @@
 //! Oyun süreci: çıktı satırları olay olarak iletilir; pencere açılınca `Started`, kapanınca `Exited`.
 
-use std::time::{Duration, Instant};
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::mpsc;
 
-use crate::{Event, Events, ExitInfo};
+use vulu_core::crash::{self, ExitFacts};
+
+use crate::{CrashReport, Event, Events, ExitInfo};
 
 /// Oyun penceresinin açıldığını gösteren satır.
 const WINDOW_OPENED: &str = "Backend library:";
@@ -23,6 +27,22 @@ pub struct Running {
     lines: mpsc::UnboundedReceiver<String>,
     events: Events,
     user: String,
+    dir: PathBuf,
+    started_at: SystemTime,
+    /// Oyun çıktısının son satırları (çökme çözümlemesi için).
+    tail: VecDeque<String>,
+}
+
+/// Çıktı olarak tutulan son satır sayısı.
+const TAIL_LINES: usize = 400;
+
+/// Oyun kapandıktan sonra çökme raporu/log/çıktıdan bulgu çıkarır; çökme sayılmıyorsa `None`.
+pub fn crash_event(dir: &Path, started: SystemTime, code: Option<i32>, tail: &VecDeque<String>) -> Option<Event> {
+    let inputs = crash::read_inputs(dir, started);
+    let output = tail.iter().map(String::as_str).collect::<Vec<_>>().join("\n");
+    let owner = vulu_core::modscan::class_owner(dir);
+    let findings = crash::analyze(ExitFacts { code, jvm_crashed: inputs.jvm_crashed }, &inputs.report, &inputs.log, &output, Some(&*owner));
+    (!findings.is_empty()).then(|| Event::Crash(CrashReport { report_name: inputs.report_name, findings }))
 }
 
 impl Running {
@@ -44,7 +64,7 @@ impl Running {
                 let _ = tx.send(s);
             }
         });
-        Ok(Self { child, lines, events, user })
+        Ok(Self { child, lines, events, user, dir: cmd.cwd.clone(), started_at: SystemTime::now(), tail: VecDeque::new() })
     }
 
     /// Oyun kapanana kadar bekler; satırları ve sonunda `Exited`'ı bildirir.
@@ -70,6 +90,10 @@ impl Running {
                             seen[i] |= l.contains(e.as_str());
                         }
                         let opened = !started && l.contains(WINDOW_OPENED);
+                        if self.tail.len() >= TAIL_LINES {
+                            self.tail.pop_front();
+                        }
+                        self.tail.push_back(l.clone());
                         (self.events)(Event::GameLine(l));
                         if opened {
                             started = true;
@@ -99,7 +123,26 @@ impl Running {
             bail!("duman testi: oyun pencere açılmadan kapandı ({status})");
         }
         let info = ExitInfo::from_exit(status.code(), started);
+        if let Some(ev) = crash_event(&self.dir, self.started_at, info.code, &self.tail) {
+            (self.events)(ev);
+        }
         (self.events)(Event::Exited(info));
         Ok(info)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crash_event_from_output_and_nothing_for_clean_exit() {
+        let d = tempfile::tempdir().unwrap();
+        let t0 = SystemTime::now() - Duration::from_secs(30);
+        let tail: VecDeque<String> = ["Mod zoomify requires yacl any".to_string(), "Currently, yacl is not installed".to_string()].into();
+        let Some(Event::Crash(c)) = crash_event(d.path(), t0, Some(1), &tail) else { panic!("bulgu yok") };
+        assert_eq!(c.findings[0].mod_ids, ["yacl"]);
+        assert!(c.report_name.is_none());
+        assert!(crash_event(d.path(), t0, Some(0), &VecDeque::new()).is_none());
     }
 }
