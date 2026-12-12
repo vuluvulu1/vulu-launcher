@@ -1797,14 +1797,15 @@ impl Home {
             Event::Crash(c) => {
                 self.care = CareState {
                     mode: CareMode::Crash,
-                    folder: self.current().map(|c| c.folder.clone()).unwrap_or_default(),
+                    folder: c.folder.clone(),
                     busy: false,
                     rows: c
                         .findings
                         .into_iter()
                         .map(|f| {
+                            let (title, detail, fix) = crate::messages::crash_text(&f);
                             let missing = f.kind == vulu_core::crash::Kind::Missing;
-                            CareRowData { title: f.title, detail: f.detail, fix: f.fix, install_ids: if missing { f.mod_ids } else { vec![] } }
+                            CareRowData { title, detail, fix, install_ids: if missing { f.mod_ids } else { vec![] } }
                         })
                         .collect(),
                     msg: None,
@@ -1939,14 +1940,11 @@ mod tests {
     fn crash_event_opens_care_card_instead_of_console() {
         let mut h = home(&[]);
         h.apply(Update::Instances(vec![inst("a")]));
-        let finding = vulu_core::crash::Finding {
-            kind: vulu_core::crash::Kind::ModError,
-            title: "x modu çöktü".into(),
-            detail: "d".into(),
-            fix: "f".into(),
-            mod_ids: vec!["x".into()],
-        };
-        h.apply(Update::Play(Event::Crash(vulu_play::CrashReport { report_name: None, findings: vec![finding] })));
+        let finding = vulu_core::crash::Finding { kind: vulu_core::crash::Kind::ModError, mod_ids: vec!["x".into()], args: vec![] };
+        h.apply(Update::Instances(vec![inst("a"), inst("b")]));
+        h.select(1); // oyuncu çöktükten sonra başka instance'a geçti
+        h.apply(Update::Play(Event::Crash(vulu_play::CrashReport { folder: "a".into(), report_name: None, findings: vec![finding] })));
+        assert_eq!(h.care.folder, "a", "Kur çöken instance'a gider");
         h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(1), crashed: true })));
         assert_eq!(h.modal, Modal::Care);
         assert_eq!(h.care.rows[0].title, "x modu çöktü");

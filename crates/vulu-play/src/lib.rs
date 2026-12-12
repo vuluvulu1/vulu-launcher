@@ -46,6 +46,8 @@ pub enum Event {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrashReport {
+    /// Çöken instance'ın klasör adı.
+    pub folder: String,
     /// Çökme raporu dosyasının adı (`crash-reports/` içinde), yoksa `None`.
     pub report_name: Option<String>,
     pub findings: Vec<vulu_core::crash::Finding>,

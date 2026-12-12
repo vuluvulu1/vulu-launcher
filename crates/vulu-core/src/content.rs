@@ -691,32 +691,48 @@ pub(crate) async fn update_in(ctx: &Ctx<'_>, store: &InstanceStore, folder: &str
     }
 
     let installed = install_cf_in(ctx, store, folder, project_id, Some(file_id), job).await;
-    let result = match installed {
-        Ok(r) => r,
+    // Ana mod değiştiyse (bağımlılık hatası olsa bile) kayıt yazılır: "Geri al" çalışsın
+    let committed = commit_update(store, folder, &dir, &sid, &old.version_id, record);
+    match installed {
+        Ok(r) => committed.map(|_| r),
+        Err(e) => Err(e),
+    }
+}
+
+/// Güncelleme sonrası: sürüm değiştiyse kayıt yazılır (projenin önceki kaydı ve yedeği gider), değişmediyse yedek silinir.
+fn commit_update(store: &InstanceStore, folder: &str, dir: &Path, sid: &str, old_version: &str, mut record: crate::instances::ModUpdateRecord) -> Result<()> {
+    let discard = |record: &crate::instances::ModUpdateRecord| {
+        for b in &record.backups {
+            if let Some(p) = resolve_inside(dir, &b.backup) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    };
+    let mut meta = match store.get(folder) {
+        Ok(m) => m,
         Err(e) => {
             discard(&record);
             return Err(e);
         }
     };
-
-    // Bir şey değiştiyse kayıt yazılır; projenin önceki kaydı ve yedeği gider
-    let mut meta = store.get(folder)?;
-    let current = meta.content.iter().find(|c| same_project(c, &sid)).cloned();
+    let current = meta.content.iter().find(|c| same_project(c, sid)).cloned();
     match current {
-        Some(cur) if cur.version_id != old.version_id && !record.backups.is_empty() => {
+        Some(cur) if cur.version_id != old_version && !record.backups.is_empty() => {
             record.to = cur.version_number.clone();
             while let Some(i) = meta.update_history.iter().position(|r| r.project_id == sid) {
-                forget_record(&dir, &mut meta, i);
+                forget_record(dir, &mut meta, i);
             }
             meta.update_history.push(record);
             while meta.update_history.len() > MAX_RECORDS {
-                forget_record(&dir, &mut meta, 0);
+                forget_record(dir, &mut meta, 0);
             }
-            store.save(&meta)?;
+            store.save(&meta)
         }
-        _ => discard(&record),
+        _ => {
+            discard(&record);
+            Ok(())
+        }
     }
-    Ok(result)
 }
 
 /// Projenin son güncellemesini geri alır: yeni dosyalar kalkar, yedekler ve eski kayıt yerine konur.
@@ -741,28 +757,54 @@ pub fn rollback(store: &InstanceStore, folder: &str, project_id: u32) -> Result<
             return Err(invalid("Geri alma kaydı geçersiz."));
         }
     }
+    // Önce yedekler yerine KOPYALANIR; biri başarısız olursa yeni dosyalara ve kayda dokunulmamış, yarım kopyalar silinmiş olur
+    let mut created: Vec<PathBuf> = vec![];
+    let mut targets: Vec<PathBuf> = vec![];
+    for (backup, target) in &restore {
+        let (backup, target) = (backup.as_ref().expect("denetlendi"), target.as_ref().expect("denetlendi"));
+        let existed = exists(target);
+        let r = (|| -> Result<()> {
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+            }
+            if existed {
+                make_writable(target);
+            }
+            std::fs::copy(backup, target).map(|_| ()).map_err(|e| Error::io(target, e))
+        })();
+        if let Err(e) = r {
+            for p in &created {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(e);
+        }
+        if !existed {
+            created.push(target.clone());
+        }
+        targets.push(target.clone());
+    }
+    // Yeni sürümün dosyaları (geri yüklenenlerin yolları hariç) kalkar
     for c in meta.content.iter().filter(|c| same_project(c, &sid)) {
         if let Some(p) = resolve_inside(&dir, &base_of(&c.file)) {
-            remove_both(&p);
+            for f in [p.clone(), path_with_disabled(&p)] {
+                if !targets.contains(&f) {
+                    remove_both(&f);
+                }
+            }
         }
     }
     meta.content.retain(|c| !same_project(c, &sid));
     meta.pending_manual.retain(|p| p.project_id.as_deref() != Some(sid.as_str()));
-    for (backup, target) in restore {
-        let (backup, target) = (backup.expect("denetlendi"), target.expect("denetlendi"));
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
-        }
-        if exists(&target) {
-            make_writable(&target);
-        }
-        std::fs::rename(&backup, &target).map_err(|e| Error::io(&backup, e))?;
-    }
     if let Some(old) = record.old_content.clone() {
         meta.content.push(old);
     }
     meta.update_history.remove(idx);
     store.save(&meta)?;
+    for (backup, _) in &restore {
+        if let Some(b) = backup {
+            let _ = std::fs::remove_file(b);
+        }
+    }
     Ok(record)
 }
 
@@ -1915,5 +1957,50 @@ mod tests {
         assert_eq!(r.failed.len(), 1, "sunucuda olmayan dosya onarılamaz ve bildirilir: {r:?}");
         assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/paket.jar")).unwrap(), good);
         assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/benim.jar")).unwrap(), b"kullanici");
+    }
+
+    #[tokio::test]
+    async fn failed_dependency_after_main_mod_replaced_still_allows_rollback() {
+        let mut cf = two_versions();
+        cf.project(20, 6);
+        cf.file(20, 5, "dep.jar", b"dep", 1, "2026-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        cf.files.iter_mut().find(|f| f["id"] == 2).unwrap()["dependencies"] = serde_json::json!([{"modId": 20, "relationType": 3}]);
+        cf.blobs.remove("/f/5/dep.jar");
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        e.put(&m.folder, "mods/mod-1.jar", b"v1");
+        track(&e, &m.folder, "10", "1", "mods/mod-1.jar", false);
+        assert!(upd(&e, &srv, &m.folder, 10, 2).await.is_err());
+        let meta = e.store.get(&m.folder).unwrap();
+        assert_eq!((meta.content.iter().find(|c| c.project_id == "10").unwrap().version_id.as_str(), meta.update_history.len()), ("2", 1));
+        rollback(&e.store, &m.folder, 10).unwrap();
+        assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/mod-1.jar")).unwrap(), b"v1");
+    }
+
+    #[test]
+    fn rollback_failing_midway_keeps_new_files_and_record() {
+        let e = Env::new();
+        let m = e.inst("fabric");
+        e.put(&m.folder, "mods/yeni.jar", b"yeni");
+        e.put(&m.folder, "mod-yedekleri/a", b"a");
+        e.put(&m.folder, "mod-yedekleri/b", b"b");
+        std::fs::create_dir_all(e.store.path_of(&m.folder).join("mods/b.jar")).unwrap(); // ikinci hedef bir klasör: kopya başarısız
+        track(&e, &m.folder, "10", "2", "mods/yeni.jar", false);
+        let mut meta = e.store.get(&m.folder).unwrap();
+        meta.update_history.push(crate::instances::ModUpdateRecord {
+            project_id: "10".into(),
+            backups: vec![
+                crate::instances::ModBackupFile { file: "mods/a.jar".into(), backup: "mod-yedekleri/a".into() },
+                crate::instances::ModBackupFile { file: "mods/b.jar".into(), backup: "mod-yedekleri/b".into() },
+            ],
+            ..Default::default()
+        });
+        e.store.save(&meta).unwrap();
+        assert!(rollback(&e.store, &m.folder, 10).is_err());
+        assert!(e.has(&m.folder, "mods/yeni.jar") && !e.has(&m.folder, "mods/a.jar"), "yeni dosya yerinde, yarım geri yüklenen silinmiş");
+        assert!(e.has(&m.folder, "mod-yedekleri/a") && e.has(&m.folder, "mod-yedekleri/b"));
+        let meta = e.store.get(&m.folder).unwrap();
+        assert_eq!((meta.update_history.len(), meta.content.len()), (1, 1));
     }
 }

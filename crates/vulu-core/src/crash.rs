@@ -54,11 +54,12 @@ impl Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     pub kind: Kind,
-    pub title: String,
-    pub detail: String,
-    pub fix: String,
     /// Bulguyla ilgili mod kimlikleri (eksikler ya da suçlu mod), en çok 12.
     pub mod_ids: Vec<String>,
+    /// Metni kuran parametreler (metin arayüz dilinde uygulamada üretilir):
+    /// Missing: [bağımlılık, isteyenler (virgülle)] çiftleri; Mismatch: [isteyen, bağımlılık, istenen sürüm, kurulu sürüm];
+    /// Java: [sürüm]; Unknown: [rapor açıklaması ya da boş, çıkış kodu ya da boş]; diğerleri: boş.
+    pub args: Vec<String>,
 }
 
 /// Oyunun çıkışı hakkında bilinenler.
@@ -86,7 +87,7 @@ fn push_unique(v: &mut Vec<String>, s: &str) {
     }
 }
 
-fn add(found: &mut Vec<Finding>, kind: Kind, title: String, detail: String, fix: &str, ids: Vec<String>) {
+fn add(found: &mut Vec<Finding>, kind: Kind, args: Vec<String>, ids: Vec<String>) {
     if found.iter().any(|f| f.kind == kind) {
         return;
     }
@@ -95,7 +96,7 @@ fn add(found: &mut Vec<Finding>, kind: Kind, title: String, detail: String, fix:
         push_unique(&mut mod_ids, i);
     }
     mod_ids.truncate(12);
-    found.push(Finding { kind, title, detail, fix: fix.to_string(), mod_ids });
+    found.push(Finding { kind, mod_ids, args });
 }
 
 /// Çökme bulgularını üretir; çökme sayılmıyorsa boş döner.
@@ -153,8 +154,8 @@ pub fn analyze(exit: ExitFacts, report: &str, log: &str, output: &str, class_own
                 None => deps.push((dep.clone(), vec![by.clone()])),
             }
         }
-        let detail = deps.iter().map(|(d, b)| format!("{d} (isteyen: {})", b.join(", "))).collect::<Vec<_>>().join("; ");
-        add(&mut found, Kind::Missing, "Eksik mod".into(), detail, "Eksik modu kurup oyunu yeniden başlat.", missing.iter().map(|x| x.0.clone()).collect());
+        let args = deps.iter().flat_map(|(d, b)| [d.clone(), b.join(", ")]).collect();
+        add(&mut found, Kind::Missing, args, missing.iter().map(|x| x.0.clone()).collect());
     }
 
     // Sürüm uyuşmazlığı
@@ -165,14 +166,7 @@ pub fn analyze(exit: ExitFacts, report: &str, log: &str, output: &str, class_own
         if m[4] != m[2] || negated {
             continue;
         }
-        add(
-            &mut found,
-            Kind::Mismatch,
-            "Bir modun sürümü uymuyor".into(),
-            format!("{}, {} için {} istiyor; kurulu olan {}.", &m[1], &m[2], m[3].trim(), cur),
-            &format!("{} modunu uygun sürüme güncelle ya da {} modunun başka bir sürümünü dene.", &m[2], &m[1]),
-            vec![m[2].to_string(), m[1].to_string()],
-        );
+        add(&mut found, Kind::Mismatch, vec![m[1].to_string(), m[2].to_string(), m[3].trim().to_string(), cur.to_string()], vec![m[2].to_string(), m[1].to_string()]);
         break;
     }
 
@@ -182,36 +176,15 @@ pub fn analyze(exit: ExitFacts, report: &str, log: &str, output: &str, class_own
         && let Ok(v) = m[1].parse::<u32>()
     {
         let need = v.saturating_sub(44);
-        add(
-            &mut found,
-            Kind::Java,
-            format!("Java {need} gerekiyor"),
-            format!("Bir dosya Java {need} ile derlenmiş, ama oyun daha eski bir Java ile açıldı."),
-            "Ayarlar → Oyun → Java'yı \"Otomatik\" yap.",
-            vec![],
-        );
+        add(&mut found, Kind::Java, vec![need.to_string()], vec![]);
     }
 
     // Bellek
     static OOM: OnceLock<Regex> = OnceLock::new();
     if text.contains("Could not reserve enough space for object heap") || text.contains("insufficient memory for the Java Runtime") {
-        add(
-            &mut found,
-            Kind::RamStart,
-            "Bilgisayarda yeterli boş bellek yok".into(),
-            "Java, ayrılan RAM'i işletim sisteminden alamadı.".into(),
-            "Diğer programları kapat ya da Oyna'daki RAM ayarını düşür.",
-            vec![],
-        );
+        add(&mut found, Kind::RamStart, vec![], vec![]);
     } else if re(&OOM, || r"java\.lang\.OutOfMemoryError".into()).is_match(&text) {
-        add(
-            &mut found,
-            Kind::RamHeap,
-            "Oyunun belleği doldu".into(),
-            "Oyun sırasında ayrılan RAM yetmedi (çok mod ya da yüksek görüş mesafesi).".into(),
-            "Oyna'daki RAM ayarını artır ya da oyunda görüş mesafesini düşür.",
-            vec![],
-        );
+        add(&mut found, Kind::RamHeap, vec![], vec![]);
     }
 
     // Mixin: oyun açıldıysa logdaki Mixin hataları zorunlu olmayan eklemelerdir
@@ -231,15 +204,7 @@ pub fn analyze(exit: ExitFacts, report: &str, log: &str, output: &str, class_own
         for m in mods.iter().filter(|m| !is_not_mod(m)) {
             push_unique(&mut uniq, m);
         }
-        let title = if uniq.is_empty() { "Modlar arasında uyumsuzluk (Mixin hatası)".to_string() } else { format!("{} bu sürümle uyumsuz", uniq.join(", ")) };
-        add(
-            &mut found,
-            Kind::Mixin,
-            title,
-            "Mod, Minecraft'ın ya da yükleyicinin kodunu değiştiremedi. Genelde modun bu Minecraft/yükleyici sürümüne uymadığını gösterir.".into(),
-            "Modun daha yeni (gerekirse beta) bir sürümünü kur ya da modu geçici olarak kapat.",
-            uniq,
-        );
+        add(&mut found, Kind::Mixin, vec![], uniq);
         mixin_found = true;
     }
 
@@ -266,14 +231,7 @@ pub fn analyze(exit: ExitFacts, report: &str, log: &str, output: &str, class_own
             culprit = culprit_from_stack(head, class_owner);
         }
         if let Some(c) = culprit {
-            add(
-                &mut found,
-                Kind::ModError,
-                format!("{c} modu çöktü"),
-                "Çökme bu modun kodunda başladı. Genelde modun bir hatasıdır ya da başka bir modla/sürümle uyuşmazlıktır.".into(),
-                "Modu güncelle; düzelmezse geçici olarak kapatıp dene.",
-                vec![c],
-            );
+            add(&mut found, Kind::ModError, vec![], vec![c]);
         }
     }
 
@@ -285,8 +243,7 @@ pub fn analyze(exit: ExitFacts, report: &str, log: &str, output: &str, class_own
         for m in re(&DUPID, || format!(r"(?:Mod ID|mod) '({ID})'")).captures_iter(&text) {
             push_unique(&mut dups, &m[1]);
         }
-        let detail = if dups.is_empty() { "mods klasöründe aynı modun iki dosyası var.".to_string() } else { format!("Mod: {}", dups.join(", ")) };
-        add(&mut found, Kind::Duplicate, "Aynı mod iki kez kurulu".into(), detail, "İçerik'ten eski sürümü sil.", dups);
+        add(&mut found, Kind::Duplicate, vec![], dups);
     }
 
     // Ekran kartı sürücüsü
@@ -295,26 +252,12 @@ pub fn analyze(exit: ExitFacts, report: &str, log: &str, output: &str, class_own
     if (re(&DLL, || r"(?i)(atio6axx|atioglxx|nvoglv|ig\d+icd)\w*\.dll".into()).is_match(&text) && text.contains("EXCEPTION_ACCESS_VIOLATION"))
         || re(&GLFW, || r"GLFW error 65542|driver does not appear to support OpenGL|Pixel format not accelerated".into()).is_match(&text)
     {
-        add(
-            &mut found,
-            Kind::Driver,
-            "Ekran kartı sürücüsü sorunu".into(),
-            "Çökme ekran kartı sürücüsünün içinde oldu ya da sürücü OpenGL'i desteklemiyor.".into(),
-            "Ekran kartı sürücünü (NVIDIA, AMD ya da Intel) güncelle. Shader kullanıyorsan geçici olarak kapat.",
-            vec![],
-        );
+        add(&mut found, Kind::Driver, vec![], vec![]);
     }
 
     if found.is_empty() {
-        let description = description(report);
-        let detail = match description {
-            Some(d) => format!("Çökme raporu: \"{d}\"."),
-            None => match exit.code {
-                Some(c) => format!("Çıkış kodu {c}; bilinen bir neden bulunamadı."),
-                None => "Bilinen bir neden bulunamadı.".to_string(),
-            },
-        };
-        add(&mut found, Kind::Unknown, "Oyun beklenmedik şekilde kapandı".into(), detail, "Çökme raporunu aç; son eklediğin modu kapatıp tekrar dene.", vec![]);
+        let args = vec![description(report).unwrap_or_default(), exit.code.map(|c| c.to_string()).unwrap_or_default()];
+        add(&mut found, Kind::Unknown, args, vec![]);
     }
     found
 }
@@ -446,7 +389,7 @@ mod tests {
         let f = analyze(X1, "", "", neo, None);
         assert_eq!(kinds(&f), [Kind::Missing]);
         assert_eq!(f[0].mod_ids, ["yet_another_config_lib_v3"]);
-        assert!(f[0].detail.contains("isteyen: zoomify"));
+        assert_eq!(f[0].args, ["yet_another_config_lib_v3", "zoomify"]);
         let fab = "Mod 'Zoomify' (zoomify) 2.1 requires any version of mod 'YACL' (yet_another_config_lib_v3), which is missing!";
         let f = analyze(X1, "", "", fab, None);
         assert_eq!(f[0].mod_ids, ["yet_another_config_lib_v3"]);
@@ -460,7 +403,7 @@ mod tests {
         let t = "Mod zoomify requires yacl 3.0 or above\nCurrently, yacl is 2.1.0";
         let f = analyze(X1, "", "", t, None);
         assert_eq!(kinds(&f), [Kind::Mismatch]);
-        assert!(f[0].detail.contains("kurulu olan 2.1.0"));
+        assert_eq!(f[0].args, ["zoomify", "yacl", "3.0 or above", "2.1.0"]);
         // "is not installed" uyuşmazlık değil, eksik
         let t = "Mod zoomify requires yacl 3.0 or above\nCurrently, yacl is not installed";
         assert_eq!(kinds(&analyze(X1, "", "", t, None)), [Kind::Missing]);
@@ -469,7 +412,7 @@ mod tests {
     #[test]
     fn java_ram_driver_duplicate_mixin() {
         let f = analyze(X1, "", "", "java.lang.UnsupportedClassVersionError: x has been compiled by a more recent version, class file version 65.0", None);
-        assert_eq!((f[0].kind, f[0].title.as_str()), (Kind::Java, "Java 21 gerekiyor"));
+        assert_eq!((f[0].kind, f[0].args.as_slice()), (Kind::Java, ["21".to_string()].as_slice()));
         assert_eq!(kinds(&analyze(X1, "", "", "Error occurred during initialization of VM\nCould not reserve enough space for object heap", None)), [Kind::RamStart]);
         assert_eq!(kinds(&analyze(X1, "", "", "java.lang.OutOfMemoryError: Java heap space", None)), [Kind::RamHeap]);
         assert_eq!(kinds(&analyze(X1, "", "", "GLFW error 65542: WGL: The driver does not appear to support OpenGL", None)), [Kind::Driver]);
@@ -502,9 +445,9 @@ mod tests {
     #[test]
     fn unknown_has_description_or_exit_code() {
         let f = analyze(X1, "Description: Rendering screen\n", "", "", None);
-        assert_eq!((f[0].kind, f[0].detail.as_str()), (Kind::Unknown, "Çökme raporu: \"Rendering screen\"."));
+        assert_eq!((f[0].kind, f[0].args.as_slice()), (Kind::Unknown, ["Rendering screen".to_string(), "1".to_string()].as_slice()));
         let f = analyze(ExitFacts { code: Some(-1), jvm_crashed: false }, "", "", "", None);
-        assert_eq!(f[0].detail, "Çıkış kodu -1; bilinen bir neden bulunamadı.");
+        assert_eq!(f[0].args, ["", "-1"]);
         assert_eq!(kinds(&analyze(ExitFacts { code: Some(0), jvm_crashed: true }, "", "", "", None)), [Kind::Unknown]);
     }
 

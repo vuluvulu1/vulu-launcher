@@ -1105,14 +1105,20 @@ impl Worker {
         let Some(cancel) = self.take_instance_job(&folder, Msg::ContentGameRunning) else { return };
         let log = self.cf_log();
         let (mut done, mut names, mut errors) = (Vec::<u32>::new(), Vec::<String>::new(), Vec::<String>::new());
+        let mut manual_count = 0usize;
         for (project, file) in items {
             if cancel.is_cancelled() {
                 break;
             }
             match content::update(&self.net, &self.store(), &folder, project, file, &Job { cancel: &cancel, log: &*log }).await {
-                Ok((installed, _)) => {
-                    done.push(project);
+                // Elle indirilecek dosya çıktıysa mod güncellenmedi: "güncel" sayılmaz
+                Ok((installed, manual)) => {
                     names.extend(installed);
+                    if manual.is_empty() {
+                        done.push(project);
+                    } else {
+                        manual_count += 1;
+                    }
                 }
                 Err(_) if cancel.is_cancelled() => break,
                 Err(e) => errors.push(format!("{project}: {}", Self::cf_error(&e))),
@@ -1130,7 +1136,13 @@ impl Worker {
             }
             text.push_str(&e);
         }
-        if !text.is_empty() {
+        if manual_count > 0 {
+            if !text.is_empty() {
+                text.push_str(" · ");
+            }
+            text.push_str(&t(Msg::ContentUpdateManual).replace("{}", &manual_count.to_string()));
+            self.send(Update::ContentInstalled { text, manual: manual_count });
+        } else if !text.is_empty() {
             self.send(Update::ContentMsg { ok, text });
         }
         self.load_content(&folder).await;
@@ -2504,6 +2516,31 @@ mod tests {
         assert!(ups.iter().any(|u| matches!(u, Update::ContentInstalled { manual: 1, .. })), "{ups:?}");
         assert_eq!(w.store().get(&m.folder).unwrap().pending_manual.len(), 1);
         assert!(ups.iter().any(|u| matches!(u, Update::Instances(v) if v[0].pending_manual.len() == 1)));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn update_needing_manual_download_is_not_marked_done() {
+        let srv = serve_body_cf().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(srv.port, dir.path());
+        let m = w.store().create("Deneme", "1.21.1", "fabric", Some("0.16.9")).unwrap();
+        let mods = dir.path().join("instances").join(&m.folder).join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("eski.jar"), b"eski").unwrap();
+        let mut meta = w.store().get(&m.folder).unwrap();
+        meta.content.push(vulu_core::instances::InstalledContent {
+            source: Some("curseforge".into()),
+            project_id: "10".into(),
+            version_id: "99".into(),
+            title: "Mod".into(),
+            file: "mods/eski.jar".into(),
+            ..Default::default()
+        });
+        w.store().save(&meta).unwrap();
+        w.clone().handle(Cmd::UpdateMods { folder: m.folder.clone(), items: vec![(10, 100)] }).await;
+        let ups = updates(&got);
+        assert!(ups.iter().any(|u| matches!(u, Update::ModsChanged { done } if done.is_empty())), "{ups:?}");
+        assert!(ups.iter().any(|u| matches!(u, Update::ContentInstalled { manual: 1, text } if text.contains(&t(Msg::ContentUpdateManual).replace("{}", "1")))), "{ups:?}");
     }
 
     fn put_jar(dir: &std::path::Path, folder: &str, name: &str, json: &str) {

@@ -42,7 +42,7 @@ pub fn crash_event(dir: &Path, started: SystemTime, code: Option<i32>, tail: &Ve
     let output = tail.iter().map(String::as_str).collect::<Vec<_>>().join("\n");
     let owner = vulu_core::modscan::class_owner(dir);
     let findings = crash::analyze(ExitFacts { code, jvm_crashed: inputs.jvm_crashed }, &inputs.report, &inputs.log, &output, Some(&*owner));
-    (!findings.is_empty()).then_some(Event::Crash(CrashReport { report_name: inputs.report_name, findings }))
+    (!findings.is_empty()).then_some(Event::Crash(CrashReport { folder: dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), report_name: inputs.report_name, findings }))
 }
 
 impl Running {
@@ -123,7 +123,9 @@ impl Running {
             bail!("duman testi: oyun pencere açılmadan kapandı ({status})");
         }
         let info = ExitInfo::from_exit(status.code(), started);
-        if let Some(ev) = crash_event(&self.dir, self.started_at, info.code, &self.tail) {
+        // Dosya okuma ve jar taraması async yolda değil, ayrı iş parçacığında
+        let (dir, started_at, code, tail) = (self.dir.clone(), self.started_at, info.code, self.tail.clone());
+        if let Ok(Some(ev)) = tokio::task::spawn_blocking(move || crash_event(&dir, started_at, code, &tail)).await {
             (self.events)(ev);
         }
         (self.events)(Event::Exited(info));
@@ -143,6 +145,7 @@ mod tests {
         let Some(Event::Crash(c)) = crash_event(d.path(), t0, Some(1), &tail) else { panic!("bulgu yok") };
         assert_eq!(c.findings[0].mod_ids, ["yacl"]);
         assert!(c.report_name.is_none());
+        assert_eq!(c.folder, d.path().file_name().unwrap().to_string_lossy());
         assert!(crash_event(d.path(), t0, Some(0), &VecDeque::new()).is_none());
     }
 }

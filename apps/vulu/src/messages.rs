@@ -122,6 +122,7 @@ pub enum Msg {
     ContentUpdatesFound,
     ContentUpToDate,
     ContentUpdated,
+    ContentUpdateManual,
     ContentRolledBack,
     CreateNameRequired,
     CreateNeedMc,
@@ -221,6 +222,7 @@ pub const ALL: &[Msg] = &[
     Msg::ContentUpdatesFound,
     Msg::ContentUpToDate,
     Msg::ContentUpdated,
+    Msg::ContentUpdateManual,
     Msg::ContentRolledBack,
     Msg::CreateNameRequired,
     Msg::CreateNeedMc,
@@ -360,6 +362,7 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         Msg::ContentInstalled => ("Kuruldu: {}", "Installed: {}"),
         Msg::ContentUpdatesFound => ("{} güncelleme var", "{} updates available"),
         Msg::ContentUpToDate => ("Her şey güncel.", "Everything is up to date."),
+        Msg::ContentUpdateManual => ("{} mod elle indirilmeli", "{} mods must be downloaded manually"),
         Msg::ContentUpdated => ("{} güncellendi", "{} updated"),
         Msg::ContentRolledBack => ("{} eski sürüme döndü ({})", "{} rolled back to {}"),
         Msg::VerifyDone => (
@@ -383,6 +386,93 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
 }
 
 /// Geçerli dilde metin.
+fn fmt(s: &str, args: &[&str]) -> String {
+    let mut out = s.to_string();
+    for (i, a) in args.iter().enumerate() {
+        out = out.replace(&format!("{{{i}}}"), a);
+    }
+    out
+}
+
+/// Çökme bulgusunun (başlık, ayrıntı, çözüm) metni arayüz dilinde.
+pub fn crash_text(f: &vulu_core::crash::Finding) -> (String, String, String) {
+    crash_text_in(f, lang())
+}
+
+pub fn crash_text_in(f: &vulu_core::crash::Finding, l: Lang) -> (String, String, String) {
+    use vulu_core::crash::Kind;
+    let p = |tr: &str, en: &str| if l == Lang::En { en.to_string() } else { tr.to_string() };
+    let a = |i: usize| f.args.get(i).map(String::as_str).unwrap_or("");
+    let ids = f.mod_ids.join(", ");
+    match f.kind {
+        Kind::Missing => {
+            let by = p("{0} (isteyen: {1})", "{0} (needed by: {1})");
+            let detail = f.args.chunks(2).map(|c| fmt(&by, &[&c[0], c.get(1).map_or("", String::as_str)])).collect::<Vec<_>>().join("; ");
+            (p("Eksik mod", "Missing mod"), detail, p("Eksik modu kurup oyunu yeniden başlat.", "Install the missing mod and start the game again."))
+        }
+        Kind::Mismatch => (
+            p("Bir modun sürümü uymuyor", "A mod version does not match"),
+            fmt(&p("{0}, {1} için {2} istiyor; kurulu olan {3}.", "{0} wants {1} {2}; installed is {3}."), &[a(0), a(1), a(2), a(3)]),
+            fmt(&p("{1} modunu uygun sürüme güncelle ya da {0} modunun başka bir sürümünü dene.", "Update {1} to a matching version or try another version of {0}."), &[a(0), a(1)]),
+        ),
+        Kind::Java => (
+            fmt(&p("Java {0} gerekiyor", "Java {0} is required"), &[a(0)]),
+            fmt(&p("Bir dosya Java {0} ile derlenmiş, ama oyun daha eski bir Java ile açıldı.", "A file was built for Java {0}, but the game started with an older Java."), &[a(0)]),
+            p("Ayarlar → Oyun → Java'yı \"Otomatik\" yap.", "Settings → Game → set Java to \"Automatic\"."),
+        ),
+        Kind::RamStart => (
+            p("Bilgisayarda yeterli boş bellek yok", "Not enough free memory on this computer"),
+            p("Java, ayrılan RAM'i işletim sisteminden alamadı.", "Java could not get the allocated RAM from the operating system."),
+            p("Diğer programları kapat ya da Oyna'daki RAM ayarını düşür.", "Close other programs or lower the RAM setting."),
+        ),
+        Kind::RamHeap => (
+            p("Oyunun belleği doldu", "The game ran out of memory"),
+            p("Oyun sırasında ayrılan RAM yetmedi (çok mod ya da yüksek görüş mesafesi).", "The allocated RAM was not enough (many mods or a high render distance)."),
+            p("Oyna'daki RAM ayarını artır ya da oyunda görüş mesafesini düşür.", "Raise the RAM setting or lower the render distance in game."),
+        ),
+        Kind::Mixin => (
+            if ids.is_empty() { p("Modlar arasında uyumsuzluk (Mixin hatası)", "Incompatibility between mods (Mixin error)") } else { fmt(&p("{0} bu sürümle uyumsuz", "{0} is not compatible with this version"), &[&ids]) },
+            p(
+                "Mod, Minecraft'ın ya da yükleyicinin kodunu değiştiremedi. Genelde modun bu Minecraft/yükleyici sürümüne uymadığını gösterir.",
+                "The mod could not patch Minecraft or the loader. Usually the mod does not fit this Minecraft/loader version.",
+            ),
+            p("Modun daha yeni (gerekirse beta) bir sürümünü kur ya da modu geçici olarak kapat.", "Install a newer (or beta) version of the mod, or disable it for now."),
+        ),
+        Kind::ModError => (
+            fmt(&p("{0} modu çöktü", "The {0} mod crashed"), &[&ids]),
+            p(
+                "Çökme bu modun kodunda başladı. Genelde modun bir hatasıdır ya da başka bir modla/sürümle uyuşmazlıktır.",
+                "The crash started in this mod's code. Usually a bug in the mod or a conflict with another mod/version.",
+            ),
+            p("Modu güncelle; düzelmezse geçici olarak kapatıp dene.", "Update the mod; if that does not help, disable it and try again."),
+        ),
+        Kind::Duplicate => (
+            p("Aynı mod iki kez kurulu", "The same mod is installed twice"),
+            if ids.is_empty() { p("mods klasöründe aynı modun iki dosyası var.", "The mods folder has two files of the same mod.") } else { fmt(&p("Mod: {0}", "Mod: {0}"), &[&ids]) },
+            p("İçerik'ten eski sürümü sil.", "Delete the older version in Content."),
+        ),
+        Kind::Driver => (
+            p("Ekran kartı sürücüsü sorunu", "Graphics driver problem"),
+            p("Çökme ekran kartı sürücüsünün içinde oldu ya da sürücü OpenGL'i desteklemiyor.", "The crash happened inside the graphics driver, or the driver does not support OpenGL."),
+            p(
+                "Ekran kartı sürücünü (NVIDIA, AMD ya da Intel) güncelle. Shader kullanıyorsan geçici olarak kapat.",
+                "Update your graphics driver (NVIDIA, AMD or Intel). If you use shaders, turn them off for now.",
+            ),
+        ),
+        Kind::Unknown => (
+            p("Oyun beklenmedik şekilde kapandı", "The game closed unexpectedly"),
+            if !a(0).is_empty() {
+                fmt(&p("Çökme raporu: \"{0}\".", "Crash report: \"{0}\"."), &[a(0)])
+            } else if !a(1).is_empty() {
+                fmt(&p("Çıkış kodu {0}; bilinen bir neden bulunamadı.", "Exit code {0}; no known cause was found."), &[a(1)])
+            } else {
+                p("Bilinen bir neden bulunamadı.", "No known cause was found.")
+            },
+            p("Çökme raporunu aç; son eklediğin modu kapatıp tekrar dene.", "Open the crash report; disable the mod you added last and try again."),
+        ),
+    }
+}
+
 pub fn t(key: Msg) -> &'static str {
     text(key, lang())
 }
@@ -390,6 +480,19 @@ pub fn t(key: Msg) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crash_text_follows_language_and_keeps_turkish_wording() {
+        use vulu_core::crash::{Finding, Kind};
+        let java = Finding { kind: Kind::Java, mod_ids: vec![], args: vec!["21".into()] };
+        assert_eq!(crash_text_in(&java, Lang::Tr).0, "Java 21 gerekiyor");
+        assert_eq!(crash_text_in(&java, Lang::En).0, "Java 21 is required");
+        let missing = Finding { kind: Kind::Missing, mod_ids: vec!["yacl".into()], args: vec!["yacl".into(), "zoomify".into()] };
+        assert_eq!(crash_text_in(&missing, Lang::Tr).1, "yacl (isteyen: zoomify)");
+        assert_eq!(crash_text_in(&missing, Lang::En).1, "yacl (needed by: zoomify)");
+        let err = Finding { kind: Kind::ModError, mod_ids: vec!["coolmod".into()], args: vec![] };
+        assert_eq!(crash_text_in(&err, Lang::En).0, "The coolmod mod crashed");
+    }
 
     #[test]
     fn every_msg_has_both_languages() {

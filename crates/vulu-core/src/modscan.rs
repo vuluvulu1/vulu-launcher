@@ -103,36 +103,43 @@ pub fn missing_dependencies(instance_dir: &Path, loader: &str) -> Vec<Missing> {
 
 type OwnerFn = dyn Fn(&str) -> Option<String>;
 
-/// Sınıfı (com.ornek.mod.Sinif) içeren modun asıl kimliği; gömülü jar'lara da bakar. Taramayı ilk soruda yapar.
-pub fn class_owner(instance_dir: &Path) -> Box<OwnerFn> {
-    let dir = instance_dir.to_path_buf();
-    let mods: OnceCell<Vec<ModInfo>> = OnceCell::new();
-    Box::new(move |class| {
-        let mods = mods.get_or_init(|| scan(&dir, "").mods);
-        let base = class.split('$').next().unwrap_or(class);
-        let entry = format!("{}.class", base.replace('.', "/"));
-        for m in mods {
-            let Ok(f) = std::fs::File::open(dir.join("mods").join(&m.file)) else { continue };
-            let Ok(mut zip) = ZipArchive::new(f) else { continue };
-            if zip.by_name(&entry).is_ok() || nested_has(&mut zip, &entry) {
-                return m.primary_ids.first().or(m.ids.first()).cloned();
+/// Sınıf yolu (`com/ornek/Sinif.class`) → onu taşıyan modun asıl kimliği; jar'ların ve gömülü jar'ların giriş adları bir kez
+/// okunur. Aynı sınıf birden çok jar'da varsa ilk jar kazanır.
+pub fn class_index(instance_dir: &Path) -> std::collections::HashMap<String, String> {
+    let mut idx = std::collections::HashMap::new();
+    for m in scan(instance_dir, "").mods {
+        let Some(owner) = m.primary_ids.first().or(m.ids.first()).cloned() else { continue };
+        let Ok(f) = std::fs::File::open(instance_dir.join("mods").join(&m.file)) else { continue };
+        let Ok(mut zip) = ZipArchive::new(f) else { continue };
+        add_classes(&mut idx, &zip, &owner);
+        let nested: Vec<String> = zip.file_names().flatten().map(|n| n.to_string()).filter(|n| n.to_ascii_lowercase().ends_with(".jar")).collect();
+        for n in nested {
+            let Some(bytes) = read_entry(&mut zip, &n, NESTED_MAX) else { continue };
+            if let Ok(inner) = ZipArchive::new(Cursor::new(bytes)) {
+                add_classes(&mut idx, &inner, &owner);
             }
         }
-        None
-    })
+    }
+    idx
 }
 
-fn nested_has<R: Read + Seek>(zip: &mut ZipArchive<R>, entry: &str) -> bool {
-    let names: Vec<String> = zip.file_names().flatten().map(|n| n.to_string()).filter(|n| n.to_ascii_lowercase().ends_with(".jar")).collect();
-    for n in names {
-        let Some(bytes) = read_entry(zip, &n, NESTED_MAX) else { continue };
-        if let Ok(mut inner) = ZipArchive::new(Cursor::new(bytes))
-            && inner.by_name(entry).is_ok()
-        {
-            return true;
+fn add_classes<R: Read + Seek>(idx: &mut std::collections::HashMap<String, String>, zip: &ZipArchive<R>, owner: &str) {
+    for n in zip.file_names().flatten() {
+        if n.ends_with(".class") && !idx.contains_key(&*n) {
+            idx.insert(n.to_string(), owner.to_string());
         }
     }
-    false
+}
+
+/// Sınıfı (com.ornek.mod.Sinif) içeren modun asıl kimliği; dizin ilk soruda bir kez kurulur.
+pub fn class_owner(instance_dir: &Path) -> Box<OwnerFn> {
+    let dir = instance_dir.to_path_buf();
+    let index: OnceCell<std::collections::HashMap<String, String>> = OnceCell::new();
+    Box::new(move |class| {
+        let idx = index.get_or_init(|| class_index(&dir));
+        let base = class.split('$').next().unwrap_or(class);
+        idx.get(&format!("{}.class", base.replace('.', "/"))).cloned()
+    })
 }
 
 fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, max: u64) -> Option<Vec<u8>> {
@@ -170,6 +177,10 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>, label: &str, loader: &str, 
             "fabric.mod.json" => parse_fabric(&t, &mut ids, &mut requires, &mut name, &mut client_only),
             "quilt.mod.json" => parse_quilt(&t, &mut ids, &mut requires, &mut name, &mut client_only),
             _ => parse_toml(&t, &mut ids, &mut requires, &mut name),
+        }
+        // Forge ailesi instance'ında (ör. Sinytra Connector) fabric/quilt tanımı yalnız kimlik verir; bağımlılığı istenmez
+        if matches!(loader, "forge" | "neoforge") && (meta == "fabric.mod.json" || meta == "quilt.mod.json") {
+            requires.clear();
         }
         parsed = true;
         break;
@@ -483,6 +494,15 @@ mod tests {
     }
 
     #[test]
+    fn fabric_jar_on_forge_family_instance_gives_ids_but_never_requirements() {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), "c.jar", &jar(&[("fabric.mod.json", br#"{"id":"c","depends":{"fabric-api":"*","fabricloader":"*"}}"#)]));
+        assert!(missing_ids(d.path(), "neoforge").is_empty());
+        assert!(missing_ids(d.path(), "forge").is_empty());
+        assert_eq!(missing_ids(d.path(), "fabric"), ["fabric-api"], "fabric instance'ında yine istenir");
+    }
+
+    #[test]
     fn quilt_depends_skip_optional() {
         let d = tempfile::tempdir().unwrap();
         let q = br#"{"quilt_loader":{"id":"q","metadata":{"name":"Q"},"depends":["lib1",{"id":"lib2"},{"id":"lib3","optional":true},{"id":"minecraft"}]}}"#;
@@ -536,6 +556,20 @@ mod tests {
         let owner = class_owner(d.path());
         assert_eq!(owner("com.erik.quests.Screen$1").as_deref(), Some("quests"));
         assert_eq!(owner("com.baska.X"), None);
+    }
+
+    #[test]
+    fn class_index_covers_jar_and_nested_jar_entries_once() {
+        let d = tempfile::tempdir().unwrap();
+        let inner = jar(&[("fabric.mod.json", br#"{"id":"lib"}"#), ("com/lib/Util.class", b"x")]);
+        put(d.path(), "a.jar", &jar(&[("fabric.mod.json", br#"{"id":"a"}"#), ("com/a/Main.class", b"x"), ("META-INF/jars/lib.jar", &inner)]));
+        put(d.path(), "b.jar", &jar(&[("fabric.mod.json", br#"{"id":"b"}"#), ("com/b/Main.class", b"x"), ("com/a/Main.class", b"y")]));
+        let idx = class_index(d.path());
+        assert_eq!(idx.get("com/a/Main.class").map(String::as_str), Some("a"), "ilk jar kazanır");
+        assert_eq!(idx.get("com/lib/Util.class").map(String::as_str), Some("a"), "gömülü kütüphane taşıyan modun kimliği");
+        assert_eq!(idx.get("com/b/Main.class").map(String::as_str), Some("b"));
+        let owner = class_owner(d.path());
+        assert_eq!(owner("com.lib.Util$Inner").as_deref(), Some("a"));
     }
 
     #[test]
