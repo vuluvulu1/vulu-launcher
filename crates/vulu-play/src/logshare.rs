@@ -22,7 +22,7 @@ static TOKEN: LazyLock<Regex> =
 pub fn redact(text: &str, users: &[String]) -> String {
     let mut text = text.to_string();
     for user in users.iter().filter(|u| u.chars().count() >= 2) {
-        let re = Regex::new(&format!(r#"(?im)([\\/](?:Users|home)[\\/]){}([\\/"' ,;:=)\]]|$)"#, regex::escape(user))).unwrap();
+        let re = Regex::new(&format!(r"(?imR)([\\/](?:Users|home)[\\/]){}([^\w~.-]|$)", regex::escape(user))).unwrap();
         text = re.replace_all(&text, "${1}<kullanıcı>${2}").into_owned();
     }
     TOKEN.replace_all(&text, "${1}<gizlendi>").into_owned()
@@ -131,6 +131,8 @@ mod tests {
             redact(tail, &["ali".to_string(), "ALIVEL~1".to_string()]),
             "user.home=/home/<kullanıcı>\n\"C:\\Users\\<kullanıcı>\" C:\\Users\\<kullanıcı>, /Users/<kullanıcı>/x"
         );
+        // Windows günlüğü CRLF; ad satır sonunda ya da sekmeden önce
+        assert_eq!(redact("home=C:\\Users\\Ali\r\nx\t/home/ali\tz", &ali), "home=C:\\Users\\<kullanıcı>\r\nx\t/home/<kullanıcı>\tz");
     }
 
     #[test]
