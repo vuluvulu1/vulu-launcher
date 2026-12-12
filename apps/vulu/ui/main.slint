@@ -175,6 +175,10 @@ export component MainWindow inherits Window {
     in property <string> ann-author;
     in property <string> ann-date;
     in property <string> console-text;
+    in property <int> share-state;
+    in property <string> share-text;
+    callback share-log-ask();
+    callback share-log(bool);
     in property <string> verify-msg;
     in property <bool> verify-ok;
     callback verify-instance();
@@ -345,7 +349,12 @@ export component MainWindow inherits Window {
     Modal { open: root.modal == 5; title: @tr("Duyuru"); card-height: root.ann-text == "" ? 160px : 320px; close => { root.close-modal(); }
         AnnounceBody { text: root.ann-text; author: root.ann-author; date: root.ann-date; } }
     Modal { open: root.modal == 6; title: @tr("Konsol"); card-width: 660px; card-height: 390px; close => { root.close-modal(); }
-        ConsoleBody { text: root.console-text; open: root.modal == 6; open-logs => { root.open-logs(); } } }
+        ConsoleBody {
+            text: root.console-text; open: root.modal == 6; open-logs => { root.open-logs(); }
+            share-state: root.share-state; share-text: root.share-text;
+            share-ask => { root.share-log-ask(); }
+            share(y) => { root.share-log(y); }
+        } }
     Modal { open: root.modal == 12; title: @tr("Bakım"); card-width: 600px; card-height: 380px; close => { root.close-modal(); }
         CareBody {
             vertical-stretch: 1;

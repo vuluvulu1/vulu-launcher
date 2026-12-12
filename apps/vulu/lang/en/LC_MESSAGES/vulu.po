@@ -534,3 +534,21 @@ msgstr "Online only"
 
 msgid "Gizli"
 msgstr "Hidden"
+
+msgid "Günlük mclo.gs'ye yüklensin mi? Kullanıcı adın ve oturum anahtarların gizlenir; bağlantıyı alan herkes görebilir."
+msgstr "Upload the log to mclo.gs? Your username and session keys are hidden; anyone with the link can see it."
+
+msgid "Yükle"
+msgstr "Upload"
+
+msgid "Günlük yükleniyor…"
+msgstr "Uploading log…"
+
+msgid "Günlük bağlantısı"
+msgstr "Log link"
+
+msgid "Panoya kopyalandı ✓"
+msgstr "Copied to clipboard ✓"
+
+msgid "Günlüğü paylaş"
+msgstr "Share log"

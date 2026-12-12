@@ -1,6 +1,7 @@
 //! vulu-play — instance'ı açma akışı (CLI ve pencere ortak): elle indirme denetimi, skin oturumu, Java/yükleyici/dosya
 //! hazırlığı, komut satırı ve oyun süreci. Çıktı `Event` olarak bildirilir; bu crate ekrana bir şey yazmaz.
 
+pub mod logshare;
 mod prepare;
 mod run;
 

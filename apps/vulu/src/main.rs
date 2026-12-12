@@ -624,6 +624,19 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             act(&|h| h.on_modal(m))
         });
     }
+    {
+        let act = act.clone();
+        ui.on_share_log_ask(move || {
+            act(&|h| {
+                h.on_share_log_ask();
+                None
+            })
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_share_log(move |y| act(&|h| h.on_share_log(y)));
+    }
     // Topluluk ve sunucular
     {
         let act = act.clone();

@@ -12,6 +12,9 @@ vulu-launch.workspace = true
 vulu-auth.workspace = true
 tokio.workspace = true
 anyhow.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+bytes.workspace = true
 
 [dev-dependencies]
 vulu-net = { workspace = true, features = ["test-server"] }

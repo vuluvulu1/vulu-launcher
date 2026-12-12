@@ -104,6 +104,8 @@ pub enum Cmd {
     LoadServers,
     LoadChat { id: String, from: ChatFrom },
     SendChat { id: String, text: String },
+    /// Instance'ın latest.log'unu mclo.gs'ye yükle (kullanıcı onayladı).
+    ShareLog(String),
 }
 
 /// Kendini güncelleme bağlamı; yalnız kurulu (Portable olmayan) çalışmada vardır.
@@ -563,6 +565,12 @@ impl Worker {
                 }
             }
             Cmd::OpenLogs => open_url(&self.paths.logs().display().to_string()),
+            Cmd::ShareLog(folder) => {
+                let log = self.store().path_of(&folder).join("logs").join("latest.log");
+                let user = vulu_play::logshare::os_user();
+                let r = vulu_play::logshare::share(&self.net, &log, vulu_play::logshare::ENDPOINT, &user).await;
+                self.send(Update::LogShared(r));
+            }
             Cmd::Reconnect => self.clone().startup().await,
             Cmd::CheckUpdate => self.check_update().await,
             Cmd::CheckUpdateNow => self.check_update_now().await,

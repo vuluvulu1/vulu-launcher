@@ -381,6 +381,15 @@ pub fn render(ui: &MainWindow, h: &Home) {
         }
     });
     crate::community::render(ui, h);
+    let (share_state, share_text) = match &h.log_share {
+        crate::state::LogShare::Idle => (0, String::new()),
+        crate::state::LogShare::Confirm => (1, String::new()),
+        crate::state::LogShare::Busy => (2, String::new()),
+        crate::state::LogShare::Done(u) => (3, u.clone()),
+        crate::state::LogShare::Failed(e) => (4, e.clone()),
+    };
+    ui.set_share_text(share_text.into());
+    ui.set_share_state(share_state);
     let modal = h.modal as i32;
     if ui.get_modal() != modal {
         ui.set_modal(modal);

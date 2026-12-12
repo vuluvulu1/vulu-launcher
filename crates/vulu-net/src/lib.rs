@@ -74,6 +74,9 @@ impl Request {
     pub fn put_bytes(url: &str, body: bytes::Bytes, content_type: &'static str) -> Self {
         Self { method: reqwest::Method::PUT, url: url.into(), json: None, body: Some((body, content_type)) }
     }
+    pub fn post_bytes(url: &str, body: bytes::Bytes, content_type: &'static str) -> Self {
+        Self { method: reqwest::Method::POST, url: url.into(), json: None, body: Some((body, content_type)) }
+    }
     pub fn delete(url: &str) -> Self {
         Self { method: reqwest::Method::DELETE, url: url.into(), json: None, body: None }
     }

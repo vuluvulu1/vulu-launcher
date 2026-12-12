@@ -1,12 +1,24 @@
 import { Theme } from "theme.slint";
-import { GhostButton } from "widgets.slint";
+import { GhostButton, PrimaryButton } from "widgets.slint";
 
 /// Oyun çıktısının son 2000 satırı; Kopyala ve günlük klasörü.
 export component ConsoleBody inherits VerticalLayout {
     in property <string> text;
     in property <bool> open;
     callback open-logs();
+    /// Günlük paylaşımı: 0 yok, 1 onay, 2 yükleniyor, 3 bağlantı hazır, 4 hata
+    in property <int> share-state;
+    /// bağlantı ya da hata
+    in property <string> share-text;
+    callback share-ask();
+    callback share(bool);
     property <bool> copied;
+    property <bool> link-copied;
+    // bağlantı gelince panoya kopyalanır
+    changed share-state => {
+        root.link-copied = false;
+        if (root.share-state == 3) { link.select-all(); link.copy(); link.clear-selection(); root.link-copied = true; }
+    }
     spacing: 8px;
     // açılınca en alta kaydır; kapanınca "Kopyalandı" sıfırlanır
     changed open => {
@@ -27,8 +39,28 @@ export component ConsoleBody inherits VerticalLayout {
             }
         }
     }
+    if root.share-state == 1: HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: @tr("Günlük mclo.gs'ye yüklensin mi? Kullanıcı adın ve oturum anahtarların gizlenir; bağlantıyı alan herkes görebilir.");
+            color: Theme.ink; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center;
+        }
+        PrimaryButton { text: @tr("Yükle"); width: 80px; clicked => { root.share(true); } }
+        GhostButton { text: @tr("Vazgeç"); clicked => { root.share(false); } }
+    }
+    if root.share-state == 2: Text { text: @tr("Günlük yükleniyor…"); color: Theme.muted; font-size: 12px; }
+    if root.share-state == 4: Text { text: root.share-text; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 8px; visible: root.share-state == 3; height: root.share-state == 3 ? 20px : 0px;
+        link := TextInput {
+            text: root.share-text; read-only: true; single-line: true; color: Theme.accent; font-size: 12px;
+            horizontal-stretch: 1; accessible-label: @tr("Günlük bağlantısı");
+        }
+        Text { text: root.link-copied ? @tr("Panoya kopyalandı ✓") : ""; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+    }
     HorizontalLayout {
         spacing: 8px; alignment: end;
+        GhostButton { text: @tr("Günlüğü paylaş"); enabled: root.share-state != 2; clicked => { root.share-ask(); } }
         GhostButton { text: @tr("Günlük klasörü"); clicked => { root.open-logs(); } }
         GhostButton {
             text: root.copied ? @tr("Kopyalandı ✓") : @tr("Kopyala"); enabled: root.text != "";

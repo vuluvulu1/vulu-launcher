@@ -570,6 +570,8 @@ pub enum Update {
     CfContentResults { key: CfContentKey, result: Result<(Vec<CfRow>, u32), String> },
     /// Topluluk / sunucular / sohbet cevapları.
     Community(crate::community::CommunityUpdate),
+    /// Günlük paylaşımı: bağlantı ya da hata metni.
+    LogShared(Result<String, String>),
 }
 
 /// Oyun çıktısının son satırları.
@@ -657,6 +659,19 @@ pub struct Home {
     pub community: crate::community::CommunityState,
     /// Katıl'dan gelen oyna akışı: oyun açılınca bağlanılacak sunucu (güncelleme sorusu arada kalabilir).
     pub join_server: Option<String>,
+    pub log_share: LogShare,
+}
+
+/// Konsoldaki "Günlüğü paylaş" akışı.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum LogShare {
+    #[default]
+    Idle,
+    /// Yükleme onayı bekleniyor.
+    Confirm,
+    Busy,
+    Done(String),
+    Failed(String),
 }
 
 /// Onay bekleyen yedek eylemi (iki adımlı düğme).
@@ -708,6 +723,7 @@ impl Default for Home {
             verify_msg: None,
             community: Default::default(),
             join_server: None,
+            log_share: LogShare::Idle,
         }
     }
 }
@@ -941,6 +957,31 @@ impl Home {
         self.current().map(|c| Cmd::OpenBackups { folder: c.folder.clone() })
     }
 
+    /// "Günlüğü paylaş": önce onay.
+    pub fn on_share_log_ask(&mut self) {
+        if self.log_share != LogShare::Busy && self.current().is_some() {
+            self.log_share = LogShare::Confirm;
+        }
+    }
+
+    /// Onay cevabı: evet → yükle (çevrimiçiyken).
+    pub fn on_share_log(&mut self, yes: bool) -> Option<Cmd> {
+        if self.log_share != LogShare::Confirm {
+            return None;
+        }
+        if !yes {
+            self.log_share = LogShare::Idle;
+            return None;
+        }
+        if !self.online {
+            self.log_share = LogShare::Failed(t(Msg::ShareOffline).into());
+            return None;
+        }
+        let folder = self.current()?.folder.clone();
+        self.log_share = LogShare::Busy;
+        Some(Cmd::ShareLog(folder))
+    }
+
     /// Katman açıldı/kapandı: açılan katmanın verisini ister.
     pub fn on_modal(&mut self, m: Modal) -> Option<Cmd> {
         if self.modal == Modal::Servers && m != Modal::Servers {
@@ -948,6 +989,9 @@ impl Home {
         }
         self.modal = m;
         self.backup_confirm = None;
+        if m == Modal::Console && self.log_share != LogShare::Busy {
+            self.log_share = LogShare::Idle;
+        }
         match m {
             Modal::Community => self.on_community_open(),
             Modal::Servers => self.on_servers_open(),
@@ -1518,6 +1562,12 @@ impl Home {
     pub fn apply(&mut self, u: Update) {
         match u {
             Update::Community(c) => self.apply_community(c),
+            Update::LogShared(r) => {
+                self.log_share = match r {
+                    Ok(url) => LogShare::Done(url),
+                    Err(e) => LogShare::Failed(e),
+                }
+            }
             Update::UpdateAvailable { version, notes } => {
                 // indirme sürerken ya da aynı sürüm için durum bozulmaz
                 if !self.update_applying() && self.update.as_ref().is_none_or(|o| o.version != version) {

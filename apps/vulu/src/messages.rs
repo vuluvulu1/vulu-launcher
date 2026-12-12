@@ -142,6 +142,7 @@ pub enum Msg {
     ChatTooLong,
     ChatJoined,
     ChatLeft,
+    ShareOffline,
 }
 
 #[cfg(test)]
@@ -254,6 +255,7 @@ pub const ALL: &[Msg] = &[
     Msg::ChatTooLong,
     Msg::ChatJoined,
     Msg::ChatLeft,
+    Msg::ShareOffline,
 ];
 
 pub fn text(key: Msg, lang: Lang) -> &'static str {
@@ -412,6 +414,7 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         Msg::ChatTooLong => ("Mesaj en çok 200 karakter olabilir.", "Messages can be at most 200 characters."),
         Msg::ChatJoined => ("{} oyuna girdi", "{} joined the game"),
         Msg::ChatLeft => ("{} oyundan çıktı", "{} left the game"),
+        Msg::ShareOffline => ("Çevrimdışıyken günlük paylaşılamaz.", "Logs can't be shared while offline."),
         Msg::PickModpack => ("CurseForge modpack zip'i seç", "Choose a CurseForge modpack zip"),
         Msg::IssueNotAbsolute => ("Tam bir klasör yolu yaz (ör. /home/ali/vulu)", "Enter a full folder path (e.g. /home/ali/vulu)"),
     };

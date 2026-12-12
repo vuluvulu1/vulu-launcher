@@ -6527,6 +6527,9 @@ name = "vulu-play"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "bytes",
+ "regex",
+ "serde_json",
  "tempfile",
  "tokio",
  "vulu-auth",
