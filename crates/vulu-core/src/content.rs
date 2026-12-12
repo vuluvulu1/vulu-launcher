@@ -298,17 +298,30 @@ pub fn add_local(store: &InstanceStore, folder: &str, path: &Path, tab: Kind) ->
     item_of(store, folder, &base)
 }
 
-/// Klasörde (açık ya da kapalı) bağımlılığa denk bir dosya: sha1 aynı ya da ad proje slug'ıyla başlıyor. Dosya adı döner.
-fn untracked_copy(dir: &Path, kind: Kind, slug: &str, sha1: Option<&str>) -> Option<String> {
+/// `slug` sonrası kalan metin sürüm gibi mi: rakam, v+rakam, mc+rakam; ya da önce bir yükleyici adı.
+fn version_like(rest: &str) -> bool {
+    let rest = rest.trim_start_matches(['-', '_', '+']);
+    let starts = |r: &str| r.starts_with(|c: char| c.is_ascii_digit()) || ["v", "mc"].iter().any(|p| r.strip_prefix(p).is_some_and(|x| x.starts_with(|c: char| c.is_ascii_digit())));
+    if starts(rest) {
+        return true;
+    }
+    ["neoforge", "fabric", "forge", "quilt"].iter().any(|l| rest.strip_prefix(l).is_some_and(|x| x.starts_with(['-', '_', '+']) && starts(x.trim_start_matches(['-', '_', '+']))))
+}
+
+/// Klasörde (açık ya da kapalı) bağımlılığa denk, hiçbir kayıtta ve paket listesinde olmayan dosya: sha1 aynı ya da ad
+/// `<slug>` / `<slug>-<sürüm>` / `<slug>-<yükleyici>-<sürüm>` biçiminde. `sodium-extra` gibi başka modlar eşleşmez.
+fn untracked_copy(dir: &Path, meta: &InstanceMeta, kind: Kind, slug: &str, sha1: Option<&str>) -> Option<String> {
     let slug = slug.trim().to_ascii_lowercase();
     for e in std::fs::read_dir(dir.join(kind.folder())).ok()?.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        let lower = name.to_ascii_lowercase();
-        let stem = lower.strip_suffix(DISABLED).unwrap_or(&lower);
-        if !stem.ends_with(".jar") && !stem.ends_with(".zip") {
+        let base = format!("{}/{}", kind.folder(), name.strip_suffix(DISABLED).unwrap_or(&name));
+        let tracked = meta.content.iter().any(|c| same(&base_of(&c.file), &base)) || meta.pack_files.as_ref().is_some_and(|p| p.iter().any(|f| same(&base_of(f), &base)));
+        if tracked {
             continue;
         }
-        let by_name = !slug.is_empty() && stem.strip_prefix(slug.as_str()).is_some_and(|r| r.starts_with(['-', '_', '+', '.']));
+        let lower = base.to_ascii_lowercase();
+        let Some(stem) = lower.rsplit('/').next().and_then(|n| n.strip_suffix(".jar").or_else(|| n.strip_suffix(".zip"))) else { continue };
+        let by_name = !slug.is_empty() && stem.strip_prefix(slug.as_str()).is_some_and(|r| r.is_empty() || version_like(r));
         let by_hash = sha1.is_some_and(|w| file_sha1(&e.path()).is_ok_and(|h| h.eq_ignore_ascii_case(w)));
         if by_name || by_hash {
             return Some(name);
@@ -427,7 +440,7 @@ pub(crate) async fn install_cf_in(
         // Elle konmuş (kayıtsız) eşdeğer dosya varsa bağımlılığın ikinci kopyası kurulmaz
         if is_dep
             && previous.is_none()
-            && let Some(found) = untracked_copy(&dir, kind, &project.slug, file.sha1().as_deref())
+            && let Some(found) = untracked_copy(&dir, &meta, kind, &project.slug, file.sha1().as_deref())
         {
             (job.log)(&format!("{}: {found} zaten var, bağımlılık atlandı.", project.name));
             continue;
@@ -1124,6 +1137,42 @@ mod tests {
             assert!(!names.iter().any(|n| n.starts_with("fabric-api-1")), "{names:?}");
             assert_eq!(blob_hits(&srv), 1, "{existing}");
         }
+    }
+
+    /// slug `slug` olan bağımlılık için mods/ içinde `existing` varken bağımlılık kuruldu mu?
+    async fn dep_installed_with(existing: &str, slug: &str, tracked: bool) -> bool {
+        let mut cf = Cf::default();
+        cf.project(10, 6);
+        cf.project(20, 6);
+        cf.slug(20, slug);
+        cf.simple(10, 100, "ana.jar", b"ana", &[(20, 3)]);
+        cf.simple(20, 200, "dep-yeni.jar", b"dep", &[]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        e.put(&m.folder, &format!("mods/{existing}"), b"baska");
+        if tracked {
+            let mut meta = e.store.get(&m.folder).unwrap();
+            meta.content.push(InstalledContent { source: Some("curseforge".into()), project_id: "99".into(), title: "Diger".into(), file: format!("mods/{existing}"), ..Default::default() });
+            e.store.save(&meta).unwrap();
+        }
+        let (installed, _) = run(&e, &srv, &m.folder, 10, None).await.unwrap();
+        installed.contains(&"Proje 20".to_string())
+    }
+
+    #[tokio::test]
+    async fn slug_prefix_does_not_hide_a_different_mod() {
+        // sodium-extra, sodium bağımlılığının yerini tutmaz (kayıtlı da kayıtsız da)
+        assert!(dep_installed_with("sodium-extra-1.0.jar", "sodium", true).await);
+        assert!(dep_installed_with("sodium-extra-1.0.jar", "sodium", false).await);
+        assert!(dep_installed_with("fabric-api-extras-1.0.jar", "fabric-api", false).await);
+        // gerçek sürüm adları eşleşir
+        assert!(!dep_installed_with("sodium-fabric-0.5.8+mc1.20.1.jar", "sodium", false).await);
+        assert!(!dep_installed_with("fabric-api-0.92.0+1.20.1.jar", "fabric-api", false).await);
+        assert!(!dep_installed_with("sodium-0.5.8.jar.disabled", "sodium", false).await);
+        assert!(!dep_installed_with("sodium.jar", "sodium", false).await);
+        // kayıtlı dosya (başka projeye ait) sayılmaz: sürüm adına benzese de
+        assert!(dep_installed_with("sodium-0.5.8.jar", "sodium", true).await);
     }
 
     #[tokio::test]
