@@ -8,6 +8,9 @@ export struct ContentRowView {
     enabled: bool,
     locked: bool,
     confirm: bool,
+    /// "1.0 → 1.1"; güncelleme yoksa boş.
+    update: string,
+    can-rollback: bool,
 }
 
 /// İçerik katmanının görünümü (Rust `ui::render` doldurur).
@@ -24,6 +27,8 @@ export struct ContentView {
     can-change: bool,
     cf-enabled: bool,
     cf-open: bool,
+    checking: bool,
+    has-stable-updates: bool,
 }
 
 /// Instance içeriği: sekmeler, aç-kapat, sil, CurseForge'dan ve bilgisayardan ekle. İşlevsel, görünüş sonraki aşamada.
@@ -45,6 +50,10 @@ export component ContentBody inherits VerticalLayout {
     callback cf-page(int);
     callback cf-install(int);
     callback cancel-job();
+    callback check-updates();
+    callback update(int);
+    callback update-all();
+    callback rollback(int);
     spacing: 6px;
 
     HorizontalLayout {
@@ -58,6 +67,12 @@ export component ContentBody inherits VerticalLayout {
         }
         if root.v.editable && !root.v.cf-open: GhostButton {
             text: @tr("Bilgisayardan ekle"); enabled: root.v.can-change; clicked => { root.add-local(); }
+        }
+        if root.v.editable && !root.v.cf-open: GhostButton {
+            text: root.v.checking ? @tr("Denetleniyor…") : @tr("Güncellemeleri denetle"); enabled: root.v.can-change && !root.v.checking; clicked => { root.check-updates(); }
+        }
+        if root.v.has-stable-updates && !root.v.cf-open: GhostButton {
+            text: @tr("Hepsini güncelle"); enabled: root.v.can-change; clicked => { root.update-all(); }
         }
         if root.v.cf-open: GhostButton { text: @tr("‹ Listeye dön"); clicked => { root.cf-back(); } }
     }
@@ -88,9 +103,11 @@ export component ContentBody inherits VerticalLayout {
                     VerticalLayout {
                         alignment: center;
                         Text { text: r.title; color: r.enabled ? Theme.ink : Theme.muted; font-size: 13px; overflow: elide; }
-                        Text { text: r.meta; color: Theme.muted; font-size: 10px; overflow: elide; }
+                        Text { text: r.update != "" ? r.meta + " · " + r.update : r.meta; color: r.update != "" ? Theme.accent : Theme.muted; font-size: 10px; overflow: elide; }
                     }
                     if r.locked: Text { text: @tr("kilitli"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                    if r.update != "" && !r.locked: GhostButton { height: 28px; text: @tr("Güncelle"); enabled: root.v.can-change; clicked => { root.update(i); } }
+                    if r.can-rollback && !r.locked: GhostButton { height: 28px; text: @tr("Geri al"); enabled: root.v.can-change; clicked => { root.rollback(i); } }
                     if !r.locked && root.v.editable: GhostButton {
                         height: 28px; text: r.enabled ? @tr("Kapat") : @tr("Aç"); enabled: root.v.can-change; clicked => { root.toggle(i); }
                     }

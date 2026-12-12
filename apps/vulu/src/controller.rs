@@ -89,6 +89,10 @@ pub enum Cmd {
     AddLocalContent { folder: String, kind: ContentKind },
     CfContentSearch { folder: String, kind: ContentKind, query: String, sort: String, page: u32 },
     CfInstallContent { folder: String, id: u32, file: Option<u32> },
+    CheckModUpdates { folder: String },
+    /// (proje, dosya) çiftlerini sırayla güncelle.
+    UpdateMods { folder: String, items: Vec<(u32, u32)> },
+    RollbackMod { folder: String, project_id: u32 },
 }
 
 /// Kendini güncelleme bağlamı; yalnız kurulu (Portable olmayan) çalışmada vardır.
@@ -540,6 +544,9 @@ impl Worker {
             Cmd::AddLocalContent { folder, kind } => self.add_local_content(folder, kind).await,
             Cmd::CfContentSearch { folder, kind, query, sort, page } => self.cf_content_search(CfContentKey { folder, kind, query, sort, page }).await,
             Cmd::CfInstallContent { folder, id, file } => self.cf_install_content(folder, id, file).await,
+            Cmd::CheckModUpdates { folder } => self.check_mod_updates(folder).await,
+            Cmd::UpdateMods { folder, items } => self.update_mods(folder, items).await,
+            Cmd::RollbackMod { folder, project_id } => self.rollback_mod(folder, project_id).await,
         }
     }
 
@@ -1066,6 +1073,71 @@ impl Worker {
         self.load_content(&folder).await;
     }
 
+    async fn check_mod_updates(&self, folder: String) {
+        let result = if !self.cf_online() {
+            Err(t(Msg::CfOffline).to_string())
+        } else {
+            content::check_updates(&self.net, &self.store(), &folder).await.map_err(|e| Self::cf_error(&e))
+        };
+        self.send(Update::ModUpdates { folder, result });
+    }
+
+    /// Güncellemeleri sırayla uygular; biri başarısız olursa diğerlerine devam edilir, hatalar özetlenir.
+    async fn update_mods(&self, folder: String, items: Vec<(u32, u32)>) {
+        let Some(cancel) = self.take_instance_job(&folder, Msg::ContentGameRunning) else { return };
+        let log = self.cf_log();
+        let (mut done, mut names, mut errors) = (Vec::<u32>::new(), Vec::<String>::new(), Vec::<String>::new());
+        for (project, file) in items {
+            if cancel.is_cancelled() {
+                break;
+            }
+            match content::update(&self.net, &self.store(), &folder, project, file, &Job { cancel: &cancel, log: &*log }).await {
+                Ok((installed, _)) => {
+                    done.push(project);
+                    names.extend(installed);
+                }
+                Err(_) if cancel.is_cancelled() => break,
+                Err(e) => errors.push(format!("{project}: {}", Self::cf_error(&e))),
+            }
+        }
+        self.end_content_job();
+        self.refresh_instances().await;
+        self.send(Update::Job(JobUpdate::Finished));
+        self.send(Update::ModsChanged { done });
+        let ok = errors.is_empty();
+        let mut text = if names.is_empty() { String::new() } else { t(Msg::ContentUpdated).replace("{}", &names.join(", ")) };
+        for e in errors {
+            if !text.is_empty() {
+                text.push_str(" · ");
+            }
+            text.push_str(&e);
+        }
+        if !text.is_empty() {
+            self.send(Update::ContentMsg { ok, text });
+        }
+        self.load_content(&folder).await;
+    }
+
+    async fn rollback_mod(&self, folder: String, project_id: u32) {
+        if let Err((m, _)) = self.try_take_instance_job(&folder, Msg::ContentGameRunning) {
+            self.send(Update::ContentMsg { ok: false, text: t(m).into() });
+            return;
+        }
+        let (store, f) = (self.store(), folder.clone());
+        let r = tokio::task::spawn_blocking(move || content::rollback(&store, &f, project_id)).await;
+        self.end_content_job();
+        match r {
+            Ok(Ok(rec)) => {
+                self.send(Update::ModsChanged { done: vec![project_id] });
+                self.send(Update::ContentMsg { ok: true, text: t(Msg::ContentRolledBack).replacen("{}", &rec.title, 1).replacen("{}", &rec.from, 1) });
+            }
+            Ok(Err(e)) => self.send(Update::ContentMsg { ok: false, text: e.to_string() }),
+            Err(e) => self.send(Update::ContentMsg { ok: false, text: e.to_string() }),
+        }
+        self.refresh_instances().await;
+        self.load_content(&folder).await;
+    }
+
     // --- dünya yedekleri ---
 
     async fn load_backups(&self, folder: &str) {
@@ -1392,6 +1464,8 @@ fn content_row(i: &content::ContentItem) -> ContentRow {
         meta: meta.join(" · "),
         enabled: i.enabled,
         locked: i.locked,
+        project_id: i.project_id.as_deref().and_then(|p| p.parse().ok()).filter(|_| i.source.as_deref() == Some("curseforge")).unwrap_or(0),
+        can_rollback: i.can_rollback,
     }
 }
 

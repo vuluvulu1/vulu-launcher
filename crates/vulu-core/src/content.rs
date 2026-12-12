@@ -65,6 +65,8 @@ pub struct ContentItem {
     pub version_number: Option<String>,
     pub icon_url: Option<String>,
     pub size: u64,
+    /// Bu projenin son güncellemesi geri alınabilir.
+    pub can_rollback: bool,
 }
 
 /// İki içerik yolu aynı dosyayı mı gösteriyor (Windows'ta büyük/küçük harf farksız).
@@ -155,6 +157,7 @@ pub fn list(store: &InstanceStore, folder: &str) -> Result<Vec<ContentItem>> {
                 version_number: info.map(|c| c.version_number.clone()).filter(|v| !v.is_empty()),
                 icon_url: info.and_then(|c| c.icon_url.clone()),
                 size: md.len(),
+                can_rollback: info.is_some_and(|c| c.source.as_deref() == Some(CURSEFORGE) && meta.update_history.iter().any(|r| r.project_id == c.project_id)),
                 file: base,
             });
         }
@@ -213,7 +216,12 @@ pub fn remove(store: &InstanceStore, folder: &str, kind: Kind, file: &str) -> Re
             std::fs::remove_file(p).map_err(|e| Error::io(p, e))?;
         }
     }
+    let removed: Vec<String> = meta.content.iter().filter(|c| own_record(c, &c.project_id) && same(&base_of(&c.file), &base)).map(|c| c.project_id.clone()).collect();
     meta.content.retain(|c| !same(&base_of(&c.file), &base));
+    // Silinen modun geri alma kaydı ve yedeği de gider
+    while let Some(i) = meta.update_history.iter().position(|r| removed.contains(&r.project_id)) {
+        forget_record(&dir, &mut meta, i);
+    }
     store.save(&meta)
 }
 
@@ -535,6 +543,227 @@ pub(crate) async fn install_cf_in(
         }
     }
     Ok((installed, manual))
+}
+
+// --- Mod güncelleme ve geri alma (yalnız CurseForge kaynaklı, kilitsiz içerik) ---
+
+/// Güncelleme yedeklerinin klasörü (instance içinde).
+pub const BACKUP_DIR: &str = "mod-yedekleri";
+/// Geri alınabilir güncelleme kaydı sınırı.
+const MAX_RECORDS: usize = 30;
+
+/// Bulunan bir güncelleme.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModUpdate {
+    /// `mods/sodium.jar`
+    pub file: String,
+    pub title: String,
+    pub project_id: u32,
+    pub file_id: u32,
+    pub from: String,
+    pub to: String,
+    /// Kararlı (release) sürüm mü; değilse beta/alpha.
+    pub stable: bool,
+}
+
+/// İçeriğin CurseForge'daki daha yeni sürümlerini arar (kilitli, paketten gelen, CurseForge dışı ve diskte olmayan atlanır).
+/// Her proje için bu Minecraft sürümü ve yükleyiciyle uyumlu en yeni dosya; kararlı sürüm varsa o, yoksa en yeni beta/alpha.
+pub async fn check_updates(net: &vulu_net::Net, store: &InstanceStore, folder: &str) -> Result<Vec<ModUpdate>> {
+    use futures_util::StreamExt;
+    let meta = store.get(folder)?;
+    let dir = store.path_of(folder);
+    let tracked: Vec<InstalledContent> = meta
+        .content
+        .iter()
+        .filter(|c| c.source.as_deref() == Some(CURSEFORGE) && !c.from_pack && c.project_id.parse::<u32>().is_ok() && c.version_id.parse::<u32>().is_ok())
+        .filter(|c| {
+            let base = base_of(&c.file);
+            !locked(&meta, &base) && resolve_inside(&dir, &base).is_some_and(|p| exists(&p) || exists(&path_with_disabled(&p)))
+        })
+        .cloned()
+        .collect();
+    let (mc, loader) = (meta.mc_version.clone(), meta.loader.clone());
+    let mut found: Vec<(usize, ModUpdate)> = futures_util::stream::iter(tracked.into_iter().enumerate())
+        .map(|(i, c)| {
+            let (mc, loader) = (mc.clone(), loader.clone());
+            async move {
+                let (project, current_id) = (c.project_id.parse::<u32>().ok()?, c.version_id.parse::<u32>().ok()?);
+                // Bu proje denetlenemediyse (ağ/API hatası) atlanır; diğerleri gösterilir
+                let files = curseforge::compatible_files(net, project, &mc, &loader, c.r#type == "mod").await.ok()?;
+                let current = files.iter().find(|f| f.id == current_id);
+                let newest = files.first()?;
+                if newest.id == current_id || current.is_some_and(|cur| newest.file_date <= cur.file_date) {
+                    return None;
+                }
+                let release = files.iter().find(|f| f.release_type == 1 && f.id != current_id && current.is_none_or(|cur| f.file_date > cur.file_date));
+                let pick = release.unwrap_or(newest);
+                Some((i, ModUpdate {
+                    file: base_of(&c.file),
+                    title: c.title.clone(),
+                    project_id: project,
+                    file_id: pick.id,
+                    from: c.version_number.clone(),
+                    to: pick.display_name.clone(),
+                    stable: pick.release_type == 1,
+                }))
+            }
+        })
+        .buffer_unordered(6)
+        .filter_map(|x| async move { x })
+        .collect()
+        .await;
+    found.sort_by_key(|(i, _)| *i);
+    Ok(found.into_iter().map(|(_, u)| u).collect())
+}
+
+/// Bir projeyi `file_id` sürümüne günceller; önce eski dosyalar `mod-yedekleri`ne kopyalanır. İndirme/kurulum başarısız
+/// olursa yedek silinir ve eski dosyalar yerinde kalır. Kapalı mod kapalı kalır.
+pub async fn update(net: &vulu_net::Net, store: &InstanceStore, folder: &str, project_id: u32, file_id: u32, job: &Job<'_>) -> Result<(Vec<String>, Vec<ManualDownload>)> {
+    update_in(&Ctx { net, cdn: None }, store, folder, project_id, file_id, job).await
+}
+
+fn same_project(c: &InstalledContent, id: &str) -> bool {
+    own_record(c, id)
+}
+
+/// Aynı projenin eski kayıtları ve yedekleri silinir.
+fn forget_record(dir: &Path, meta: &mut InstanceMeta, idx: usize) {
+    let r = meta.update_history.remove(idx);
+    for b in &r.backups {
+        if let Some(p) = resolve_inside(dir, &b.backup) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+pub(crate) async fn update_in(ctx: &Ctx<'_>, store: &InstanceStore, folder: &str, project_id: u32, file_id: u32, job: &Job<'_>) -> Result<(Vec<String>, Vec<ManualDownload>)> {
+    use crate::instances::{ModBackupFile, ModUpdateRecord};
+    let meta = writable(store, folder)?;
+    let dir = store.path_of(folder);
+    let sid = project_id.to_string();
+    let old = meta.content.iter().find(|c| same_project(c, &sid)).cloned().ok_or_else(|| invalid("Bu içerik güncellenemez (CurseForge'dan kurulu değil)."))?;
+    let base = base_of(&old.file);
+    if old.from_pack || locked(&meta, &base) {
+        return Err(invalid("Bu içerik paketten geliyor; güncellenemez."));
+    }
+    // Eski dosyalar (açık ve kapalı hâli) yedeklenir
+    let on = resolve_inside(&dir, &base).ok_or_else(|| invalid("Geçersiz dosya."))?;
+    let stamp = crate::backups::stamp_at(std::time::SystemTime::now());
+    let mut record = ModUpdateRecord {
+        source: Some(CURSEFORGE.into()),
+        project_id: sid.clone(),
+        title: old.title.clone(),
+        from: old.version_number.clone(),
+        date: chrono::Utc::now().to_rfc3339(),
+        old_content: Some(old.clone()),
+        ..Default::default()
+    };
+    let backup_dir = dir.join(BACKUP_DIR);
+    let discard = |record: &ModUpdateRecord| {
+        for b in &record.backups {
+            if let Some(p) = resolve_inside(&dir, &b.backup) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    };
+    for path in [on.clone(), path_with_disabled(&on)] {
+        if !path.is_file() {
+            continue;
+        }
+        let file_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let result = (|| -> Result<()> {
+            std::fs::create_dir_all(&backup_dir).map_err(|e| Error::io(&backup_dir, e))?;
+            let mut name = format!("{stamp}-{file_name}");
+            let mut n = 2;
+            while backup_dir.join(&name).exists() {
+                name = format!("{stamp}-{n}-{file_name}");
+                n += 1;
+            }
+            std::fs::copy(&path, backup_dir.join(&name)).map_err(|e| Error::io(&path, e))?;
+            let rel = path.strip_prefix(&dir).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+            record.backups.push(ModBackupFile { file: rel, backup: format!("{BACKUP_DIR}/{name}") });
+            Ok(())
+        })();
+        if let Err(e) = result {
+            discard(&record);
+            return Err(e);
+        }
+    }
+
+    let installed = install_cf_in(ctx, store, folder, project_id, Some(file_id), job).await;
+    let result = match installed {
+        Ok(r) => r,
+        Err(e) => {
+            discard(&record);
+            return Err(e);
+        }
+    };
+
+    // Bir şey değiştiyse kayıt yazılır; projenin önceki kaydı ve yedeği gider
+    let mut meta = store.get(folder)?;
+    let current = meta.content.iter().find(|c| same_project(c, &sid)).cloned();
+    match current {
+        Some(cur) if cur.version_id != old.version_id && !record.backups.is_empty() => {
+            record.to = cur.version_number.clone();
+            while let Some(i) = meta.update_history.iter().position(|r| r.project_id == sid) {
+                forget_record(&dir, &mut meta, i);
+            }
+            meta.update_history.push(record);
+            while meta.update_history.len() > MAX_RECORDS {
+                forget_record(&dir, &mut meta, 0);
+            }
+            store.save(&meta)?;
+        }
+        _ => discard(&record),
+    }
+    Ok(result)
+}
+
+/// Projenin son güncellemesini geri alır: yeni dosyalar kalkar, yedekler ve eski kayıt yerine konur.
+pub fn rollback(store: &InstanceStore, folder: &str, project_id: u32) -> Result<crate::instances::ModUpdateRecord> {
+    let mut meta = writable(store, folder)?;
+    let dir = store.path_of(folder);
+    let sid = project_id.to_string();
+    let idx = meta.update_history.iter().rposition(|r| r.project_id == sid).ok_or_else(|| invalid("Bu mod için geri alınacak güncelleme yok."))?;
+    let record = meta.update_history[idx].clone();
+    let restore: Vec<(Option<PathBuf>, Option<PathBuf>)> =
+        record.backups.iter().map(|b| (resolve_inside(&dir, &b.backup), resolve_inside(&dir, &b.file))).collect();
+    if restore.iter().any(|(b, t)| b.is_none() || t.is_none() || !b.as_ref().is_some_and(|b| b.is_file())) {
+        forget_record(&dir, &mut meta, idx);
+        store.save(&meta)?;
+        return Err(invalid("Eski sürümün yedeği bulunamadı; geri alınamıyor."));
+    }
+    // Hedef dosya adları geçerli içerik yolları olmalı (kayıt elle bozulmuş olabilir)
+    for b in &record.backups {
+        let base = base_of(&b.file);
+        let ok = Kind::ALL.iter().any(|k| checked_base(&dir, *k, &base).is_ok());
+        if !ok {
+            return Err(invalid("Geri alma kaydı geçersiz."));
+        }
+    }
+    for c in meta.content.iter().filter(|c| same_project(c, &sid)) {
+        if let Some(p) = resolve_inside(&dir, &base_of(&c.file)) {
+            remove_both(&p);
+        }
+    }
+    meta.content.retain(|c| !same_project(c, &sid));
+    meta.pending_manual.retain(|p| p.project_id.as_deref() != Some(sid.as_str()));
+    for (backup, target) in restore {
+        let (backup, target) = (backup.expect("denetlendi"), target.expect("denetlendi"));
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+        }
+        if exists(&target) {
+            make_writable(&target);
+        }
+        std::fs::rename(&backup, &target).map_err(|e| Error::io(&backup, e))?;
+    }
+    if let Some(old) = record.old_content.clone() {
+        meta.content.push(old);
+    }
+    meta.update_history.remove(idx);
+    store.save(&meta)?;
+    Ok(record)
 }
 
 #[cfg(test)]
@@ -1296,5 +1525,149 @@ mod tests {
         assert!(run(&e, &srv, &m.folder, 10, None).await.is_err());
         assert!(files_in(&e, &m.folder, "mods").is_empty());
         assert!(e.store.get(&m.folder).unwrap().content.is_empty());
+    }
+
+    // --- mod güncelleme ---
+
+    fn track(e: &Env, folder: &str, project: &str, version: &str, file: &str, from_pack: bool) {
+        let mut m = e.store.get(folder).unwrap();
+        m.content.push(InstalledContent {
+            source: Some("curseforge".into()),
+            project_id: project.into(),
+            version_id: version.into(),
+            title: format!("Proje {project}"),
+            version_number: format!("v{version}"),
+            file: file.into(),
+            from_pack,
+            ..Default::default()
+        });
+        e.store.save(&m).unwrap();
+    }
+
+    fn two_versions() -> Cf {
+        let mut cf = Cf::default();
+        cf.project(10, 6);
+        cf.file(10, 1, "mod-1.jar", b"v1", 1, "2025-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        cf.file(10, 2, "mod-2.jar", b"v2", 1, "2026-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        cf
+    }
+
+    async fn upd(e: &Env, srv: &Server, folder: &str, project: u32, file: u32) -> Result<(Vec<String>, Vec<ManualDownload>)> {
+        let n = net(srv.port);
+        let cancel = CancellationToken::new();
+        let job = Job { cancel: &cancel, log: &|_| {} };
+        let ctx = Ctx { net: &n, cdn: Some(format!("http://127.0.0.1:{}", srv.port)) };
+        update_in(&ctx, &e.store, folder, project, file, &job).await
+    }
+
+    #[tokio::test]
+    async fn check_updates_finds_newer_and_skips_locked_current_and_untracked() {
+        let mut cf = two_versions();
+        cf.project(20, 6);
+        cf.file(20, 5, "b-5.jar", b"5", 1, "2025-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        cf.file(20, 6, "b-6.jar", b"6", 2, "2026-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        cf.project(30, 6);
+        cf.file(30, 7, "c-7.jar", b"7", 1, "2025-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        cf.project(40, 6);
+        cf.file(40, 8, "d-8.jar", b"8", 1, "2025-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        cf.file(40, 9, "d-9.jar", b"9", 1, "2026-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        for (f, body) in [("mods/mod-1.jar.disabled", &b"v1"[..]), ("mods/b-5.jar", b"5"), ("mods/c-7.jar", b"7"), ("mods/d-8.jar", b"8")] {
+            e.put(&m.folder, f, body);
+        }
+        track(&e, &m.folder, "10", "1", "mods/mod-1.jar", false);
+        track(&e, &m.folder, "20", "5", "mods/b-5.jar", false);
+        track(&e, &m.folder, "30", "7", "mods/c-7.jar", false); // güncel
+        track(&e, &m.folder, "40", "8", "mods/d-8.jar", true); // paketten: kilitli
+        let found = check_updates(&net(srv.port), &e.store, &m.folder).await.unwrap();
+        let view: Vec<(&str, u32, &str, bool)> = found.iter().map(|u| (u.file.as_str(), u.file_id, u.to.as_str(), u.stable)).collect();
+        assert_eq!(view, [("mods/mod-1.jar", 2, "mod-2.jar v", true), ("mods/b-5.jar", 6, "b-6.jar v", false)], "kapalı mod da bulunur; yalnız beta varsa kararlı değil");
+        assert_eq!((found[0].from.as_str(), found[0].project_id), ("v1", 10));
+    }
+
+    #[tokio::test]
+    async fn update_keeps_disabled_state_and_rollback_restores_the_old_version() {
+        let srv = two_versions().serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        e.put(&m.folder, "mods/mod-1.jar.disabled", b"v1");
+        track(&e, &m.folder, "10", "1", "mods/mod-1.jar", false);
+        upd(&e, &srv, &m.folder, 10, 2).await.unwrap();
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["mod-2.jar.disabled"], "kapalı mod kapalı kalır");
+        let meta = e.store.get(&m.folder).unwrap();
+        assert_eq!((meta.content[0].version_id.as_str(), meta.update_history.len()), ("2", 1));
+        let rec = &meta.update_history[0];
+        assert_eq!((rec.from.as_str(), rec.to.as_str(), rec.backups.len()), ("v1", "mod-2.jar v", 1));
+        assert_eq!(files_in(&e, &m.folder, BACKUP_DIR).len(), 1);
+        // Geri al: eski dosya (kapalı hâliyle) ve kayıt döner, yenisi gider, yedek tüketilir
+        rollback(&e.store, &m.folder, 10).unwrap();
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["mod-1.jar.disabled"]);
+        assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/mod-1.jar.disabled")).unwrap(), b"v1");
+        assert!(files_in(&e, &m.folder, BACKUP_DIR).is_empty());
+        let meta = e.store.get(&m.folder).unwrap();
+        assert_eq!((meta.content.len(), meta.content[0].version_id.as_str(), meta.update_history.len()), (1, "1", 0));
+        assert!(rollback(&e.store, &m.folder, 10).is_err(), "geri alınacak kayıt kalmadı");
+    }
+
+    #[tokio::test]
+    async fn only_the_latest_update_per_project_is_kept() {
+        let mut cf = two_versions();
+        cf.file(10, 3, "mod-3.jar", b"v3", 1, "2027-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        e.put(&m.folder, "mods/mod-1.jar", b"v1");
+        track(&e, &m.folder, "10", "1", "mods/mod-1.jar", false);
+        upd(&e, &srv, &m.folder, 10, 2).await.unwrap();
+        upd(&e, &srv, &m.folder, 10, 3).await.unwrap();
+        assert_eq!(e.store.get(&m.folder).unwrap().update_history.len(), 1);
+        assert_eq!(files_in(&e, &m.folder, BACKUP_DIR).len(), 1, "önceki yedek silinir");
+        rollback(&e.store, &m.folder, 10).unwrap();
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["mod-2.jar"], "yalnız son güncelleme geri alınır");
+        // modu silmek kaydı ve yedeği de siler
+        upd(&e, &srv, &m.folder, 10, 3).await.unwrap();
+        remove(&e.store, &m.folder, Kind::Mod, "mods/mod-3.jar").unwrap();
+        assert!(e.store.get(&m.folder).unwrap().update_history.is_empty() && files_in(&e, &m.folder, BACKUP_DIR).is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_download_keeps_old_files_and_leaves_no_backup() {
+        let mut cf = two_versions();
+        cf.blobs.remove("/f/2/mod-2.jar"); // CDN 404
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        e.put(&m.folder, "mods/mod-1.jar", b"v1");
+        track(&e, &m.folder, "10", "1", "mods/mod-1.jar", false);
+        assert!(upd(&e, &srv, &m.folder, 10, 2).await.is_err());
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["mod-1.jar"]);
+        assert!(files_in(&e, &m.folder, BACKUP_DIR).is_empty(), "başarısız güncelleme yedeği siler");
+        let meta = e.store.get(&m.folder).unwrap();
+        assert_eq!((meta.content[0].version_id.as_str(), meta.update_history.len()), ("1", 0));
+    }
+
+    #[tokio::test]
+    async fn locked_or_untracked_content_is_not_updated_and_missing_backup_blocks_rollback() {
+        let srv = two_versions().serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        e.put(&m.folder, "mods/mod-1.jar", b"v1");
+        track(&e, &m.folder, "10", "1", "mods/mod-1.jar", true);
+        assert!(upd(&e, &srv, &m.folder, 10, 2).await.is_err(), "paketten gelen");
+        assert!(upd(&e, &srv, &m.folder, 99, 2).await.is_err(), "kayıtsız proje");
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["mod-1.jar"]);
+        // yedeği silinmiş kayıt geri alınamaz ve kayıt temizlenir
+        let m2 = e.inst("fabric");
+        e.put(&m2.folder, "mods/mod-1.jar", b"v1");
+        track(&e, &m2.folder, "10", "1", "mods/mod-1.jar", false);
+        upd(&e, &srv, &m2.folder, 10, 2).await.unwrap();
+        for f in files_in(&e, &m2.folder, BACKUP_DIR) {
+            std::fs::remove_file(e.store.path_of(&m2.folder).join(BACKUP_DIR).join(f)).unwrap();
+        }
+        assert!(rollback(&e.store, &m2.folder, 10).is_err());
+        assert!(e.store.get(&m2.folder).unwrap().update_history.is_empty());
+        assert_eq!(files_in(&e, &m2.folder, "mods"), ["mod-2.jar"], "bozuk geri alma mevcut dosyaya dokunmaz");
     }
 }

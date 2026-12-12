@@ -459,3 +459,18 @@ msgstr "‹ Back to list"
 
 msgid "Bakım"
 msgstr "Maintenance"
+
+msgid "Güncellemeleri denetle"
+msgstr "Check for updates"
+
+msgid "Denetleniyor…"
+msgstr "Checking…"
+
+msgid "Hepsini güncelle"
+msgstr "Update all"
+
+msgid "Güncelle"
+msgstr "Update"
+
+msgid "Geri al"
+msgstr "Roll back"

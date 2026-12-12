@@ -143,6 +143,9 @@ pub struct ContentRow {
     pub meta: String,
     pub enabled: bool,
     pub locked: bool,
+    /// CurseForge proje kimliği (yoksa 0).
+    pub project_id: u32,
+    pub can_rollback: bool,
 }
 
 /// İçerik için CurseForge aramasının anahtarı (eski cevaplar atılsın).
@@ -211,6 +214,9 @@ pub struct ContentState {
     pub cf_open: bool,
     pub cf: CfState,
     requested: Option<CfContentKey>,
+    /// Son denetimde bulunan mod güncellemeleri.
+    pub updates: Vec<vulu_core::content::ModUpdate>,
+    pub checking: bool,
 }
 
 /// 950 → "950", 12 300 → "12.3K", 4 560 000 → "4.6M".
@@ -534,6 +540,10 @@ pub enum Update {
     CreateFailed(String),
     Content { folder: String, result: Result<Vec<ContentRow>, String> },
     ContentMsg { ok: bool, text: String },
+    /// Güncelleme denetimi bitti.
+    ModUpdates { folder: String, result: Result<Vec<vulu_core::content::ModUpdate>, String> },
+    /// Güncelleme/geri alma bitti: `done` proje kimlikleri artık güncel sayılır.
+    ModsChanged { done: Vec<u32> },
     /// OYNA öncesi denetim eksik bağımlılık buldu: (kimlik, isteyen modlar). Oyun açılmadı.
     MissingDeps { folder: String, items: Vec<(String, Vec<String>)> },
     /// Bakım katmanındaki "Kur" bitti: `remaining` hâlâ eksik olan kimlikler.
@@ -1388,6 +1398,63 @@ impl Home {
         Some(Cmd::CfInstallContent { folder, id, file: None })
     }
 
+    /// Güncellemeleri denetle (yalnız CurseForge kaynaklı içerik).
+    pub fn on_content_check(&mut self) -> Option<Cmd> {
+        if !self.content_can_change() || !self.online || self.content.checking {
+            return None;
+        }
+        self.content.checking = true;
+        self.content.msg = None;
+        Some(Cmd::CheckModUpdates { folder: self.content.folder.clone() })
+    }
+
+    /// Satırdaki içerik için bulunan güncelleme.
+    pub fn update_for(&self, row: &ContentRow) -> Option<&vulu_core::content::ModUpdate> {
+        self.content.updates.iter().find(|u| u.file == row.file)
+    }
+
+    pub fn on_content_update(&mut self, i: usize) -> Option<Cmd> {
+        if !self.content_can_change() {
+            return None;
+        }
+        let row = (*self.content_rows().get(i)?).clone();
+        let u = self.update_for(&row)?;
+        let items = vec![(u.project_id, u.file_id)];
+        self.start_update_job(items)
+    }
+
+    /// Kararlı güncellemelerin hepsi (beta/alpha tek tek güncellenir).
+    pub fn on_content_update_all(&mut self) -> Option<Cmd> {
+        if !self.content_can_change() {
+            return None;
+        }
+        let items: Vec<(u32, u32)> = self.content.updates.iter().filter(|u| u.stable).map(|u| (u.project_id, u.file_id)).collect();
+        if items.is_empty() {
+            return None;
+        }
+        self.start_update_job(items)
+    }
+
+    fn start_update_job(&mut self, items: Vec<(u32, u32)>) -> Option<Cmd> {
+        let folder = self.content.folder.clone();
+        self.job = Some(Job { pack: format!("content:{folder}"), text: String::new(), backup: false });
+        self.job_error = None;
+        self.content.msg = None;
+        Some(Cmd::UpdateMods { folder, items })
+    }
+
+    pub fn on_content_rollback(&mut self, i: usize) -> Option<Cmd> {
+        if !self.content_can_change() {
+            return None;
+        }
+        let row = (*self.content_rows().get(i)?).clone();
+        if !row.can_rollback || row.project_id == 0 {
+            return None;
+        }
+        self.content.msg = None;
+        Some(Cmd::RollbackMod { folder: self.content.folder.clone(), project_id: row.project_id })
+    }
+
     pub fn on_cancel_job(&mut self) -> Option<Cmd> {
         self.job.as_ref().map(|_| Cmd::CancelJob)
     }
@@ -1581,6 +1648,20 @@ impl Home {
                 }
             }
             Update::ContentMsg { ok, text } => self.content.msg = Some((ok, text)),
+            Update::ModUpdates { folder, result } => {
+                if self.content.folder == folder {
+                    self.content.checking = false;
+                    match result {
+                        Ok(v) => {
+                            let n = v.len();
+                            self.content.msg = Some((true, if n == 0 { t(Msg::ContentUpToDate).to_string() } else { t(Msg::ContentUpdatesFound).replace("{}", &n.to_string()) }));
+                            self.content.updates = v;
+                        }
+                        Err(e) => self.content.msg = Some((false, e)),
+                    }
+                }
+            }
+            Update::ModsChanged { done } => self.content.updates.retain(|u| !done.contains(&u.project_id)),
             Update::MissingDeps { folder, items } => {
                 self.play = self.idle_button();
                 self.care = CareState {
@@ -2453,7 +2534,7 @@ mod tests {
     // --- F5c: kendi instance ve içerik ---
 
     fn content_row(kind: u8, file: &str, locked: bool) -> ContentRow {
-        ContentRow { kind, file: file.into(), title: file.into(), meta: String::new(), enabled: true, locked }
+        ContentRow { kind, file: file.into(), title: file.into(), meta: String::new(), enabled: true, locked, project_id: 0, can_rollback: false }
     }
 
     fn own_home() -> Home {
@@ -2474,6 +2555,36 @@ mod tests {
             folder: folder.into(),
             result: Ok(vec![content_row(0, "mods/a.jar", false), content_row(0, "mods/b.jar", true), content_row(1, "resourcepacks/r.zip", false)]),
         });
+    }
+
+    #[test]
+    fn mod_updates_flow_through_the_content_screen() {
+        let mut h = own_home();
+        loaded(&mut h, "own");
+        let upd = |file: &str, project, stable| vulu_core::content::ModUpdate {
+            file: file.into(),
+            title: "A".into(),
+            project_id: project,
+            file_id: project * 10,
+            from: "1".into(),
+            to: "2".into(),
+            stable,
+        };
+        let Some(Cmd::CheckModUpdates { folder }) = h.on_content_check() else { panic!() };
+        assert_eq!(folder, "own");
+        assert!(h.on_content_check().is_none(), "denetim sürerken ikincisi başlamaz");
+        h.apply(Update::ModUpdates { folder: "own".into(), result: Ok(vec![upd("mods/a.jar", 7, true), upd("mods/b.jar", 8, false)]) });
+        assert_eq!((h.content.checking, h.content.updates.len()), (false, 2));
+        assert_eq!(h.update_for(h.content_rows()[0]).map(|u| u.file_id), Some(70));
+        assert!(matches!(h.on_content_update_all(), Some(Cmd::UpdateMods { items, .. }) if items == [(7, 70)]), "yalnız kararlı olanlar");
+        assert!(h.job.is_some() && h.on_content_update(0).is_none(), "iş sürerken yeni güncelleme yok");
+        h.apply(Update::Job(JobUpdate::Finished));
+        h.apply(Update::ModsChanged { done: vec![7] });
+        assert_eq!(h.content.updates.len(), 1);
+        assert!(h.on_content_rollback(0).is_none(), "geri alınacak kayıt yok");
+        h.content.rows[0].can_rollback = true;
+        h.content.rows[0].project_id = 7;
+        assert!(matches!(h.on_content_rollback(0), Some(Cmd::RollbackMod { project_id: 7, .. })));
     }
 
     #[test]

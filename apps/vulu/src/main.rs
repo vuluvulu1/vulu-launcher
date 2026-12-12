@@ -536,6 +536,22 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_content_check_updates(move || act(&|h| h.on_content_check()));
+    }
+    {
+        let act = act.clone();
+        ui.on_content_update(move |i| act(&|h| h.on_content_update(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
+        ui.on_content_update_all(move || act(&|h| h.on_content_update_all()));
+    }
+    {
+        let act = act.clone();
+        ui.on_content_rollback(move |i| act(&|h| h.on_content_rollback(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
         ui.on_content_remove(move |i| act(&|h| h.on_content_remove(i.max(0) as usize)));
     }
     {

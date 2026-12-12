@@ -83,6 +83,10 @@ export component MainWindow inherits Window {
     callback content-tab(int);
     callback content-toggle(int);
     callback content-remove(int);
+    callback content-check-updates();
+    callback content-update(int);
+    callback content-update-all();
+    callback content-rollback(int);
     callback content-cancel-confirm();
     callback content-add-local();
     callback content-cf-open();
@@ -368,6 +372,10 @@ export component MainWindow inherits Window {
             tab(i) => { root.content-tab(i); }
             toggle(i) => { root.content-toggle(i); }
             remove(i) => { root.content-remove(i); }
+            check-updates => { root.content-check-updates(); }
+            update(i) => { root.content-update(i); }
+            update-all => { root.content-update-all(); }
+            rollback(i) => { root.content-rollback(i); }
             cancel-confirm => { root.content-cancel-confirm(); }
             add-local => { root.content-add-local(); }
             cf-open => { root.content-cf-open(); }

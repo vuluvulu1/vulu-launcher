@@ -134,6 +134,8 @@ pub fn content_view(h: &Home) -> ContentView {
         .content_rows()
         .iter()
         .map(|r| ContentRowView {
+            update: h.update_for(r).map(|u| format!("{} → {}{}", u.from, u.to, if u.stable { "" } else { " (beta)" })).unwrap_or_default().into(),
+            can_rollback: r.can_rollback,
             title: r.title.clone().into(),
             meta: r.meta.clone().into(),
             enabled: r.enabled,
@@ -162,6 +164,8 @@ pub fn content_view(h: &Home) -> ContentView {
         can_change: h.content_can_change(),
         cf_enabled: h.content_cf_enabled(),
         cf_open: c.cf_open,
+        checking: c.checking,
+        has_stable_updates: c.updates.iter().any(|u| u.stable),
     }
 }
 
@@ -513,7 +517,7 @@ mod tests {
         let ui = window();
         ui.set_screen(2);
         ui.invoke_open_modal(11);
-        let row = |locked| ContentRowView { title: "Sodium".into(), meta: "".into(), enabled: false, locked, confirm: false };
+        let row = |locked| ContentRowView { title: "Sodium".into(), meta: "".into(), enabled: false, locked, confirm: false, update: "".into(), can_rollback: false };
         let view = |editable, locked| ContentView {
             rows: slint::ModelRc::new(slint::VecModel::from(vec![row(locked)])),
             editable,

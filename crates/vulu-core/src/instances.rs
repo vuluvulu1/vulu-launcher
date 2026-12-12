@@ -48,6 +48,39 @@ fn mod_type() -> String {
     "mod".into()
 }
 
+/// Yedeklenen dosya: asıl yeri (örn. "mods/x.jar.disabled") ve yedeğin yeri ("mod-yedekleri/...").
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModBackupFile {
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub backup: String,
+}
+
+/// Bir mod güncellemesi: eski sürümün içerik kaydı ve yedeklenen dosyaları (geri almak için).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdateRecord {
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub to: String,
+    #[serde(default)]
+    pub date: String,
+    /// Güncellemeden önceki kayıt; dosya elle eklenmişse boş.
+    #[serde(default)]
+    pub old_content: Option<InstalledContent>,
+    #[serde(default)]
+    pub backups: Vec<ModBackupFile>,
+}
+
 /// CurseForge'un elle indirilmesini istediği dosya (C# `ManualDownload`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -115,6 +148,9 @@ pub struct InstanceMeta {
     pub content: Vec<InstalledContent>,
     #[serde(default)]
     pub pending_manual: Vec<ManualDownload>,
+    /// Mod güncellemeleri (proje başına son kayıt geri alınabilir).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub update_history: Vec<ModUpdateRecord>,
     #[serde(flatten)]
     pub extra: Extra,
     /// Klasör adı; dosyaya yazılmaz.
