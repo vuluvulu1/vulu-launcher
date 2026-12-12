@@ -17,6 +17,7 @@ use vulu_net::{CancellationToken, Net, ServerConfig};
 use vulu_play::{Event, PlayError};
 
 use crate::community::CommunityUpdate;
+use crate::radio::RadioUpdate;
 use crate::messages::{Msg, t};
 use crate::state::{
     Announce, CfContentKey, CfDetail, CfFileRow, CfKey, CfRow, ContentRow, InstanceView, JobUpdate, PackRow, Profile, SettingsForm, Update, compact, html_text,
@@ -106,6 +107,13 @@ pub enum Cmd {
     SendChat { id: String, text: String },
     /// Instance'ın latest.log'unu mclo.gs'ye yükle (kullanıcı onayladı).
     ShareLog(String),
+    /// Türün istasyonları (vulu Radyo: şarkılar).
+    RadioStations(String),
+    /// Çal; tür ve istasyon hatırlanır.
+    RadioPlay { run: u64, station: vulu_radio::stations::Station, genre: String },
+    RadioStop,
+    /// Ses düzeyi 0–100; `save`: ayarlara yazılır.
+    RadioVolume { volume: u8, save: bool },
     /// Masaüstüne kısayol; `icon_of`: simgesi alınacak instance.
     Shortcut { name: String, args: Vec<String>, icon_of: Option<String> },
 }
@@ -221,6 +229,10 @@ struct Worker {
     closing: std::sync::atomic::AtomicBool,
     /// Elle indirilen CurseForge dosyalarının arandığı İndirilenler klasörü.
     downloads: Option<std::path::PathBuf>,
+    /// Radyo: çalar (ilk çalışta açılır), tür listesi önbelleği, vulu Radyo şarkı önbelleği.
+    radio: std::sync::OnceLock<vulu_radio::player::Player>,
+    radio_dir: vulu_radio::stations::Directory,
+    radio_songs: vulu_radio::songs::SongCache,
 }
 
 /// Durum bildirimi aralığı (sunucu 2 dk ses gelmeyeni çevrimdışı sayar).
@@ -290,6 +302,7 @@ impl Shutdown {
 
 impl Worker {
     fn new(paths: Paths, net: Net, sink: Sink, updater: Option<Updater>) -> Arc<Self> {
+        let radio_cache = paths.data.join("cache").join("radio");
         Arc::new(Worker {
             paths,
             net,
@@ -312,6 +325,9 @@ impl Worker {
             closing: std::sync::atomic::AtomicBool::new(false),
             // testler gerçek İndirilenler'e dokunmaz
             downloads: if cfg!(test) { None } else { vulu_core::manual::downloads_dir() },
+            radio: std::sync::OnceLock::new(),
+            radio_dir: Default::default(),
+            radio_songs: vulu_radio::songs::SongCache::new(radio_cache),
         })
     }
 
@@ -447,6 +463,50 @@ impl Worker {
                 self.send(Update::Community(CommunityUpdate::People(r.map_err(|e| auth_error_text(&e)))));
             }
             Cmd::LoadServers => self.load_servers().await,
+            Cmd::RadioStations(genre) => {
+                let result = if genre == vulu_radio::stations::VULU {
+                    vulu_radio::stations::songs(&self.net).await
+                } else {
+                    self.radio_dir.stations(&self.net, &genre).await
+                };
+                self.send(Update::Radio(RadioUpdate::Stations { genre, result }));
+            }
+            Cmd::RadioPlay { run, station, genre } => {
+                {
+                    let _f = self.files.lock().unwrap();
+                    let mut st = self.ui_state();
+                    st.radio_genre = Some(genre);
+                    st.radio_station = Some(station.id.clone());
+                    let _ = st.save(&self.paths.ui_state());
+                }
+                let src = match &station.url {
+                    Some(u) => Ok(vulu_radio::player::Source::Url(u.clone())),
+                    None => self.radio_songs.file(&self.net, &station.id, &station.content_type).await.map(vulu_radio::player::Source::File),
+                };
+                match src {
+                    Ok(src) => self.player().play(run, src),
+                    Err(e) => self.send(Update::Radio(RadioUpdate::Player(vulu_radio::player::Event::Failed(run, e)))),
+                }
+            }
+            Cmd::RadioStop => {
+                if let Some(p) = self.radio.get() {
+                    p.stop();
+                }
+            }
+            Cmd::RadioVolume { volume, save } => {
+                if let Some(p) = self.radio.get() {
+                    p.set_volume(volume as f32 / 100.0);
+                }
+                if save {
+                    let _f = self.files.lock().unwrap();
+                    let path = self.paths.settings();
+                    let mut s = Settings::load_or_default(&path);
+                    s.music_volume = Some(volume as i64);
+                    if let Err(e) = s.save(&path) {
+                        tracing::warn!("ses düzeyi kaydedilemedi: {e}");
+                    }
+                }
+            }
             Cmd::LoadChat { id, from } => {
                 let r = community::chat(&self.net, &id, from).await.map_err(|e| auth_error_text(&e));
                 self.send(Update::Community(CommunityUpdate::Chat { id, from, result: r }));
@@ -1507,6 +1567,20 @@ impl Worker {
         let sc = vulu_update::shortcut::Shortcut { name, args, icon_png: icon.as_deref() };
         // birkaç küçük dosya: doğrudan yazılır
         vulu_update::shortcut::create(&dir, &icons, &exe, &sc).map_err(|e| e.to_string())
+    }
+
+    /// Radyo çaları; ilk çağrıda kaydedilen ses düzeyiyle açılır.
+    fn player(&self) -> &vulu_radio::player::Player {
+        self.radio.get_or_init(|| {
+            let sink = self.sink.clone();
+            let vol = Settings::load_or_default(&self.paths.settings()).music_volume() as f32 / 100.0;
+            vulu_radio::player::Player::new(
+                tokio::runtime::Handle::current(),
+                self.net.clone(),
+                Arc::new(move |e| sink(Update::Radio(RadioUpdate::Player(e)))),
+                vol,
+            )
+        })
     }
 
     /// Çıkış: kullanıcı önce düşer (döngü artık bildirmez), sonra silme gider; token logout'a kadar geçerli.
@@ -2904,5 +2978,32 @@ mod tests {
         let seen = srv.seen.lock().unwrap().clone();
         let presence: Vec<&str> = seen.iter().filter(|s| s.path.ends_with("/me/presence")).map(|s| s.method.as_str()).collect();
         assert_eq!(presence, ["POST", "DELETE"]);
+    }
+
+    #[tokio::test]
+    async fn radio_songs_list_and_bad_song_fails_cleanly() {
+        let srv = vulu_net::testsrv::serve(|_, path| match path {
+            "/api/radio/songs" => vulu_net::testsrv::Reply::json(
+                r#"{"songs":[{"id":"65a1b2c3d4e5f60718293a4b","title":"Şarkı","artist":"vulu","size":3,"contentType":"audio/mpeg"},{"id":"../x","title":"kötü"}],"usedBytes":3,"capBytes":10,"ready":true}"#,
+            ),
+            _ => vulu_net::testsrv::Reply::status(404, r#"{"error":"Şarkı bulunamadı."}"#),
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, ups) = worker(srv.port, dir.path());
+        w.clone().handle(Cmd::RadioStations(vulu_radio::stations::VULU.into())).await;
+        let list = ups.lock().unwrap().iter().find_map(|u| match u {
+            Update::Radio(RadioUpdate::Stations { result: Ok(l), .. }) => Some(l.clone()),
+            _ => None,
+        });
+        let list = list.expect("liste geldi");
+        assert_eq!(list.len(), 1, "geçersiz kimlik atılır");
+        assert!(list[0].is_song());
+        // dosya yok (404): çalar açılmadan hata olarak döner
+        w.clone().handle(Cmd::RadioPlay { run: 7, station: list[0].clone(), genre: "vulu".into() }).await;
+        assert!(ups.lock().unwrap().iter().any(|u| matches!(u, Update::Radio(RadioUpdate::Player(vulu_radio::player::Event::Failed(7, _))))));
+        assert!(w.radio.get().is_none(), "ses aygıtı açılmadı");
+        let st = UiState::load(&w.paths.ui_state());
+        assert_eq!((st.radio_genre.as_deref(), st.radio_station.as_deref()), (Some("vulu"), Some("65a1b2c3d4e5f60718293a4b")));
     }
 }

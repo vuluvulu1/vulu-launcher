@@ -1,0 +1,79 @@
+import { Theme } from "theme.slint";
+import { PrimaryButton, GhostButton, Chip, Field } from "widgets.slint";
+import { Slider } from "std-widgets.slint";
+
+export struct RadioRow {
+    name: string,
+    /// ülke / sanatçı · kbps
+    detail: string,
+    current: bool,
+}
+
+export struct RadioView {
+    genres: [string],
+    genre-ids: [string],
+    genre: string,
+    rows: [RadioRow],
+    loading: bool,
+    msg: string,
+    playing: bool,
+    now: string,
+    volume: float,
+}
+
+/// Radyo katmanı: türler, arama, liste ve alttaki çalar.
+export component RadioBody inherits VerticalLayout {
+    in property <RadioView> v;
+    callback genre(string);
+    callback pick(int);
+    callback toggle();
+    callback step(int);
+    callback search(string);
+    callback volume(float, bool);
+    property <string> query;
+    spacing: 8px;
+    vertical-stretch: 1;
+    HorizontalLayout {
+        spacing: 6px;
+        for g[i] in root.v.genres: Chip { text: g; on: root.v.genre-ids[i] == root.v.genre; clicked => { root.query = ""; root.genre(root.v.genre-ids[i]); } }
+        Rectangle { }
+    }
+    Field {
+        placeholder: @tr("Ara…"); text <=> root.query;
+        changed text => { root.search(self.text); }
+    }
+    if root.v.loading: Text { text: @tr("Yükleniyor…"); color: Theme.muted; font-size: 13px; }
+    if root.v.msg != "": Text { text: root.v.msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+    Flickable {
+        vertical-stretch: 1;
+        content-height: list.preferred-height;
+        list := VerticalLayout {
+            spacing: 2px;
+            for r[i] in root.v.rows: Rectangle {
+                height: 36px; border-radius: 4px;
+                background: r.current ? Theme.accent-soft : rt.has-hover ? Theme.card : transparent;
+                accessible-role: button; accessible-label: r.name;
+                accessible-action-default => { root.pick(i); }
+                HorizontalLayout {
+                    padding-left: 10px; padding-right: 10px; spacing: 8px;
+                    Text { text: r.name; color: Theme.ink; font-size: 13px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    Text { text: r.detail; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 200px; }
+                }
+                rt := TouchArea { clicked => { root.pick(i); } mouse-cursor: pointer; }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px; height: 34px;
+        GhostButton { text: "‹"; width: 36px; accessible-label: @tr("Önceki"); clicked => { root.step(-1); } }
+        PrimaryButton { text: root.v.playing ? "■" : "▶"; width: 48px; accessible-label: root.v.playing ? @tr("Durdur") : @tr("Çal"); clicked => { root.toggle(); } }
+        GhostButton { text: "›"; width: 36px; accessible-label: @tr("Sonraki"); clicked => { root.step(1); } }
+        Text { text: root.v.now; color: Theme.ink; font-size: 13px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        Slider {
+            width: 120px; minimum: 0; maximum: 100; value: root.v.volume;
+            accessible-label: @tr("Ses düzeyi");
+            changed(x) => { root.volume(x, false); }
+            released(x) => { root.volume(x, true); }
+        }
+    }
+}

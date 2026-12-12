@@ -388,6 +388,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
         }
     });
     crate::community::render(ui, h);
+    crate::radio::render(ui, h);
     let (share_state, share_text) = match &h.log_share {
         crate::state::LogShare::Idle => (0, String::new()),
         crate::state::LogShare::Confirm => (1, String::new()),

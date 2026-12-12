@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod community;
+mod radio;
 mod controller;
 mod discord;
 mod logging;
@@ -230,6 +231,9 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         h.saved = st.selected;
         h.pending_action = Some(first_action.clone());
         h.seen_announcement = st.seen_announcement;
+        h.radio.genre = st.radio_genre.clone().unwrap_or_default();
+        h.radio.saved_station = st.radio_station.clone();
+        h.radio.volume = Settings::load_or_default(&paths.settings()).music_volume();
         h.settings = SettingsForm::from_settings(&Settings::load_or_default(&paths.settings()));
         apply_language(&h.settings.language);
         discord::start(h.settings.discord);
@@ -640,6 +644,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 12 => Modal::Care,
                 13 => Modal::Community,
                 14 => Modal::Servers,
+                15 => Modal::Radio,
                 _ => Modal::None,
             };
             act(&|h| h.on_modal(m))
@@ -658,6 +663,36 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 })
             }))
         });
+    }
+    // Radyo
+    {
+        let act = act.clone();
+        ui.on_radio_toggle(move || act(&|h| h.on_radio_toggle()));
+    }
+    {
+        let act = act.clone();
+        ui.on_radio_genre(move |g| act(&|h| h.on_radio_genre(&g)));
+    }
+    {
+        let act = act.clone();
+        ui.on_radio_pick(move |i| act(&|h| h.on_radio_pick(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
+        ui.on_radio_step(move |d| act(&|h| h.on_radio_step(d)));
+    }
+    {
+        let act = act.clone();
+        ui.on_radio_search(move |q| {
+            act(&|h| {
+                h.on_radio_search(&q);
+                None
+            })
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_radio_volume(move |v, save| act(&|h| h.on_radio_volume(v, save)));
     }
     {
         let act = act.clone();
@@ -862,6 +897,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             if tray::close_action(want, ok) == tray::CloseAction::Quit {
                 let _ = slint::quit_event_loop();
             } else {
+                tracing::info!("pencere tepsiye gizlendi");
                 // tepside Discord'da görünmesin (oyun açıksa "oynuyor" kalır)
                 discord::send(discord::DMsg::Hidden(true));
             }

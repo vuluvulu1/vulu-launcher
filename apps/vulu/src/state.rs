@@ -367,6 +367,8 @@ pub enum Modal {
     Community = 13,
     /// Sunucular: durum, Katıl, sohbet.
     Servers = 14,
+    /// Radyo: tür, istasyonlar, çalar.
+    Radio = 15,
 }
 
 /// Bakım katmanının içeriği.
@@ -580,6 +582,8 @@ pub enum Update {
     LogShared(Result<String, String>),
     /// Bildirim şeridinde gösterilecek metin.
     Notice(String),
+    /// Radyo listesi ve çalar olayları.
+    Radio(crate::radio::RadioUpdate),
     /// İndirilenler taraması bitti: satır başına durum ("mods/x.jar", metin).
     ManualStatus(Vec<(String, String)>),
 }
@@ -667,6 +671,7 @@ pub struct Home {
     /// Son dosya doğrulamanın sonucu: (başarılı mı, özet).
     pub verify_msg: Option<(bool, String)>,
     pub community: crate::community::CommunityState,
+    pub radio: crate::radio::RadioState,
     /// Katıl'dan gelen oyna akışı: oyun açılınca bağlanılacak sunucu (güncelleme sorusu arada kalabilir).
     pub join_server: Option<String>,
     pub log_share: LogShare,
@@ -739,6 +744,7 @@ impl Default for Home {
             care: CareState::default(),
             verify_msg: None,
             community: Default::default(),
+            radio: Default::default(),
             join_server: None,
             log_share: LogShare::Idle,
             pending_action: None,
@@ -1077,6 +1083,7 @@ impl Home {
         }
         match m {
             Modal::Community => self.on_community_open(),
+            Modal::Radio => self.on_radio_open(),
             Modal::Servers => self.on_servers_open(),
             Modal::Backups => {
                 self.backup_msg = None;
@@ -1402,7 +1409,7 @@ impl Home {
 
     /// `apply`'ın doğurduğu sıradaki komut (bekleyen güncelleme ya da yükleyici sürümleri).
     pub fn take_followup(&mut self) -> Option<Cmd> {
-        self.create.followup.take().or_else(|| self.take_deferred_update())
+        self.create.followup.take().or_else(|| self.radio.followup.take()).or_else(|| self.take_deferred_update())
     }
 
     // --- İçerik ---
@@ -1645,6 +1652,7 @@ impl Home {
     pub fn apply(&mut self, u: Update) {
         match u {
             Update::Community(c) => self.apply_community(c),
+            Update::Radio(r) => self.radio.followup = self.apply_radio(r),
             Update::Notice(n) => self.notice = Some(n),
             Update::ManualStatus(rows) => {
                 self.manual_scanning = false;

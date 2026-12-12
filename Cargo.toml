@@ -28,6 +28,7 @@ rpassword = "7"
 keyring = { version = "3", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust", "windows-native"] }
 vulu-auth = { path = "crates/vulu-auth" }
 vulu-play = { path = "crates/vulu-play" }
+vulu-radio = { path = "crates/vulu-radio" }
 hex = "0.4"
 thiserror = "2"
 anyhow = "1"

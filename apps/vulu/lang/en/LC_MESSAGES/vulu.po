@@ -557,3 +557,18 @@ msgstr "CurseForge doesn't allow these files to be downloaded by the launcher. D
 
 msgid "Şimdi denetle"
 msgstr "Check now"
+
+msgid "Ara…"
+msgstr "Search…"
+
+msgid "Durdur"
+msgstr "Stop"
+
+msgid "Çal"
+msgstr "Play"
+
+msgid "Ses düzeyi"
+msgstr "Volume"
+
+msgid "Radyo"
+msgstr "Radio"

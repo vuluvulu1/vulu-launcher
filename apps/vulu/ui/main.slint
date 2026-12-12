@@ -16,9 +16,10 @@ import { ConsoleBody } from "console.slint";
 import { CareBody, CareRow } from "care.slint";
 import { UpdateBanner } from "update_banner.slint";
 import { CommunityBody, ServersBody, CommunityView, ServersView, PersonRow, ServerRow, ChatRow } from "community.slint";
+import { RadioBody, RadioView, RadioRow } from "radio.slint";
 import { SetupWindow } from "setup.slint";
 import { UninstallWindow } from "uninstall.slint";
-export { Theme, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow }
+export { Theme, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, RadioView, RadioRow }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -128,6 +129,15 @@ export component MainWindow inherits Window {
     in property <bool> s-beta;
     in property <string> s-presence: "full";
     in property <bool> s-discord: true;
+    in property <RadioView> radio;
+    in property <string> radio-now;
+    in property <bool> radio-playing;
+    callback radio-toggle();
+    callback radio-genre(string);
+    callback radio-pick(int);
+    callback radio-step(int);
+    callback radio-search(string);
+    callback radio-volume(float, bool);
     // güncelleme şeridi (tür: 0 yok, 1 hazır, 2 oyun kapanınca, 3 iniyor, 4 başarısız, 5 bildirim)
     in property <int> banner-kind;
     in property <string> banner-text;
@@ -245,6 +255,8 @@ export component MainWindow inherits Window {
         play => { root.play(); }
         select(i) => { root.select(i); }
         open-modal(m) => { root.open-modal(m); }
+        radio-now: root.radio-now; radio-playing: root.radio-playing;
+        radio-toggle => { root.radio-toggle(); }
     }
 
     if root.screen == 2 && root.banner-kind != 0: UpdateBanner {
@@ -378,6 +390,16 @@ export component MainWindow inherits Window {
             v: root.community;
             set-tab(i) => { root.community-tab(i); }
             open-url(u) => { root.open-url(u); }
+        } }
+    Modal { open: root.modal == 15; title: @tr("Radyo"); card-width: 600px; card-height: 410px; close => { root.close-modal(); }
+        RadioBody {
+            v: root.radio;
+            genre(g) => { root.radio-genre(g); }
+            pick(i) => { root.radio-pick(i); }
+            toggle => { root.radio-toggle(); }
+            step(d) => { root.radio-step(d); }
+            search(q) => { root.radio-search(q); }
+            volume(x, s) => { root.radio-volume(x, s); }
         } }
     Modal { open: root.modal == 14; title: @tr("Sunucular"); card-width: 660px; card-height: 410px; close => { root.close-modal(); }
         ServersBody {

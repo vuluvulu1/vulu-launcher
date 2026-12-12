@@ -40,6 +40,9 @@ pub struct Settings {
     /// Discord durumu (varsayılan açık). C# adı.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discord_presence: Option<bool>,
+    /// Radyo ses düzeyi 0–100 (varsayılan 40). C# adı.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music_volume: Option<i64>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -74,6 +77,10 @@ impl Settings {
 
     pub fn discord_enabled(&self) -> bool {
         self.discord_presence.unwrap_or(true)
+    }
+
+    pub fn music_volume(&self) -> u8 {
+        self.music_volume.unwrap_or(40).clamp(0, 100) as u8
     }
 
     /// "custom" değilse "auto".
@@ -160,6 +167,8 @@ mod tests {
         assert_eq!((d.presence_mode(), d.discord_enabled()), ("full", true));
         let odd: Settings = serde_json::from_str(r#"{"presenceMode":"tuhaf"}"#).unwrap();
         assert_eq!(odd.presence_mode(), "full");
+        let v: Settings = serde_json::from_str(r#"{"musicVolume":140}"#).unwrap();
+        assert_eq!((v.music_volume(), d.music_volume()), (100, 40));
     }
 
     #[test]

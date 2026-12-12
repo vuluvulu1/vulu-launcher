@@ -61,6 +61,9 @@ export component HomeScreen inherits Rectangle {
     callback play();
     callback select(int);
     callback open-modal(int);
+    in property <string> radio-now;
+    in property <bool> radio-playing;
+    callback radio-toggle();
     property <int> count: root.instances.length;
     property <InstanceRow> cur: root.count > 0 ? root.instances[root.selected] : { name: "", meta: "", update: false };
     background: Theme.paper;
@@ -128,4 +131,12 @@ export component HomeScreen inherits Rectangle {
         }
     }
     if root.count > 0: Link { x: 20px; y: root.height - 34px; text: @tr("+ Paket ekle"); clicked => { root.open-modal(1); } }
+    // radyo şeridi: çal/durdur ve çalan (tıklayınca radyo katmanı)
+    HorizontalLayout {
+        x: root.width - 260px; width: 244px; y: root.height - 40px; height: 28px; spacing: 6px; alignment: end;
+        Link { text: root.radio-playing ? "■" : "▶"; font-size: 15px; vertical-alignment: center;
+            accessible-label: root.radio-playing ? @tr("Durdur") : @tr("Çal"); clicked => { root.radio-toggle(); } }
+        Link { text: "♪ " + root.radio-now; font-size: 12px; vertical-alignment: center; overflow: elide; max-width: 210px;
+            accessible-label: @tr("Radyo"); clicked => { root.open-modal(15); } }
+    }
 }

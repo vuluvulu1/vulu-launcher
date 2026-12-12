@@ -153,6 +153,15 @@ pub enum Msg {
     ShortcutNoInstance,
     ManualWaiting,
     ManualPlaced,
+    Radio,
+    RadioOffline,
+    RadioNoSongs,
+    RadioNoStations,
+    RadioStreamEnded,
+    RadioConnecting,
+    RadioGenreGame,
+    RadioGenreTurkPop,
+    RadioGenreElectronic,
 }
 
 #[cfg(test)]
@@ -276,6 +285,15 @@ pub const ALL: &[Msg] = &[
     Msg::ShortcutNoInstance,
     Msg::ManualWaiting,
     Msg::ManualPlaced,
+    Msg::Radio,
+    Msg::RadioOffline,
+    Msg::RadioNoSongs,
+    Msg::RadioNoStations,
+    Msg::RadioStreamEnded,
+    Msg::RadioConnecting,
+    Msg::RadioGenreGame,
+    Msg::RadioGenreTurkPop,
+    Msg::RadioGenreElectronic,
 ];
 
 pub fn text(key: Msg, lang: Lang) -> &'static str {
@@ -444,6 +462,15 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         Msg::ShortcutNoInstance => ("Kısayoldaki instance bulunamadı: {}", "The shortcut's instance wasn't found: {}"),
         Msg::ManualWaiting => ("İndirilenler klasöründe bekleniyor…", "Waiting in the Downloads folder…"),
         Msg::ManualPlaced => ("Yerine kondu ✓", "Placed ✓"),
+        Msg::Radio => ("Radyo", "Radio"),
+        Msg::RadioOffline => ("vulu Radyo çevrimdışıyken çalmaz.", "vulu Radio doesn't play while offline."),
+        Msg::RadioNoSongs => ("vulu Radyo'da henüz şarkı yok.", "No songs on vulu Radio yet."),
+        Msg::RadioNoStations => ("Bu türde istasyon bulunamadı.", "No stations found in this genre."),
+        Msg::RadioStreamEnded => ("Yayın kesildi.", "The stream stopped."),
+        Msg::RadioConnecting => ("bağlanıyor…", "connecting…"),
+        Msg::RadioGenreGame => ("Oyun müzikleri", "Game music"),
+        Msg::RadioGenreTurkPop => ("Türkçe pop", "Turkish pop"),
+        Msg::RadioGenreElectronic => ("Elektronik", "Electronic"),
         Msg::ShareOffline => ("Çevrimdışıyken günlük paylaşılamaz.", "Logs can't be shared while offline."),
         Msg::PickModpack => ("CurseForge modpack zip'i seç", "Choose a CurseForge modpack zip"),
         Msg::IssueNotAbsolute => ("Tam bir klasör yolu yaz (ör. /home/ali/vulu)", "Enter a full folder path (e.g. /home/ali/vulu)"),

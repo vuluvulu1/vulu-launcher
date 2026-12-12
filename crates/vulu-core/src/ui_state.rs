@@ -20,6 +20,11 @@ pub struct UiState {
     /// Hesap adı → son çevrimiçi açılışta Minecraft sahipliği doğrulanmış mıydı.
     #[serde(default)]
     pub owners: BTreeMap<String, bool>,
+    /// Radyoda son seçilen tür ve istasyon (C# anahtarları).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radio_genre: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radio_station: Option<String>,
 }
 
 impl UiState {
