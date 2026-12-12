@@ -90,6 +90,8 @@ pub enum Cmd {
     CfContentSearch { folder: String, kind: ContentKind, query: String, sort: String, page: u32 },
     CfInstallContent { folder: String, id: u32, file: Option<u32> },
     CheckModUpdates { folder: String },
+    /// Kayıtlı içerik ve paket dosyalarını doğrula, bozuk/eksik olanı yeniden indir.
+    VerifyInstance(String),
     /// (proje, dosya) çiftlerini sırayla güncelle.
     UpdateMods { folder: String, items: Vec<(u32, u32)> },
     RollbackMod { folder: String, project_id: u32 },
@@ -544,6 +546,7 @@ impl Worker {
             Cmd::AddLocalContent { folder, kind } => self.add_local_content(folder, kind).await,
             Cmd::CfContentSearch { folder, kind, query, sort, page } => self.cf_content_search(CfContentKey { folder, kind, query, sort, page }).await,
             Cmd::CfInstallContent { folder, id, file } => self.cf_install_content(folder, id, file).await,
+            Cmd::VerifyInstance(folder) => self.verify_instance(folder).await,
             Cmd::CheckModUpdates { folder } => self.check_mod_updates(folder).await,
             Cmd::UpdateMods { folder, items } => self.update_mods(folder, items).await,
             Cmd::RollbackMod { folder, project_id } => self.rollback_mod(folder, project_id).await,
@@ -1071,6 +1074,21 @@ impl Worker {
             Err(e) => self.send(Update::Job(JobUpdate::Failed(Self::cf_error(&e)))),
         }
         self.load_content(&folder).await;
+    }
+
+    async fn verify_instance(&self, folder: String) {
+        let cancel = match self.try_take_instance_job(&folder, Msg::ContentGameRunning) {
+            Ok(c) => c,
+            Err((m, _)) => {
+                self.send(Update::VerifyDone(Err(t(m).into())));
+                return;
+            }
+        };
+        let log = self.cf_log();
+        let r = content::verify(&self.net, &self.store(), &folder, &Job { cancel: &cancel, log: &*log }).await;
+        self.end_content_job();
+        self.refresh_instances().await;
+        self.send(Update::VerifyDone(r.map_err(|e| Self::cf_error(&e))));
     }
 
     async fn check_mod_updates(&self, folder: String) {
@@ -2532,6 +2550,20 @@ mod tests {
         // bulunan proje kurulur (burada izinsiz dosya: elle-indir listesine girer)
         w.clone().handle(Cmd::InstallMissing { folder: m.folder.clone(), ids: vec!["mod".into()] }).await;
         assert_eq!(w.store().get(&m.folder).unwrap().pending_manual.len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn verify_refuses_while_game_runs_and_clean_instance_reports_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(closed_port(), dir.path());
+        let m = w.store().create("Deneme", "1.21.1", "fabric", Some("0.16.9")).unwrap();
+        w.playing.lock().unwrap().push(m.folder.clone());
+        w.clone().handle(Cmd::VerifyInstance(m.folder.clone())).await;
+        assert!(matches!(updates(&got).last(), Some(Update::VerifyDone(Err(e))) if *e == t(Msg::ContentGameRunning)));
+        w.playing.lock().unwrap().clear();
+        w.clone().handle(Cmd::VerifyInstance(m.folder.clone())).await;
+        assert!(matches!(updates(&got).last(), Some(Update::VerifyDone(Ok(r))) if r.checked == 0));
+        assert!(w.job.lock().unwrap().is_none(), "yuva bırakılmalı");
     }
 
     async fn serve_body_cf() -> vulu_net::testsrv::Server {

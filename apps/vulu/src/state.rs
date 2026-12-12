@@ -540,6 +540,8 @@ pub enum Update {
     CreateFailed(String),
     Content { folder: String, result: Result<Vec<ContentRow>, String> },
     ContentMsg { ok: bool, text: String },
+    /// Dosya doğrulama bitti.
+    VerifyDone(Result<vulu_core::content::VerifyReport, String>),
     /// Güncelleme denetimi bitti.
     ModUpdates { folder: String, result: Result<Vec<vulu_core::content::ModUpdate>, String> },
     /// Güncelleme/geri alma bitti: `done` proje kimlikleri artık güncel sayılır.
@@ -633,6 +635,8 @@ pub struct Home {
     pub create: CreateState,
     pub content: ContentState,
     pub care: CareState,
+    /// Son dosya doğrulamanın sonucu: (başarılı mı, özet).
+    pub verify_msg: Option<(bool, String)>,
 }
 
 /// Onay bekleyen yedek eylemi (iki adımlı düğme).
@@ -681,6 +685,7 @@ impl Default for Home {
             create: CreateState::default(),
             content: ContentState::default(),
             care: CareState::default(),
+            verify_msg: None,
         }
     }
 }
@@ -1455,6 +1460,18 @@ impl Home {
         Some(Cmd::RollbackMod { folder: self.content.folder.clone(), project_id: row.project_id })
     }
 
+    /// Instance katmanındaki "Dosyaları doğrula".
+    pub fn on_verify(&mut self) -> Option<Cmd> {
+        if self.screen != Screen::Home || self.game_active() || self.job.is_some() || self.update_applying() || !self.online {
+            return None;
+        }
+        let folder = self.current()?.folder.clone();
+        self.job = Some(Job { pack: format!("verify:{folder}"), text: String::new(), backup: false });
+        self.job_error = None;
+        self.verify_msg = None;
+        Some(Cmd::VerifyInstance(folder))
+    }
+
     pub fn on_cancel_job(&mut self) -> Option<Cmd> {
         self.job.as_ref().map(|_| Cmd::CancelJob)
     }
@@ -1648,6 +1665,26 @@ impl Home {
                 }
             }
             Update::ContentMsg { ok, text } => self.content.msg = Some((ok, text)),
+            Update::VerifyDone(result) => {
+                self.job = None;
+                self.verify_msg = Some(match result {
+                    Ok(r) => (
+                        r.failed.is_empty(),
+                        {
+                            let mut text = t(Msg::VerifyDone)
+                                .replacen("{}", &r.checked.to_string(), 1)
+                                .replacen("{}", &r.repaired.len().to_string(), 1)
+                                .replacen("{}", &r.manual.len().to_string(), 1)
+                                .replacen("{}", &r.failed.len().to_string(), 1);
+                            if !r.failed.is_empty() {
+                                text.push_str(&format!(" — {}", r.failed.join("; ")));
+                            }
+                            text
+                        },
+                    ),
+                    Err(e) => (false, e),
+                });
+            }
             Update::ModUpdates { folder, result } => {
                 if self.content.folder == folder {
                     self.content.checking = false;
@@ -2555,6 +2592,20 @@ mod tests {
             folder: folder.into(),
             result: Ok(vec![content_row(0, "mods/a.jar", false), content_row(0, "mods/b.jar", true), content_row(1, "resourcepacks/r.zip", false)]),
         });
+    }
+
+    #[test]
+    fn verify_runs_as_a_job_and_reports_a_summary() {
+        let mut h = own_home();
+        assert!(matches!(h.on_verify(), Some(Cmd::VerifyInstance(f)) if f == "own"));
+        assert!(h.job.is_some() && h.on_verify().is_none(), "iş sürerken ikinci doğrulama yok");
+        let report = vulu_core::content::VerifyReport { checked: 5, repaired: vec!["a".into()], failed: vec!["b: hata".into()], manual: vec![] };
+        h.apply(Update::VerifyDone(Ok(report)));
+        assert!(h.job.is_none());
+        let (ok, text) = h.verify_msg.clone().unwrap();
+        assert!(!ok && text.starts_with("5 dosya denetlendi · 1 onarıldı · 0 elle indirilecek · 1 onarılamadı") && text.contains("b: hata"), "{text}");
+        h.play = PlayButton::InGame;
+        assert!(h.on_verify().is_none(), "oyun açıkken doğrulama yok");
     }
 
     #[test]

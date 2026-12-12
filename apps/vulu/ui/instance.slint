@@ -29,6 +29,12 @@ export component InstanceBody inherits VerticalLayout {
     callback open-backups();
     callback set-ram(int);
     callback delete();
+    callback verify();
+    callback cancel-job();
+    in property <bool> job-active;
+    in property <string> job-text;
+    in property <string> verify-msg;
+    in property <bool> verify-ok;
     property <bool> confirm;
     spacing: 4px;
     Row { label: @tr("İçerik"); GhostButton { text: @tr("İçeriği aç"); clicked => { root.open-content(); } } Rectangle { } }
@@ -39,6 +45,14 @@ export component InstanceBody inherits VerticalLayout {
         Text { text: root.modpack-version; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
         GhostButton { text: @tr("Sürümü değiştir"); enabled: !root.busy; clicked => { root.open-versions(); } }
     }
+    Row {
+        label: @tr("Dosyalar");
+        GhostButton { text: @tr("Dosyaları doğrula"); enabled: !root.busy; clicked => { root.verify(); } }
+        if root.job-active: Text { text: root.job-text; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; }
+        if root.job-active: GhostButton { text: @tr("İptal"); tint: Theme.danger; clicked => { root.cancel-job(); } }
+        if !root.job-active: Rectangle { }
+    }
+    if root.verify-msg != "": Text { text: root.verify-msg; color: root.verify-ok ? Theme.ok : Theme.danger; font-size: 11px; wrap: word-wrap; }
     Row { label: @tr("Klasör"); GhostButton { text: @tr("Klasörü aç"); clicked => { root.open-folder(); } } Rectangle { } }
     Row {
         label: "RAM";

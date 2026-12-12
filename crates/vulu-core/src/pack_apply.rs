@@ -192,7 +192,7 @@ pub async fn apply(net: &Net, store: &InstanceStore, pack: &SharedPack, meta: &m
 }
 
 /// Önce vulu aynası (varsa), inmezse asıl kaynak; sha1/sha512/boyut doğrulanır.
-async fn download_mod(
+pub(crate) async fn download_mod(
     net: &Net,
     api_base: &str,
     m: &PackMod,
@@ -222,7 +222,7 @@ async fn download_mod(
 }
 
 /// Elle indirilecek dosyayı bekleyenlere ekler (yerinde ve sağlamsa eklemez).
-fn queue_manual(dir: &Path, meta: &mut InstanceMeta, m: &PackMod) {
+pub(crate) fn queue_manual(dir: &Path, meta: &mut InstanceMeta, m: &PackMod) {
     if let (Some(path), Some(sha1)) = (resolve_inside(dir, &m.file), m.sha1.as_deref())
         && let Ok(bytes) = std::fs::read(path)
     {

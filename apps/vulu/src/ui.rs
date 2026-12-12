@@ -282,6 +282,9 @@ pub fn render(ui: &MainWindow, h: &Home) {
         crate::state::CareMode::Missing => (t(Msg::MissingHeading), t(Msg::MissingPlayAnyway)),
     };
     ui.set_care_busy(h.care.busy);
+    let (verify_ok, verify_msg) = h.verify_msg.clone().unwrap_or_default();
+    ui.set_verify_msg(verify_msg.into());
+    ui.set_verify_ok(verify_ok);
     ui.set_care_heading(care_heading.into());
     ui.set_care_primary(care_primary.into());
     let (care_ok, care_msg) = h.care.msg.clone().unwrap_or_default();

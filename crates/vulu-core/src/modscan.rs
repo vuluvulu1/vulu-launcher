@@ -89,7 +89,7 @@ pub fn scan(instance_dir: &Path, loader: &str) -> Scan {
             }
         }
     }
-    missing.sort_by(|a, b| a.id.to_ascii_lowercase().cmp(&b.id.to_ascii_lowercase()));
+    missing.sort_by_key(|m| m.id.to_ascii_lowercase());
     Scan { mods, missing }
 }
 
@@ -101,8 +101,10 @@ pub fn missing_dependencies(instance_dir: &Path, loader: &str) -> Vec<Missing> {
     scan(instance_dir, loader).missing
 }
 
+type OwnerFn = dyn Fn(&str) -> Option<String>;
+
 /// Sınıfı (com.ornek.mod.Sinif) içeren modun asıl kimliği; gömülü jar'lara da bakar. Taramayı ilk soruda yapar.
-pub fn class_owner(instance_dir: &Path) -> Box<dyn Fn(&str) -> Option<String>> {
+pub fn class_owner(instance_dir: &Path) -> Box<OwnerFn> {
     let dir = instance_dir.to_path_buf();
     let mods: OnceCell<Vec<ModInfo>> = OnceCell::new();
     Box::new(move |class| {

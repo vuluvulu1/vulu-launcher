@@ -162,6 +162,9 @@ export component MainWindow inherits Window {
     in property <string> ann-author;
     in property <string> ann-date;
     in property <string> console-text;
+    in property <string> verify-msg;
+    in property <bool> verify-ok;
+    callback verify-instance();
     in property <string> care-heading;
     in property <[CareRow]> care-rows;
     in property <string> care-msg;
@@ -283,7 +286,7 @@ export component MainWindow inherits Window {
             cancel-job => { root.cancel-job(); }
         } }
     Modal {
-        open: root.modal == 2; card-width: 560px; card-height: 366px; close => { root.close-modal(); }
+        open: root.modal == 2; card-width: 560px; card-height: 420px; close => { root.close-modal(); }
         title: root.instances.length > 0 ? root.instances[root.selected].name : "Instance";
         InstanceBody {
             update: root.inst-update; ram: root.inst-ram; busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
@@ -295,6 +298,9 @@ export component MainWindow inherits Window {
             open-backups => { root.open-modal(9); }
             set-ram(gb) => { root.set-ram(gb); }
             delete => { root.delete-instance(); }
+            verify => { root.verify-instance(); }
+            cancel-job => { root.cancel-job(); }
+            job-active: root.job-active; job-text: root.job-text; verify-msg: root.verify-msg; verify-ok: root.verify-ok;
         } }
     Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 580px; card-height: 380px; close => { root.close-modal(); }
         SettingsBody {

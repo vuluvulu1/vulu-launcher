@@ -766,6 +766,160 @@ pub fn rollback(store: &InstanceStore, folder: &str, project_id: u32) -> Result<
     Ok(record)
 }
 
+// --- Dosya doğrulama ---
+
+/// Doğrulama sonucu.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct VerifyReport {
+    /// Denetlenen dosya sayısı.
+    pub checked: usize,
+    /// Bozuk ya da eksik olup yeniden indirilenler.
+    pub repaired: Vec<String>,
+    /// Onarılamayanlar ("ad: neden").
+    pub failed: Vec<String>,
+    /// CurseForge'un elle indirilmesini istediği ve bekleyenlere eklenenler.
+    pub manual: Vec<String>,
+}
+
+/// Instance'ın kayıtlı içeriğini ve (vulu Packs ise) paket dosyalarını sha1'e göre denetler; bozuk ya da eksik olanı
+/// yeniden indirir. Kullanıcının kendi dosyalarına, ayarlara ve dünyalara dokunmaz. Kapalı dosya kapalı kalır.
+pub async fn verify(net: &vulu_net::Net, store: &InstanceStore, folder: &str, job: &Job<'_>) -> Result<VerifyReport> {
+    let meta = store.get(folder)?;
+    let pack = match &meta.shared_pack_id {
+        Some(id) => {
+            let pack = crate::packs::get(net, id).await?.ok_or_else(|| invalid("Paket sunucuda bulunamadı."))?;
+            crate::packs::validate_versions(&pack)?;
+            Some(pack)
+        }
+        None => None,
+    };
+    let api_base = net.server().map(|s| s.api_base()).unwrap_or_default();
+    verify_in(&Ctx { net, cdn: None }, store, folder, pack.as_ref(), &api_base, job).await
+}
+
+/// Dosya beklenenle aynı mı: sha1 biliniyorsa sha1, yoksa boş olmaması yeter.
+fn file_ok(path: &Path, sha1: Option<&str>) -> bool {
+    match std::fs::metadata(path) {
+        Ok(m) if m.is_file() && m.len() > 0 => sha1.is_none_or(|w| file_sha1(path).is_ok_and(|h| h.eq_ignore_ascii_case(w))),
+        _ => false,
+    }
+}
+
+/// Dosyanın diskteki hâli: açıksa kendisi, yalnız kapalı kopya varsa o, hiçbiri yoksa açık yol (eksik).
+fn actual_path(path: &Path) -> PathBuf {
+    let off = path_with_disabled(path);
+    if !exists(path) && exists(&off) { off } else { path.to_path_buf() }
+}
+
+pub(crate) async fn verify_in(
+    ctx: &Ctx<'_>,
+    store: &InstanceStore,
+    folder: &str,
+    pack: Option<&crate::packs::SharedPack>,
+    api_base: &str,
+    job: &Job<'_>,
+) -> Result<VerifyReport> {
+    let mut meta = store.get(folder)?;
+    let dir = store.path_of(folder);
+    let mut report = VerifyReport::default();
+    let cancelled = || -> Error { vulu_net::Error::Cancelled.into() };
+
+    // 1. vulu Packs: paket dosyaları (proje başına ilk kayıt)
+    if let Some(pack) = pack {
+        let mut seen: Vec<&str> = vec![];
+        for m in &pack.mods {
+            if seen.contains(&m.project_id.as_str()) {
+                continue;
+            }
+            seen.push(&m.project_id);
+            if job.cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            let name = if m.title.is_empty() { m.file.clone() } else { m.title.clone() };
+            let sha1 = m.sha1.as_deref().filter(|s| !s.is_empty());
+            let Some(path) = resolve_inside(&dir, &m.file) else {
+                report.failed.push(format!("{name}: geçersiz dosya yolu"));
+                continue;
+            };
+            report.checked += 1;
+            let actual = actual_path(&path);
+            if file_ok(&actual, sha1) {
+                continue;
+            }
+            (job.log)(&format!("{name} onarılıyor..."));
+            if m.manual {
+                crate::pack_apply::queue_manual(&dir, &mut meta, m);
+                report.manual.push(name);
+                continue;
+            }
+            match crate::pack_apply::download_mod(ctx.net, api_base, m, actual, job.cancel, job.log).await {
+                Ok(()) => report.repaired.push(name),
+                Err(Error::Net(vulu_net::Error::Cancelled)) => return Err(cancelled()),
+                Err(e) => report.failed.push(format!("{name}: {e}")),
+            }
+        }
+    }
+
+    // 2. CurseForge'dan kurulan kayıtlı içerik (vulu Packs'in kendi dosyaları yukarıda denetlendi)
+    let records: Vec<InstalledContent> = meta
+        .content
+        .iter()
+        .filter(|c| c.source.as_deref() == Some(CURSEFORGE) && c.version_id.parse::<u32>().is_ok() && !(pack.is_some() && c.from_pack))
+        .cloned()
+        .collect();
+    if !records.is_empty() {
+        let ids: Vec<u32> = records.iter().filter_map(|c| c.version_id.parse().ok()).collect();
+        match curseforge::files_by_ids(ctx.net, &ids).await {
+            Err(e) => report.failed.push(format!("CurseForge'a ulaşılamadı: {e}")),
+            Ok(files) => {
+                let mut projects: Option<Vec<curseforge::CfMod>> = None;
+                for c in &records {
+                    if job.cancel.is_cancelled() {
+                        return Err(cancelled());
+                    }
+                    let Some(path) = resolve_inside(&dir, &base_of(&c.file)) else { continue };
+                    report.checked += 1;
+                    let Some(file) = files.iter().find(|f| f.id.to_string() == c.version_id) else {
+                        if !file_ok(&actual_path(&path), None) {
+                            report.failed.push(format!("{}: dosya bozuk ya da eksik ve kaynağında artık bulunamıyor", c.title));
+                        }
+                        continue;
+                    };
+                    let actual = actual_path(&path);
+                    let sha1 = file.sha1();
+                    if file_ok(&actual, sha1.as_deref()) {
+                        continue;
+                    }
+                    let url = file.download_url.as_deref().unwrap_or("");
+                    if url.is_empty() || !allowed_source(url) {
+                        // Yapımcı başka uygulamalardan indirmeye izin vermiyor: elle indirilecekler listesine
+                        if projects.is_none() {
+                            let pids: Vec<u32> = records.iter().filter_map(|c| c.project_id.parse().ok()).collect();
+                            projects = Some(curseforge::mods_by_ids(ctx.net, &pids).await.unwrap_or_default());
+                        }
+                        let project = projects.as_ref().and_then(|p| p.iter().find(|p| p.id.to_string() == c.project_id));
+                        let folder_name = c.file.split('/').next().unwrap_or("mods");
+                        let manual = crate::cf_modpack::manual_of(project, file, folder_name);
+                        meta.pending_manual.retain(|p| p.file_id != manual.file_id);
+                        meta.pending_manual.push(manual);
+                        report.manual.push(c.title.clone());
+                        continue;
+                    }
+                    (job.log)(&format!("{} onarılıyor...", c.title));
+                    let item = DownloadItem { url: ctx.fetch_url(url), path: actual, sha1, size: (file.file_length > 0).then_some(file.file_length), sha512: None };
+                    match ctx.net.download_all_cancel(vec![item], 1, vulu_net::Existing::Hash, job.cancel, |_, _| {}).await {
+                        Ok(()) => report.repaired.push(c.title.clone()),
+                        Err(vulu_net::Error::Cancelled) => return Err(cancelled()),
+                        Err(e) => report.failed.push(format!("{}: {e}", c.title)),
+                    }
+                }
+            }
+        }
+    }
+    store.save(&meta)?;
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1116,6 +1270,9 @@ mod tests {
                         .filter_map(|x| x.as_u64())
                         .collect();
                     json(self.mods.iter().filter(|m| want.contains(&m["id"].as_u64().unwrap())).cloned().collect())
+                } else if path == "/api/curseforge/files" {
+                    let want: Vec<u64> = serde_json::from_str::<serde_json::Value>(body).unwrap()["fileIds"].as_array().unwrap().iter().filter_map(|x| x.as_u64()).collect();
+                    json(self.files.iter().filter(|f| want.contains(&f["id"].as_u64().unwrap())).cloned().collect())
                 } else if let Some(rest) = path.strip_prefix("/api/curseforge/mods/") {
                     let (id, query) = rest.split_once("/files?").expect("dosya sorgusu");
                     let id: u64 = id.parse().unwrap();
@@ -1669,5 +1826,94 @@ mod tests {
         assert!(rollback(&e.store, &m2.folder, 10).is_err());
         assert!(e.store.get(&m2.folder).unwrap().update_history.is_empty());
         assert_eq!(files_in(&e, &m2.folder, "mods"), ["mod-2.jar"], "bozuk geri alma mevcut dosyaya dokunmaz");
+    }
+
+    // --- doğrulama ---
+
+    fn sha1_hex(b: &[u8]) -> String {
+        sha1(b)
+    }
+
+    async fn ver(e: &Env, srv: &Server, folder: &str, pack: Option<&crate::packs::SharedPack>) -> Result<VerifyReport> {
+        let n = net(srv.port);
+        let cancel = CancellationToken::new();
+        let job = Job { cancel: &cancel, log: &|_| {} };
+        let ctx = Ctx { net: &n, cdn: Some(format!("http://127.0.0.1:{}", srv.port)) };
+        verify_in(&ctx, &e.store, folder, pack, &format!("http://127.0.0.1:{}/api", srv.port), &job).await
+    }
+
+    #[tokio::test]
+    async fn verify_repairs_corrupt_and_missing_recorded_content_and_keeps_user_files() {
+        let srv = two_versions().serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        // 1: bozuk, 2: eksik (kapalı olarak kayıtlı değil), kullanıcı dosyaları yerinde kalır
+        e.put(&m.folder, "mods/mod-1.jar", b"BOZUK");
+        e.put(&m.folder, "mods/benim.jar", b"kullanici");
+        e.put(&m.folder, "config/x.toml", b"cfg");
+        track(&e, &m.folder, "10", "1", "mods/mod-1.jar", false);
+        track(&e, &m.folder, "10", "2", "mods/mod-2.jar", false);
+        let r = ver(&e, &srv, &m.folder, None).await.unwrap();
+        assert_eq!((r.checked, r.repaired.len(), r.failed.len(), r.manual.len()), (2, 2, 0, 0), "{r:?}");
+        assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/mod-1.jar")).unwrap(), b"v1");
+        assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/mod-2.jar")).unwrap(), b"v2");
+        assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/benim.jar")).unwrap(), b"kullanici");
+        assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("config/x.toml")).unwrap(), b"cfg");
+        // sağlam dosyalar bir daha indirilmez
+        let hits = blob_hits(&srv);
+        let r = ver(&e, &srv, &m.folder, None).await.unwrap();
+        assert_eq!((r.checked, r.repaired.len()), (2, 0));
+        assert_eq!(blob_hits(&srv), hits);
+    }
+
+    #[tokio::test]
+    async fn verify_repairs_a_disabled_file_in_place_and_queues_closed_downloads() {
+        let mut cf = two_versions();
+        cf.project(20, 6);
+        cf.file(20, 5, "kapali-dist.jar", b"k", 1, "2026-01-01T00:00:00Z", "1.21.1", "Fabric", &[]);
+        let mut srv_cf = cf;
+        // dağıtıma kapalı: indirme adresi yok
+        srv_cf.files.iter_mut().find(|f| f["id"] == 5).unwrap()["downloadUrl"] = serde_json::Value::Null;
+        let srv = srv_cf.serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        e.put(&m.folder, "mods/mod-1.jar.disabled", b"BOZUK");
+        track(&e, &m.folder, "10", "1", "mods/mod-1.jar", false);
+        track(&e, &m.folder, "20", "5", "mods/kapali-dist.jar", false);
+        let r = ver(&e, &srv, &m.folder, None).await.unwrap();
+        assert_eq!((r.repaired.len(), r.manual.len()), (1, 1), "{r:?}");
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["mod-1.jar.disabled"], "kapalı dosya kapalı kalarak onarılır");
+        assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/mod-1.jar.disabled")).unwrap(), b"v1");
+        assert_eq!(e.store.get(&m.folder).unwrap().pending_manual.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn verify_repairs_pack_files_from_the_mirror_and_reports_unrepairable() {
+        let good = b"paket modu";
+        let mut cf = Cf::default();
+        cf.blobs.insert(format!("/api/packs/blob/{}", sha1_hex(good)), good.to_vec());
+        let srv = cf.serve().await;
+        let e = Env::new();
+        let mut m = e.inst("fabric");
+        m.shared_pack_id = Some("p1".into());
+        e.store.save(&m).unwrap();
+        e.put(&m.folder, "mods/paket.jar", b"BOZUK");
+        e.put(&m.folder, "mods/benim.jar", b"kullanici");
+        let pm = |file: &str, body: &[u8], mirrored: bool| crate::packs::PackMod {
+            project_id: file.into(),
+            title: file.into(),
+            file: format!("mods/{file}"),
+            url: "http://127.0.0.1:1/yok".into(),
+            sha1: Some(sha1_hex(body)),
+            size: body.len() as u64,
+            mirrored,
+            ..Default::default()
+        };
+        let pack = crate::packs::SharedPack { id: "p1".into(), mods: vec![pm("paket.jar", good, true), pm("yok.jar", b"baska", true)], ..Default::default() };
+        let r = ver(&e, &srv, &m.folder, Some(&pack)).await.unwrap();
+        assert_eq!((r.checked, r.repaired.as_slice()), (2, ["paket.jar".to_string()].as_slice()), "{r:?}");
+        assert_eq!(r.failed.len(), 1, "sunucuda olmayan dosya onarılamaz ve bildirilir: {r:?}");
+        assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/paket.jar")).unwrap(), good);
+        assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/benim.jar")).unwrap(), b"kullanici");
     }
 }

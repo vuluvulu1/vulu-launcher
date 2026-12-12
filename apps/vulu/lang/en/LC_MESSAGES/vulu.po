@@ -474,3 +474,9 @@ msgstr "Update"
 
 msgid "Geri al"
 msgstr "Roll back"
+
+msgid "Dosyalar"
+msgstr "Files"
+
+msgid "Dosyaları doğrula"
+msgstr "Verify files"

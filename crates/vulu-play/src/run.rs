@@ -42,7 +42,7 @@ pub fn crash_event(dir: &Path, started: SystemTime, code: Option<i32>, tail: &Ve
     let output = tail.iter().map(String::as_str).collect::<Vec<_>>().join("\n");
     let owner = vulu_core::modscan::class_owner(dir);
     let findings = crash::analyze(ExitFacts { code, jvm_crashed: inputs.jvm_crashed }, &inputs.report, &inputs.log, &output, Some(&*owner));
-    (!findings.is_empty()).then(|| Event::Crash(CrashReport { report_name: inputs.report_name, findings }))
+    (!findings.is_empty()).then_some(Event::Crash(CrashReport { report_name: inputs.report_name, findings }))
 }
 
 impl Running {
