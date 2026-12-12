@@ -46,6 +46,8 @@ pub struct CommunityState {
     /// Gönderim başarılı olunca artar (yazı alanı temizlenir).
     pub draft_rev: u64,
     pub join_msg: Option<String>,
+    /// Her değişiklikte artar (görünüm yalnız değişince yeniden kurulur).
+    pub rev: u64,
 }
 
 /// Topluluk güncellemeleri (denetleyiciden).
@@ -84,6 +86,7 @@ impl Home {
 
     /// Topluluk katmanı açıldı.
     pub(crate) fn on_community_open(&mut self) -> Option<Cmd> {
+        self.community.rev += 1;
         self.community.ticks = 0;
         self.community.error = None;
         if !self.community_ready() {
@@ -94,11 +97,13 @@ impl Home {
     }
 
     pub fn on_community_tab(&mut self, i: usize) {
+        self.community.rev += 1;
         self.community.tab = i.min(1);
     }
 
     /// Sunucular katmanı açıldı.
     pub(crate) fn on_servers_open(&mut self) -> Option<Cmd> {
+        self.community.rev += 1;
         let c = &mut self.community;
         c.join_msg = None;
         c.chat_msg = None;
@@ -120,6 +125,7 @@ impl Home {
 
     /// Katman kapanınca sohbet bırakılır (yoklama durur).
     pub(crate) fn on_community_closed(&mut self) {
+        self.community.rev += 1;
         self.community.chat_for = None;
         self.community.chat.clear();
         self.community.chat_seq = 0;
@@ -151,6 +157,7 @@ impl Home {
     }
 
     pub fn on_select_server(&mut self, i: usize) -> Option<Cmd> {
+        self.community.rev += 1;
         let s = self.community.servers.get(i)?.clone();
         let c = &mut self.community;
         c.sel = i;
@@ -183,6 +190,7 @@ impl Home {
     }
 
     pub fn on_chat_send(&mut self, text: &str) -> Option<Cmd> {
+        self.community.rev += 1;
         let c = &mut self.community;
         let id = c.chat_for.clone()?;
         let text = text.trim();
@@ -198,39 +206,48 @@ impl Home {
         Some(Cmd::SendChat { id, text: text.to_string() })
     }
 
-    /// Katıl: sunucunun paketiyle (kuruluysa), paketsiz sunucuda seçili instance'la oyunu sunucuya bağlanarak açar.
+    /// Katıl: sunucunun paketiyle (kuruluysa); paketsiz sunucuda sunucunun Minecraft sürümüne uyan instance'la
+    /// (seçili uyuyorsa o), sürüm bilinmiyorsa seçiliyle oyunu sunucuya bağlanarak açar.
     pub fn on_join(&mut self, i: usize) -> Option<Cmd> {
         let s = self.community.servers.get(i)?.clone();
+        self.community.rev += 1;
         self.community.join_msg = None;
-        let idx = match &s.pack_id {
-            Some(pack) => match self.instances.iter().position(|v| v.pack_id.as_deref() == Some(pack.as_str())) {
-                Some(idx) => idx,
-                None => {
-                    self.community.join_msg = Some(t(Msg::JoinNeedPack).into());
-                    return None;
-                }
-            },
-            None if self.instances.is_empty() => {
-                self.community.join_msg = Some(t(Msg::JoinNoInstance).into());
+        let (host, _) = vulu_net::ping::split_address(s.address.trim());
+        if !vulu_net::ping::valid_host(&host) {
+            self.community.join_msg = Some(t(Msg::JoinBadAddress).into());
+            return None;
+        }
+        let found = match &s.pack_id {
+            Some(pack) => self.instances.iter().position(|v| v.pack_id.as_deref() == Some(pack.as_str())).ok_or(Msg::JoinNeedPack),
+            None if self.instances.is_empty() => Err(Msg::JoinNoInstance),
+            None if s.mc_version.is_empty() || self.instances.get(self.selected).is_some_and(|v| v.mc == s.mc_version) => Ok(self.selected),
+            None => self.instances.iter().position(|v| v.mc == s.mc_version).ok_or(Msg::JoinNoVersion),
+        };
+        let idx = match found {
+            Ok(idx) => idx,
+            Err(m) => {
+                self.community.join_msg = Some(t(m).replace("{}", &s.mc_version));
                 return None;
             }
-            None => self.selected,
         };
         if self.play_locked() {
             self.community.join_msg = Some(t(Msg::JoinBusy).into());
             return None;
         }
+        let before = self.selected;
         self.select(idx);
-        self.join_server = Some(s.address.clone());
+        self.join_server = Some(s.address.trim().to_string());
         let cmd = self.play_flow();
         if cmd.is_none() && !matches!(self.modal, Modal::UpdatePrompt | Modal::Manual) {
             self.join_server = None;
+            self.select(before);
         }
         cmd
     }
 
     pub(crate) fn apply_community(&mut self, u: CommunityUpdate) {
         let c = &mut self.community;
+        c.rev += 1;
         match u {
             CommunityUpdate::People(Ok((people, friends))) => {
                 c.people = people;
@@ -295,8 +312,13 @@ fn merge_chat(c: &mut CommunityState, from: ChatFrom, page: ChatPage) {
                 return;
             }
             let last = c.chat.last().map_or(0, |l| l.seq);
+            let before = c.chat.len();
             c.chat.extend(page.messages.into_iter().filter(|m| m.seq > last));
             c.chat_seq = page.seq;
+            // eski satırlar yüklendiyse yeni satır gelmedikçe kırpılmaz
+            if c.chat.len() == before {
+                return;
+            }
         }
         ChatFrom::Before(_) => {
             let first = c.chat.first().map_or(u64::MAX, |l| l.seq);
@@ -418,9 +440,24 @@ thread_local! {
     static DRAFT_REV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// Son çizilen görünümün anahtarı: (katman, değişiklik sayacı, OYNA kilitli mi, hesap).
+type DrawKey = (Modal, u64, bool, Option<String>);
+
+thread_local! {
+    static DRAWN: std::cell::RefCell<Option<DrawKey>> = const { std::cell::RefCell::new(None) };
+}
+
 pub fn render(ui: &MainWindow, h: &Home) {
-    ui.set_community(community_view(h));
-    ui.set_servers(servers_view(h));
+    // Görünüm yalnız katman açıkken ve bir şey değişince yeniden kurulur (oyun çıktısının her satırında değil)
+    let key = (h.modal, h.community.rev, h.play_locked(), h.account.clone());
+    let open = matches!(h.modal, Modal::Community | Modal::Servers);
+    if open && DRAWN.with(|d| d.borrow().as_ref() != Some(&key)) {
+        ui.set_community(community_view(h));
+        ui.set_servers(servers_view(h));
+        DRAWN.with(|d| *d.borrow_mut() = Some(key));
+    } else if !open {
+        DRAWN.with(|d| *d.borrow_mut() = None);
+    }
     DRAFT_REV.with(|r| {
         if r.get() != h.community.draft_rev {
             r.set(h.community.draft_rev);
@@ -570,5 +607,45 @@ mod tests {
         assert_eq!(presence_detail(&p), "SMP · 1.21.1 fabric · oyun.vulu");
         let v = Presence { state: "playing".into(), mc_version: "1.21.1".into(), loader: "vanilla".into(), ..Default::default() };
         assert_eq!(presence_detail(&v), "Minecraft · 1.21.1");
+    }
+
+    #[test]
+    fn packless_join_matches_the_server_version_and_rejects_bad_addresses() {
+        let mut h = home();
+        h.instances[0].mc = "1.20.1".into();
+        h.instances.push(InstanceView { folder: "yeni".into(), name: "Yeni".into(), mc: "1.21.1".into(), ..Default::default() });
+        let mut srv = server("v", None, false);
+        srv.mc_version = "1.21.1".into();
+        let mut old = server("o", None, false);
+        old.mc_version = "1.8.9".into();
+        let mut bad = server("b", None, false);
+        bad.address = "--demo".into();
+        h.apply_community(CommunityUpdate::Servers(Ok(vec![srv, old, bad])));
+        assert!(h.on_join(2).is_none());
+        assert_eq!(h.community.join_msg.as_deref(), Some(t(Msg::JoinBadAddress)));
+        assert!(h.on_join(1).is_none());
+        assert!(h.community.join_msg.as_deref().unwrap().contains("1.8.9"));
+        assert_eq!(h.selected, 0, "başarısız Katıl seçimi değiştirmez");
+        assert!(matches!(h.on_join(0), Some(Cmd::Play { ref folder, .. }) if folder == "yeni"));
+    }
+
+    #[test]
+    fn play_anyway_after_missing_deps_keeps_the_server() {
+        let mut h = home();
+        h.apply_community(CommunityUpdate::Servers(Ok(vec![server("b", None, false)])));
+        assert!(h.on_join(0).is_some());
+        h.apply(Update::MissingDeps { folder: "kendi".into(), items: vec![("yacl".into(), vec!["A".into()])], server: Some("b.vulu:25565".into()) });
+        assert!(matches!(h.on_care_primary(), Some(Cmd::PlayAnyway { server: Some(ref s), .. }) if s == "b.vulu:25565"));
+    }
+
+    #[test]
+    fn logout_and_account_switch_forget_community_state() {
+        let mut h = home();
+        h.apply_community(CommunityUpdate::People(Ok((vec![Presence { username: "x".into(), ..Default::default() }], Friends::default()))));
+        h.apply(Update::LoggedIn { user: "baska".into(), online: true, can_offline: false });
+        assert!(h.community.people.is_empty());
+        h.apply_community(CommunityUpdate::People(Ok((vec![Presence::default()], Friends::default()))));
+        h.apply(Update::NeedLogin(None));
+        assert!(h.community.people.is_empty());
     }
 }

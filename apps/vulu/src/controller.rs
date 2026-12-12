@@ -30,7 +30,7 @@ pub enum Cmd {
     /// `server`: açılınca bağlanılacak sunucu (Katıl).
     Play { folder: String, update: bool, server: Option<String> },
     /// Eksik bağımlılık uyarısına rağmen oyna.
-    PlayAnyway { folder: String },
+    PlayAnyway { folder: String, server: Option<String> },
     /// Eksik modları CurseForge'dan kur (kimlikler mod kimliğidir).
     InstallMissing { folder: String, ids: Vec<String> },
     InstallPack(String),
@@ -213,10 +213,16 @@ struct Worker {
     playing_now: Mutex<Option<PresenceBody>>,
     /// Durum değişti: bildirim döngüsü beklemeden çalışır.
     presence_wake: tokio::sync::Notify,
+    /// Bütün durum istekleri bununla sıralanır: çıkıştaki silme, yoldaki bir bildirimden sonra gider.
+    presence_lock: tokio::sync::Mutex<()>,
+    /// Launcher kapanıyor: artık durum bildirilmez.
+    closing: std::sync::atomic::AtomicBool,
 }
 
 /// Durum bildirimi aralığı (sunucu 2 dk ses gelmeyeni çevrimdışı sayar).
 const PRESENCE_EVERY: std::time::Duration = std::time::Duration::from_secs(45);
+/// Tek bir durum isteğinin süresi (kilit uzun tutulmasın).
+const PRESENCE_REQ: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// İşçiyi başlatır; açılışta kayıtlı oturumla şifresiz giriş dener.
 pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink, updater: Option<Updater>) -> anyhow::Result<(mpsc::UnboundedSender<Cmd>, Shutdown)> {
@@ -298,6 +304,8 @@ impl Worker {
             sources: Mutex::new(Default::default()),
             playing_now: Mutex::new(None),
             presence_wake: tokio::sync::Notify::new(),
+            presence_lock: tokio::sync::Mutex::new(()),
+            closing: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -325,7 +333,11 @@ impl Worker {
         if let Some(t) = self.job.lock().unwrap().as_ref() {
             t.cancel();
         }
-        self.clear_presence().await;
+        // önce bildirim kapanır, sonra (yoldaki bildirim bitince) listeden düşülür
+        self.closing.store(true, std::sync::atomic::Ordering::SeqCst);
+        if self.user.lock().unwrap().is_some() {
+            self.drop_presence().await;
+        }
         let until = std::time::Instant::now() + limit;
         while self.job.lock().unwrap().is_some() && std::time::Instant::now() < until {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -415,7 +427,7 @@ impl Worker {
                 Err(e) => self.send(Update::NeedLogin(Some(auth_error_text(&e)))),
             },
             Cmd::Logout => {
-                self.clear_presence().await;
+                self.leave_presence().await;
                 if let Err(e) = self.auth().logout().await {
                     tracing::warn!("çıkış: {e}");
                 }
@@ -423,7 +435,7 @@ impl Worker {
                 self.send(Update::NeedLogin(None));
             }
             Cmd::Play { folder, update, server } => self.play(folder, update, true, server).await,
-            Cmd::PlayAnyway { folder } => self.play(folder, false, false, None).await,
+            Cmd::PlayAnyway { folder, server } => self.play(folder, false, false, server).await,
             Cmd::LoadCommunity => {
                 let r = tokio::try_join!(community::presence(&self.net), community::friends(&self.net));
                 self.send(Update::Community(CommunityUpdate::People(r.map_err(|e| auth_error_text(&e)))));
@@ -1405,20 +1417,23 @@ impl Worker {
 
     /// Bir bildirim turu. `hidden_sent`: gizli moda geçince silme bir kez gönderildi.
     async fn presence_tick(&self, hidden_sent: &mut bool) {
-        if !*self.online.lock().unwrap() || self.user.lock().unwrap().is_none() {
+        let _g = self.presence_lock.lock().await;
+        if !*self.online.lock().unwrap() || self.user.lock().unwrap().is_none() || self.closing.load(std::sync::atomic::Ordering::SeqCst) {
             *hidden_sent = false;
             return;
         }
         match self.presence_body() {
             None => {
-                if !*hidden_sent && community::clear_presence(&self.net).await.is_ok() {
+                if !*hidden_sent && matches!(tokio::time::timeout(PRESENCE_REQ, community::clear_presence(&self.net)).await, Ok(Ok(()))) {
                     *hidden_sent = true;
                 }
             }
             Some(body) => {
                 *hidden_sent = false;
-                if let Err(e) = community::post_presence(&self.net, &body).await {
-                    tracing::debug!("durum bildirilemedi: {e}");
+                match tokio::time::timeout(PRESENCE_REQ, community::post_presence(&self.net, &body)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => tracing::debug!("durum bildirilemedi: {e}"),
+                    Err(_) => tracing::debug!("durum bildirimi zaman aşımı"),
                 }
             }
         }
@@ -1436,9 +1451,18 @@ impl Worker {
         }
     }
 
-    /// Çıkışta ve kapanırken: çevrimiçi listesinden hemen düş (en çok 3 sn).
-    async fn clear_presence(&self) {
-        if !*self.online.lock().unwrap() || self.user.lock().unwrap().is_none() {
+    /// Çıkış: kullanıcı önce düşer (döngü artık bildirmez), sonra silme gider; token logout'a kadar geçerli.
+    async fn leave_presence(&self) {
+        if self.user.lock().unwrap().take().is_some() {
+            self.drop_presence().await;
+        }
+    }
+
+    /// Çıkışta ve kapanırken: çevrimiçi listesinden hemen düş (en çok 3 sn). Çağıran önce bildirimi kapatır
+    /// (`user` boş ya da `closing`); kilit yoldaki bildirimin bitmesini bekletir.
+    async fn drop_presence(&self) {
+        let _g = self.presence_lock.lock().await;
+        if !*self.online.lock().unwrap() {
             return;
         }
         let _ = tokio::time::timeout(std::time::Duration::from_secs(3), community::clear_presence(&self.net)).await;
@@ -1471,7 +1495,7 @@ impl Worker {
             self.send(Update::PlayFailed(msg));
             return;
         }
-        if check && self.warn_missing(&folder).await {
+        if check && self.warn_missing(&folder, server.as_deref()).await {
             return;
         }
         let settings = Settings::load_or_default(&self.paths.settings());
@@ -1508,7 +1532,7 @@ impl Worker {
     }
 
     /// OYNA öncesi eksik bağımlılık denetimi (vulu Packs dışındaki instance'larda). Eksik varsa uyarıyı gönderir, true döner.
-    async fn warn_missing(&self, folder: &str) -> bool {
+    async fn warn_missing(&self, folder: &str, server: Option<&str>) -> bool {
         let (store, f) = (self.store(), folder.to_string());
         let found = tokio::task::spawn_blocking(move || {
             let meta = store.get(&f).ok()?;
@@ -1522,7 +1546,11 @@ impl Worker {
         .ok()
         .flatten();
         let Some(missing) = found else { return false };
-        self.send(Update::MissingDeps { folder: folder.to_string(), items: missing.into_iter().map(|m| (m.id, m.required_by)).collect() });
+        self.send(Update::MissingDeps {
+            folder: folder.to_string(),
+            items: missing.into_iter().map(|m| (m.id, m.required_by)).collect(),
+            server: server.map(str::to_string),
+        });
         true
     }
 
@@ -2802,5 +2830,21 @@ mod tests {
         let u = updates(&got);
         assert!(matches!(&u[0], Update::Community(CommunityUpdate::Servers(Ok(l))) if l.len() == 1));
         assert!(matches!(&u[1], Update::Community(CommunityUpdate::Status { result: Err(_), .. })));
+    }
+
+    #[tokio::test]
+    async fn logout_delete_is_the_last_presence_request() {
+        let srv = vulu_net::testsrv::serve(|_, _| vulu_net::testsrv::Reply::json(r#"{"ok":true}"#)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, _) = worker(srv.port, dir.path());
+        *w.user.lock().unwrap() = Some("ben".into());
+        let mut hidden = false;
+        w.presence_tick(&mut hidden).await;
+        // Cmd::Logout'un durum kısmı (keyring'e dokunan auth().logout testte çağrılmaz)
+        w.leave_presence().await;
+        w.presence_tick(&mut hidden).await;
+        let seen = srv.seen.lock().unwrap().clone();
+        let presence: Vec<&str> = seen.iter().filter(|s| s.path.ends_with("/me/presence")).map(|s| s.method.as_str()).collect();
+        assert_eq!(presence, ["POST", "DELETE"]);
     }
 }

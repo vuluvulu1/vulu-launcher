@@ -33,6 +33,8 @@ pub struct InstanceView {
     pub shared_pack: bool,
     /// vulu Packs kimliği (sunucuya Katıl bununla instance bulur).
     pub pack_id: Option<String>,
+    /// Minecraft sürümü (paketsiz sunucuya Katıl uygun instance'ı bununla seçer).
+    pub mc: String,
     pub vanilla: bool,
 }
 
@@ -305,6 +307,7 @@ impl InstanceView {
             modpack_version: meta.modpack_version.clone().unwrap_or_default(),
             shared_pack: meta.shared_pack_id.is_some(),
             pack_id: meta.shared_pack_id.clone(),
+            mc: meta.mc_version.clone(),
             vanilla: meta.loader == "vanilla",
         }
     }
@@ -391,6 +394,8 @@ pub struct CareState {
     pub busy: bool,
     pub rows: Vec<CareRowData>,
     pub msg: Option<(bool, String)>,
+    /// Eksik bağımlılık uyarısı Katıl'dan geldiyse sunucu adresi.
+    pub server: Option<String>,
 }
 
 /// Ayarlar katmanının alanları (`settings.json`'a C# adlarıyla yazılır).
@@ -562,7 +567,8 @@ pub enum Update {
     /// Güncelleme/geri alma bitti: `done` proje kimlikleri artık güncel sayılır.
     ModsChanged { done: Vec<u32> },
     /// OYNA öncesi denetim eksik bağımlılık buldu: (kimlik, isteyen modlar). Oyun açılmadı.
-    MissingDeps { folder: String, items: Vec<(String, Vec<String>)> },
+    /// `server`: Katıl'dan geldiyse "Yine de oyna" da o sunucuya bağlanır.
+    MissingDeps { folder: String, items: Vec<(String, Vec<String>)>, server: Option<String> },
     /// Bakım katmanındaki "Kur" bitti: `remaining` hâlâ eksik olan kimlikler.
     CareDone { ok: bool, text: String, remaining: Vec<String> },
     /// CurseForge içerik kurulumu bitti (`manual`: elle indirilecek dosya sayısı).
@@ -750,6 +756,9 @@ impl Home {
 
     fn start_play(&mut self, update: bool) -> Option<Cmd> {
         let folder = self.current()?.folder.clone();
+        if self.modal == Modal::Servers {
+            self.on_community_closed();
+        }
         self.modal = Modal::None;
         self.play = PlayButton::Busy { stage: Stage::Java, pct: None };
         Some(Cmd::Play { folder, update, server: self.join_server.take() })
@@ -1043,7 +1052,7 @@ impl Home {
                 let folder = self.care.folder.clone();
                 self.modal = Modal::None;
                 self.play = PlayButton::Busy { stage: Stage::Java, pct: None };
-                Some(Cmd::PlayAnyway { folder })
+                Some(Cmd::PlayAnyway { folder, server: self.care.server.clone() })
             }
         }
     }
@@ -1600,12 +1609,17 @@ impl Home {
             Update::RolledBack(v) => self.notice = Some(t(Msg::RolledBackNotice).replace("{}", &v)),
             Update::Updated(v) => self.notice = Some(t(Msg::UpdatedNotice).replace("{}", &v)),
             Update::NeedLogin(err) => {
+                self.community = Default::default();
+                self.join_server = None;
                 self.screen = Screen::Login;
                 self.account = None;
                 self.login_error = err;
                 self.modal = Modal::None;
             }
             Update::LoggedIn { user, online, can_offline } => {
+                if self.account.as_deref() != Some(user.as_str()) {
+                    self.community = Default::default();
+                }
                 self.screen = Screen::Home;
                 self.account = Some(user);
                 self.online = online;
@@ -1789,7 +1803,7 @@ impl Home {
                 }
             }
             Update::ModsChanged { done } => self.content.updates.retain(|u| !done.contains(&u.project_id)),
-            Update::MissingDeps { folder, items } => {
+            Update::MissingDeps { folder, items, server } => {
                 self.play = self.idle_button();
                 self.care = CareState {
                     mode: CareMode::Missing,
@@ -1805,6 +1819,7 @@ impl Home {
                         })
                         .collect(),
                     msg: None,
+                    server,
                 };
                 self.modal = Modal::Care;
             }
@@ -1899,6 +1914,7 @@ impl Home {
                         })
                         .collect(),
                     msg: None,
+                    server: None,
                 };
                 self.modal = Modal::Care;
             }
@@ -2047,7 +2063,7 @@ mod tests {
         let mut h = home(&[]);
         h.apply(Update::Instances(vec![inst("a")]));
         h.on_play();
-        h.apply(Update::MissingDeps { folder: "a".into(), items: vec![("yacl".into(), vec!["A".into()]), ("lib".into(), vec!["B".into()])] });
+        h.apply(Update::MissingDeps { folder: "a".into(), items: vec![("yacl".into(), vec!["A".into()]), ("lib".into(), vec!["B".into()])], server: None });
         assert_eq!((h.modal, h.play.clone()), (Modal::Care, PlayButton::Play));
         assert_eq!(h.care.rows.len(), 2);
         let Some(Cmd::InstallMissing { folder, ids }) = h.on_care_install(0) else { panic!() };
@@ -2055,7 +2071,7 @@ mod tests {
         assert!(h.on_care_install(1).is_none(), "kurulum sürerken ikincisi başlamaz");
         h.apply(Update::CareDone { ok: true, text: "tamam".into(), remaining: vec!["lib".into()] });
         assert_eq!(h.care.rows.len(), 1, "kurulan satır kalkar");
-        assert!(matches!(h.on_care_primary(), Some(Cmd::PlayAnyway { folder }) if folder == "a"));
+        assert!(matches!(h.on_care_primary(), Some(Cmd::PlayAnyway { folder, server: None }) if folder == "a"));
         assert_eq!(h.modal, Modal::None);
         assert!(matches!(h.play, PlayButton::Busy { .. }));
     }

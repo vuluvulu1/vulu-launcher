@@ -143,6 +143,8 @@ pub enum Msg {
     ChatJoined,
     ChatLeft,
     ShareOffline,
+    JoinBadAddress,
+    JoinNoVersion,
 }
 
 #[cfg(test)]
@@ -256,6 +258,8 @@ pub const ALL: &[Msg] = &[
     Msg::ChatJoined,
     Msg::ChatLeft,
     Msg::ShareOffline,
+    Msg::JoinBadAddress,
+    Msg::JoinNoVersion,
 ];
 
 pub fn text(key: Msg, lang: Lang) -> &'static str {
@@ -414,6 +418,8 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         Msg::ChatTooLong => ("Mesaj en çok 200 karakter olabilir.", "Messages can be at most 200 characters."),
         Msg::ChatJoined => ("{} oyuna girdi", "{} joined the game"),
         Msg::ChatLeft => ("{} oyundan çıktı", "{} left the game"),
+        Msg::JoinBadAddress => ("Sunucu adresi geçersiz.", "The server address is invalid."),
+        Msg::JoinNoVersion => ("Bu sunucu Minecraft {} istiyor; bu sürümde bir instance yok.", "This server needs Minecraft {}; you have no instance on that version."),
         Msg::ShareOffline => ("Çevrimdışıyken günlük paylaşılamaz.", "Logs can't be shared while offline."),
         Msg::PickModpack => ("CurseForge modpack zip'i seç", "Choose a CurseForge modpack zip"),
         Msg::IssueNotAbsolute => ("Tam bir klasör yolu yaz (ör. /home/ali/vulu)", "Enter a full folder path (e.g. /home/ali/vulu)"),
