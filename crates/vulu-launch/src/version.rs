@@ -205,10 +205,19 @@ impl Version {
 
     /// Sürüm JSON'u quick play'i destekliyor mu (ada değil argümanlara bakılır).
     pub fn supports_quick_play(&self) -> bool {
+        self.game_arg_uses("${quickPlaySingleplayer}")
+    }
+
+    /// Sunucuya doğrudan giriş için `--quickPlayMultiplayer` var mı (1.20+).
+    pub fn supports_quick_play_multiplayer(&self) -> bool {
+        self.game_arg_uses("${quickPlayMultiplayer}")
+    }
+
+    fn game_arg_uses(&self, var: &str) -> bool {
         self.arguments.as_ref().is_some_and(|a| {
             a.game.iter().any(|arg| match arg {
-                Argument::Plain(s) => s.contains("${quickPlaySingleplayer}"),
-                Argument::Conditional { value, .. } => value.iter().any(|s| s.contains("${quickPlaySingleplayer}")),
+                Argument::Plain(s) => s.contains(var),
+                Argument::Conditional { value, .. } => value.iter().any(|s| s.contains(var)),
             })
         })
     }

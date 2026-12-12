@@ -328,6 +328,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_s_language(f.language.clone().into());
     ui.set_s_tray(f.tray);
     ui.set_s_beta(f.beta);
+    ui.set_s_presence(f.presence.clone().into());
     let (bk, bt, bp) = banner_view(h);
     ui.set_banner_kind(bk);
     ui.set_banner_text(bt.into());
@@ -379,6 +380,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
             ui.set_create_name("".into());
         }
     });
+    crate::community::render(ui, h);
     let modal = h.modal as i32;
     if ui.get_modal() != modal {
         ui.set_modal(modal);
@@ -513,6 +515,28 @@ mod tests {
         el(&ui, "Büyük Paket").invoke_accessible_default_action();
         el(&ui, "Ara").invoke_accessible_default_action();
         assert_eq!(*opened.borrow(), ["open", "details 0", "search |"]);
+    }
+
+    #[test]
+    fn servers_layer_selects_and_joins() {
+        use crate::{ServerRow, ServersView};
+        let ui = window();
+        ui.set_screen(2);
+        let got = Rc::new(RefCell::new(Vec::<String>::new()));
+        let (g1, g2, g3) = (got.clone(), got.clone(), got.clone());
+        ui.on_modal_changed(move |m| g1.borrow_mut().push(format!("modal {m}")));
+        ui.on_select_server(move |i| g2.borrow_mut().push(format!("select {i}")));
+        ui.on_join_server(move |i| g3.borrow_mut().push(format!("join {i}")));
+        el(&ui, "Sunucular").invoke_accessible_default_action();
+        let rows = vec![
+            ServerRow { name: "vulu SMP".into(), status: "3/20 · 40 ms".into(), online: true, chat: true },
+            ServerRow { name: "Yaratıcı".into(), status: "Kapalı".into(), online: false, chat: false },
+        ];
+        ui.set_servers(ServersView { rows: slint::ModelRc::new(slint::VecModel::from(rows)), can_join: true, ..Default::default() });
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(500));
+        el(&ui, "Yaratıcı").invoke_accessible_default_action();
+        el(&ui, "Katıl").invoke_accessible_default_action();
+        assert_eq!(*got.borrow(), ["modal 14", "select 1", "join 0"]);
     }
 
     #[test]

@@ -70,6 +70,9 @@ export component HomeScreen inherits Rectangle {
         y: 0; height: 52px; padding-left: 20px; padding-right: 12px; spacing: 4px;
         Text { text: "vulu"; font-family: Theme.serif; font-size: 24px; color: Theme.ink; vertical-alignment: center; }
         Rectangle { }
+        Link { text: @tr("Topluluk"); font-size: 13px; vertical-alignment: center; clicked => { root.open-modal(13); } }
+        Link { text: @tr("Sunucular"); font-size: 13px; vertical-alignment: center; clicked => { root.open-modal(14); } }
+        Rectangle { width: 6px; }
         IconButton { icon: "🔔"; label: @tr("Duyuru"); dot: root.has-unseen; clicked => { root.open-modal(5); } }
         IconButton { icon: "⚙"; label: @tr("Ayarlar"); clicked => { root.open-modal(3); } }
         acct := Rectangle {

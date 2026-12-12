@@ -15,9 +15,10 @@ import { AnnounceBody } from "announce.slint";
 import { ConsoleBody } from "console.slint";
 import { CareBody, CareRow } from "care.slint";
 import { UpdateBanner } from "update_banner.slint";
+import { CommunityBody, ServersBody, CommunityView, ServersView, PersonRow, ServerRow, ChatRow } from "community.slint";
 import { SetupWindow } from "setup.slint";
 import { UninstallWindow } from "uninstall.slint";
-export { Theme, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow }
+export { Theme, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -41,7 +42,7 @@ export component MainWindow inherits Window {
     in property <string> play-text: "OYNA";
     in property <string> play-status;
     in property <float> play-progress: -1;
-    /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu, 9 yedekler, 10 CurseForge sürümleri, 11 içerik
+    /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu, 9 yedekler, 10 CurseForge sürümleri, 11 içerik, 12 bakım, 13 topluluk, 14 sunucular
     in-out property <int> modal;
     /// pencere gösterilince true: içerik aşağıdan kayarak belirir
     in property <bool> entered: true;
@@ -125,6 +126,7 @@ export component MainWindow inherits Window {
     in property <string> s-language: "tr";
     in property <bool> s-tray;
     in property <bool> s-beta;
+    in property <string> s-presence: "full";
     // güncelleme şeridi (tür: 0 yok, 1 hazır, 2 oyun kapanınca, 3 iniyor, 4 başarısız, 5 bildirim)
     in property <int> banner-kind;
     in property <string> banner-text;
@@ -138,6 +140,7 @@ export component MainWindow inherits Window {
     callback check-update();
     callback dismiss-banner();
     callback set-beta(bool);
+    callback set-presence(string);
     callback set-default-ram(int);
     callback set-java-custom(bool);
     callback pick-java();
@@ -157,6 +160,16 @@ export component MainWindow inherits Window {
     callback set-skin-model(bool);
     callback change-password(string, string, string);
     callback logout();
+    // topluluk, sunucular
+    in property <CommunityView> community;
+    in property <ServersView> servers;
+    in-out property <string> chat-draft;
+    callback community-tab(int);
+    callback select-server(int);
+    callback join-server(int);
+    callback servers-refresh();
+    callback chat-send(string);
+    callback chat-older();
     // duyuru, konsol
     in property <string> ann-text;
     in property <string> ann-author;
@@ -302,10 +315,10 @@ export component MainWindow inherits Window {
             cancel-job => { root.cancel-job(); }
             job-active: root.job-active; job-text: root.job-text; verify-msg: root.verify-msg; verify-ok: root.verify-ok;
         } }
-    Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 580px; card-height: 380px; close => { root.close-modal(); }
+    Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 600px; card-height: 420px; close => { root.close-modal(); }
         SettingsBody {
             ram: root.s-ram; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
-            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; beta: root.s-beta;
+            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; beta: root.s-beta; presence: root.s-presence;
             version: root.version; check-text: root.check-text; check-error: root.check-error;
             check-update => { root.check-update(); }
             set-ram(gb) => { root.set-default-ram(gb); }
@@ -316,6 +329,7 @@ export component MainWindow inherits Window {
             set-language(l) => { root.set-language(l); }
             set-tray(t) => { root.set-tray(t); }
             set-beta(b) => { root.set-beta(b); }
+            set-presence(p) => { root.set-presence(p); }
             open-url(u) => { root.open-url(u); }
         } }
     Modal { open: root.modal == 4; title: @tr("Hesap"); card-width: 600px; card-height: 372px; close => { root.close-modal(); }
@@ -340,6 +354,21 @@ export component MainWindow inherits Window {
             install(i) => { root.care-install(i); }
             primary => { root.care-primary-clicked(); }
             close => { root.close-modal(); }
+        } }
+    Modal { open: root.modal == 13; title: @tr("Topluluk"); card-width: 560px; card-height: 380px; close => { root.close-modal(); }
+        CommunityBody {
+            v: root.community;
+            set-tab(i) => { root.community-tab(i); }
+            open-url(u) => { root.open-url(u); }
+        } }
+    Modal { open: root.modal == 14; title: @tr("Sunucular"); card-width: 660px; card-height: 410px; close => { root.close-modal(); }
+        ServersBody {
+            v: root.servers; draft <=> root.chat-draft;
+            select(i) => { root.select-server(i); }
+            join(i) => { root.join-server(i); }
+            refresh => { root.servers-refresh(); }
+            send(t) => { root.chat-send(t); }
+            older => { root.chat-older(); }
         } }
     Modal { open: root.modal == 7; title: @tr("Elle indirilecek dosyalar"); card-width: 560px; card-height: 340px; close => { root.close-modal(); }
         ManualBody {

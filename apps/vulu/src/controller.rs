@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
+use vulu_auth::community::{self as community, ChatFrom, PresenceBody};
 use vulu_auth::{Auth, KeyringStore};
 use vulu_core::backups;
 use vulu_core::cf_modpack;
@@ -15,6 +16,7 @@ use vulu_core::{InstanceStore, Paths, packs};
 use vulu_net::{CancellationToken, Net, ServerConfig};
 use vulu_play::{Event, PlayError};
 
+use crate::community::CommunityUpdate;
 use crate::messages::{Msg, t};
 use crate::state::{
     Announce, CfContentKey, CfDetail, CfFileRow, CfKey, CfRow, ContentRow, InstanceView, JobUpdate, PackRow, Profile, SettingsForm, Update, compact, html_text,
@@ -25,7 +27,8 @@ use crate::state::{
 pub enum Cmd {
     Login { user: String, pass: String },
     Logout,
-    Play { folder: String, update: bool },
+    /// `server`: açılınca bağlanılacak sunucu (Katıl).
+    Play { folder: String, update: bool, server: Option<String> },
     /// Eksik bağımlılık uyarısına rağmen oyna.
     PlayAnyway { folder: String },
     /// Eksik modları CurseForge'dan kur (kimlikler mod kimliğidir).
@@ -95,6 +98,12 @@ pub enum Cmd {
     /// (proje, dosya) çiftlerini sırayla güncelle.
     UpdateMods { folder: String, items: Vec<(u32, u32)> },
     RollbackMod { folder: String, project_id: u32 },
+    /// Kim oynuyor + arkadaşlar.
+    LoadCommunity,
+    /// Sunucu listesi; ardından her sunucunun durumu ayrı ayrı gelir.
+    LoadServers,
+    LoadChat { id: String, from: ChatFrom },
+    SendChat { id: String, text: String },
 }
 
 /// Kendini güncelleme bağlamı; yalnız kurulu (Portable olmayan) çalışmada vardır.
@@ -198,7 +207,14 @@ struct Worker {
     applying: Mutex<bool>,
     /// Sürüm listelerinin adresleri (testlerde yerel sunucu).
     sources: Mutex<vulu_launch::catalog::Sources>,
+    /// Oyun açıkken bildirilecek "oynuyor" durumu (yoksa launcher'da).
+    playing_now: Mutex<Option<PresenceBody>>,
+    /// Durum değişti: bildirim döngüsü beklemeden çalışır.
+    presence_wake: tokio::sync::Notify,
 }
+
+/// Durum bildirimi aralığı (sunucu 2 dk ses gelmeyeni çevrimdışı sayar).
+const PRESENCE_EVERY: std::time::Duration = std::time::Duration::from_secs(45);
 
 /// İşçiyi başlatır; açılışta kayıtlı oturumla şifresiz giriş dener.
 pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink, updater: Option<Updater>) -> anyhow::Result<(mpsc::UnboundedSender<Cmd>, Shutdown)> {
@@ -218,6 +234,7 @@ pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink, updater: Op
             }
         });
     }
+    rt.spawn(w.clone().presence_loop());
     let w2 = w.clone();
     rt.spawn(async move {
         // Çökmüş kurulumların yarım instance'ları: yalnız burada, hiçbir komut işlenmeden ve liste ilk gönderilmeden
@@ -277,6 +294,8 @@ impl Worker {
             found: Mutex::new(None),
             applying: Mutex::new(false),
             sources: Mutex::new(Default::default()),
+            playing_now: Mutex::new(None),
+            presence_wake: tokio::sync::Notify::new(),
         })
     }
 
@@ -304,6 +323,7 @@ impl Worker {
         if let Some(t) = self.job.lock().unwrap().as_ref() {
             t.cancel();
         }
+        self.clear_presence().await;
         let until = std::time::Instant::now() + limit;
         while self.job.lock().unwrap().is_some() && std::time::Instant::now() < until {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -361,6 +381,7 @@ impl Worker {
             st
         };
         self.send(Update::LoggedIn { user: user.clone(), online: true, can_offline: crate::state::offline_allowed(&st, &user) });
+        self.presence_wake.notify_one();
         self.refresh_instances().await;
         match vulu_auth::announcement(&self.net).await {
             Ok(a) => self.send(Update::Announcement(a.map(|a| Announce {
@@ -392,14 +413,28 @@ impl Worker {
                 Err(e) => self.send(Update::NeedLogin(Some(auth_error_text(&e)))),
             },
             Cmd::Logout => {
+                self.clear_presence().await;
                 if let Err(e) = self.auth().logout().await {
                     tracing::warn!("çıkış: {e}");
                 }
                 *self.user.lock().unwrap() = None;
                 self.send(Update::NeedLogin(None));
             }
-            Cmd::Play { folder, update } => self.play(folder, update, true).await,
-            Cmd::PlayAnyway { folder } => self.play(folder, false, false).await,
+            Cmd::Play { folder, update, server } => self.play(folder, update, true, server).await,
+            Cmd::PlayAnyway { folder } => self.play(folder, false, false, None).await,
+            Cmd::LoadCommunity => {
+                let r = tokio::try_join!(community::presence(&self.net), community::friends(&self.net));
+                self.send(Update::Community(CommunityUpdate::People(r.map_err(|e| auth_error_text(&e)))));
+            }
+            Cmd::LoadServers => self.load_servers().await,
+            Cmd::LoadChat { id, from } => {
+                let r = community::chat(&self.net, &id, from).await.map_err(|e| auth_error_text(&e));
+                self.send(Update::Community(CommunityUpdate::Chat { id, from, result: r }));
+            }
+            Cmd::SendChat { id, text } => {
+                let r = community::send_chat(&self.net, &id, &text).await.map_err(|e| auth_error_text(&e));
+                self.send(Update::Community(CommunityUpdate::ChatSent { id, result: r }));
+            }
             Cmd::InstallMissing { folder, ids } => self.install_missing(folder, ids).await,
             Cmd::InstallPack(id) => self.install(id).await,
             Cmd::CancelJob => {
@@ -462,6 +497,7 @@ impl Worker {
                 if let Err(e) = s.save(&path) {
                     tracing::error!("ayarlar kaydedilemedi: {e}");
                 }
+                self.presence_wake.notify_one();
                 if channel_changed {
                     // yenisi arka planda aranır; kayıttan sonra, yoksa eski kanal okunurdu
                     let w = self.clone();
@@ -1315,7 +1351,92 @@ impl Worker {
             .map_err(|e| format!("{}: {e}", t(Msg::UpdateFailed)))
     }
 
-    async fn play(&self, folder: String, update: bool, check: bool) {
+    /// Sunucu listesi, sonra her sunucunun durumu (eşzamanlı, en çok 4 sn).
+    async fn load_servers(&self) {
+        match community::servers(&self.net).await {
+            Ok(list) => {
+                self.send(Update::Community(CommunityUpdate::Servers(Ok(list.clone()))));
+                for s in list {
+                    let sink = self.sink.clone();
+                    tokio::spawn(async move {
+                        let r = vulu_net::ping::ping(&s.address, std::time::Duration::from_secs(4)).await.map_err(|e| e.to_string());
+                        sink(Update::Community(CommunityUpdate::Status { id: s.id, result: r }));
+                    });
+                }
+            }
+            Err(e) => self.send(Update::Community(CommunityUpdate::Servers(Err(auth_error_text(&e))))),
+        }
+    }
+
+    /// Oynanan instance'ın durum bilgisi.
+    fn playing_body(&self, folder: &str, server: Option<&str>) -> PresenceBody {
+        let meta = self.store().get(folder).ok();
+        PresenceBody {
+            state: "playing".into(),
+            instance: Some(meta.as_ref().map(|m| if m.name.is_empty() { m.folder.clone() } else { m.name.clone() }).unwrap_or_else(|| folder.to_string())),
+            mc_version: meta.as_ref().map(|m| m.mc_version.clone()),
+            loader: meta.as_ref().map(|m| m.loader.clone()),
+            pack_id: meta.as_ref().and_then(|m| m.shared_pack_id.clone()),
+            server: server.map(str::to_string),
+        }
+    }
+
+    fn set_playing(&self, body: Option<PresenceBody>) {
+        *self.playing_now.lock().unwrap() = body;
+        self.presence_wake.notify_one();
+    }
+
+    /// Bildirilecek durum (ayara göre); `None` = gizli.
+    fn presence_body(&self) -> Option<PresenceBody> {
+        match Settings::load_or_default(&self.paths.settings()).presence_mode() {
+            "hidden" => None,
+            "online" => Some(PresenceBody { state: "online".into(), ..Default::default() }),
+            _ => Some(self.playing_now.lock().unwrap().clone().unwrap_or_else(|| PresenceBody { state: "launcher".into(), ..Default::default() })),
+        }
+    }
+
+    /// Bir bildirim turu. `hidden_sent`: gizli moda geçince silme bir kez gönderildi.
+    async fn presence_tick(&self, hidden_sent: &mut bool) {
+        if !*self.online.lock().unwrap() || self.user.lock().unwrap().is_none() {
+            *hidden_sent = false;
+            return;
+        }
+        match self.presence_body() {
+            None => {
+                if !*hidden_sent && community::clear_presence(&self.net).await.is_ok() {
+                    *hidden_sent = true;
+                }
+            }
+            Some(body) => {
+                *hidden_sent = false;
+                if let Err(e) = community::post_presence(&self.net, &body).await {
+                    tracing::debug!("durum bildirilemedi: {e}");
+                }
+            }
+        }
+    }
+
+    /// Girişten sonra 45 sn'de bir ve durum değişince bildirir (art arda değişiklikler 2 sn'de birleşir).
+    async fn presence_loop(self: Arc<Self>) {
+        let mut hidden_sent = false;
+        loop {
+            self.presence_tick(&mut hidden_sent).await;
+            tokio::select! {
+                _ = self.presence_wake.notified() => tokio::time::sleep(std::time::Duration::from_secs(2)).await,
+                _ = tokio::time::sleep(PRESENCE_EVERY) => {}
+            }
+        }
+    }
+
+    /// Çıkışta ve kapanırken: çevrimiçi listesinden hemen düş (en çok 3 sn).
+    async fn clear_presence(&self) {
+        if !*self.online.lock().unwrap() || self.user.lock().unwrap().is_none() {
+            return;
+        }
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), community::clear_presence(&self.net)).await;
+    }
+
+    async fn play(&self, folder: String, update: bool, check: bool, server: Option<String>) {
         {
             // backup_busy `playing` kilidi altında okunur: begin_backup_job ile yarışmaz
             let mut playing = self.playing.lock().unwrap();
@@ -1326,14 +1447,14 @@ impl Worker {
             }
             playing.push(folder.clone());
         }
-        self.play_inner(&folder, update, check).await;
+        self.play_inner(&folder, update, check, server).await;
         let mut p = self.playing.lock().unwrap();
         if let Some(i) = p.iter().position(|f| *f == folder) {
             p.remove(i);
         }
     }
 
-    async fn play_inner(&self, folder: &str, update: bool, check: bool) {
+    async fn play_inner(&self, folder: &str, update: bool, check: bool, server: Option<String>) {
         let folder = folder.to_string();
         let Some(user) = self.user.lock().unwrap().clone() else { return };
         let sink = self.sink.clone();
@@ -1354,11 +1475,15 @@ impl Worker {
             offline: !*self.online.lock().unwrap(),
             existing: vulu_net::Existing::Size,
             quick_play_world: None,
+            quick_play_server: server.clone(),
             events,
         };
         match vulu_play::launch(&play, &folder).await {
             Ok(running) => {
-                if let Err(e) = running.wait().await {
+                self.set_playing(Some(self.playing_body(&folder, server.as_deref())));
+                let r = running.wait().await;
+                self.set_playing(None);
+                if let Err(e) = r {
                     self.send(Update::PlayFailed(format!("{e:#}")));
                 }
             }
@@ -1963,7 +2088,7 @@ mod tests {
         std::fs::write(inst.join("saves/Dunya/level.dat"), b"dunya").unwrap();
         // yedek klasörü yerine dosya: yazılamaz
         std::fs::write(dir.path().join("backups"), b"engel").unwrap();
-        w.play(folder.clone(), true, true).await;
+        w.play(folder.clone(), true, true, None).await;
         let ups = got.lock().unwrap();
         assert!(!ups.iter().any(|u| matches!(u, Update::Play(Event::Log(l)) if l.contains("güncelleniyor"))), "güncelleme başlamamalı: {ups:?}");
         assert!(
@@ -2062,7 +2187,7 @@ mod tests {
         *w.user.lock().unwrap() = Some("ali".into());
         world_in(dir.path(), "inst", "Dunya");
         let cancel = w.begin_backup_job("inst").expect("iş başlar");
-        w.clone().handle(Cmd::Play { folder: "inst".into(), update: false }).await;
+        w.clone().handle(Cmd::Play { folder: "inst".into(), update: false, server: None }).await;
         assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::PlayFailed(m) if *m == t(Msg::BackupBusyPlay))), "{:?}", got.lock().unwrap());
         assert!(w.playing.lock().unwrap().is_empty(), "oyun işaretlenmemeli");
         // iş bitince tekrar yedek başlayabilir; oyun varken başlayamaz
@@ -2160,6 +2285,8 @@ mod tests {
             language: "en".into(),
             tray: true,
             beta: false,
+            presence: "online".into(),
+            discord: false,
         };
         w.clone().handle(Cmd::SaveSettings(form.clone())).await;
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(w.paths.settings()).unwrap()).unwrap();
@@ -2561,7 +2688,7 @@ mod tests {
         *w.user.lock().unwrap() = Some("ali".into());
         let m = w.store().create("Deneme", "1.21.1", "fabric", Some("0.16.9")).unwrap();
         put_jar(dir.path(), &m.folder, "a.jar", r#"{"id":"a","name":"A","depends":{"yacl":"*","minecraft":"1.21"}}"#);
-        w.clone().handle(Cmd::Play { folder: m.folder.clone(), update: false }).await;
+        w.clone().handle(Cmd::Play { folder: m.folder.clone(), update: false, server: None }).await;
         let ups = updates(&got);
         assert!(ups.iter().any(|u| matches!(u, Update::MissingDeps { items, .. } if items == &[("yacl".to_string(), vec!["A".to_string()])])), "{ups:?}");
         assert!(!ups.iter().any(|u| matches!(u, Update::PlayFailed(_))), "uyarı hata değil");
@@ -2618,5 +2745,54 @@ mod tests {
             }
         })
         .await
+    }
+
+    #[tokio::test]
+    async fn presence_follows_setting_and_game_state() {
+        let srv = vulu_net::testsrv::serve(|_, _| vulu_net::testsrv::Reply::json(r#"{"ok":true}"#)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, _) = worker(srv.port, dir.path());
+        let mut hidden = false;
+        w.presence_tick(&mut hidden).await;
+        assert_eq!(srv.hits(), 0, "giriş yokken bildirim yok");
+        *w.user.lock().unwrap() = Some("ben".into());
+        w.presence_tick(&mut hidden).await;
+        w.set_playing(Some(PresenceBody { state: "playing".into(), instance: Some("SMP".into()), server: Some("oyun.vulu".into()), ..Default::default() }));
+        w.presence_tick(&mut hidden).await;
+        std::fs::create_dir_all(&w.paths.data).unwrap();
+        std::fs::write(w.paths.settings(), r#"{"presenceMode":"online"}"#).unwrap();
+        w.presence_tick(&mut hidden).await;
+        std::fs::write(w.paths.settings(), r#"{"presenceMode":"hidden"}"#).unwrap();
+        w.presence_tick(&mut hidden).await;
+        w.presence_tick(&mut hidden).await;
+        let seen = srv.seen.lock().unwrap().clone();
+        let bodies: Vec<(String, String)> = seen.iter().map(|s| (s.method.clone(), s.body.clone())).collect();
+        assert_eq!(bodies.len(), 4, "gizli modda silme bir kez: {bodies:?}");
+        assert_eq!(bodies[0].1, r#"{"state":"launcher"}"#);
+        assert_eq!(bodies[1].1, r#"{"state":"playing","instance":"SMP","server":"oyun.vulu"}"#);
+        assert_eq!(bodies[2].1, r#"{"state":"online"}"#);
+        assert_eq!(bodies[3].0, "DELETE");
+    }
+
+    #[tokio::test]
+    async fn servers_list_then_status_per_server() {
+        let srv = vulu_net::testsrv::serve(|_, _| {
+            vulu_net::testsrv::Reply::json(
+                r#"[{"id":"65a1b2c3d4e5f60718293a4b","name":"Kapalı","address":"127.0.0.1:1","description":"","packId":null,"mcVersion":"","chat":false}]"#,
+            )
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(srv.port, dir.path());
+        w.clone().handle(Cmd::LoadServers).await;
+        for _ in 0..100 {
+            if updates(&got).len() >= 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let u = updates(&got);
+        assert!(matches!(&u[0], Update::Community(CommunityUpdate::Servers(Ok(l))) if l.len() == 1));
+        assert!(matches!(&u[1], Update::Community(CommunityUpdate::Status { result: Err(_), .. })));
     }
 }

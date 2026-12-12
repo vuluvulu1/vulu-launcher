@@ -1,6 +1,7 @@
 // Release'te konsol penceresi açılmasın (Windows).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod community;
 mod controller;
 mod logging;
 mod messages;
@@ -616,9 +617,52 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 10 => Modal::CfVersions,
                 11 => Modal::Content,
                 12 => Modal::Care,
+                13 => Modal::Community,
+                14 => Modal::Servers,
                 _ => Modal::None,
             };
             act(&|h| h.on_modal(m))
+        });
+    }
+    // Topluluk ve sunucular
+    {
+        let act = act.clone();
+        ui.on_community_tab(move |i| {
+            act(&|h| {
+                h.on_community_tab(i.max(0) as usize);
+                None
+            })
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_select_server(move |i| act(&|h| h.on_select_server(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
+        ui.on_join_server(move |i| act(&|h| h.on_join(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
+        ui.on_servers_refresh(move || act(&|h| h.on_servers_refresh()));
+    }
+    {
+        let act = act.clone();
+        ui.on_chat_send(move |t| act(&|h| h.on_chat_send(&t)));
+    }
+    {
+        let act = act.clone();
+        ui.on_chat_older(move || act(&|h| h.on_chat_older()));
+    }
+    // Açık katmanın yoklaması (kim oynuyor 45 sn, sohbet 3 sn)
+    let poll = slint::Timer::default();
+    {
+        let act = act.clone();
+        poll.start(slint::TimerMode::Repeated, community::TICK, move || {
+            // katman kapalıyken arayüz boşuna yeniden çizilmez
+            if HOME.with(|h| matches!(h.borrow().modal, Modal::Community | Modal::Servers)) {
+                act(&|h| h.on_tick());
+            }
         });
     }
     // Ayarlar: her değişiklik bütün formu kaydeder
@@ -656,6 +700,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     {
         let act = act.clone();
         ui.on_set_beta(move |v| act(&|h| h.on_settings(|f| f.beta = v)));
+    }
+    {
+        let act = act.clone();
+        ui.on_set_presence(move |p| act(&|h| h.on_settings(|f| f.presence = p.to_string())));
     }
     {
         let act = act.clone();

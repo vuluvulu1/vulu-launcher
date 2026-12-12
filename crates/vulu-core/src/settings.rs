@@ -34,6 +34,12 @@ pub struct Settings {
     /// Güncelleme kanalı: "beta" ya da yok (kararlı). C# alanı yok; yeni.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_channel: Option<String>,
+    /// Topluluğa ne görünsün: "full" (ne oynadığım, varsayılan), "online" (yalnız çevrimiçi), "hidden" (hiç). C# adı.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence_mode: Option<String>,
+    /// Discord durumu (varsayılan açık). C# adı.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discord_presence: Option<bool>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -55,6 +61,19 @@ impl Settings {
 
     pub fn save(&self, path: &Path) -> Result<()> {
         save_json(path, self)
+    }
+
+    /// "online" ya da "hidden" değilse "full".
+    pub fn presence_mode(&self) -> &str {
+        match self.presence_mode.as_deref() {
+            Some("online") => "online",
+            Some("hidden") => "hidden",
+            _ => "full",
+        }
+    }
+
+    pub fn discord_enabled(&self) -> bool {
+        self.discord_presence.unwrap_or(true)
     }
 
     /// "custom" değilse "auto".
@@ -131,6 +150,16 @@ mod tests {
         assert!(raw.get("language").is_none() && raw.get("jvmArgs").is_none(), "{raw}");
         let back = Settings::load_or_default(&path);
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn community_fields_use_csharp_names_and_defaults() {
+        let s: Settings = serde_json::from_str(r#"{"presenceMode":"hidden","discordPresence":false}"#).unwrap();
+        assert_eq!((s.presence_mode(), s.discord_enabled()), ("hidden", false));
+        let d = Settings::default();
+        assert_eq!((d.presence_mode(), d.discord_enabled()), ("full", true));
+        let odd: Settings = serde_json::from_str(r#"{"presenceMode":"tuhaf"}"#).unwrap();
+        assert_eq!(odd.presence_mode(), "full");
     }
 
     #[test]

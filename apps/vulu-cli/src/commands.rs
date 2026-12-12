@@ -168,6 +168,7 @@ pub async fn launch_instance(ctx: &Ctx, o: LaunchOpts) -> Result<()> {
         offline: false,
         existing: if o.verify { Existing::Hash } else { Existing::Size },
         quick_play_world: o.world,
+        quick_play_server: None,
         events: crate::print_events(),
     };
     let running = vulu_play::launch(&play, &o.folder).await?;

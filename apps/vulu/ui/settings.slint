@@ -20,6 +20,8 @@ export component SettingsBody inherits VerticalLayout {
     in property <string> language;
     in property <bool> tray;
     in property <bool> beta;
+    /// "full", "online", "hidden"
+    in property <string> presence: "full";
     in property <string> version;
     in property <string> check-text;
     in property <bool> check-error;
@@ -32,6 +34,7 @@ export component SettingsBody inherits VerticalLayout {
     callback set-language(string);
     callback set-tray(bool);
     callback set-beta(bool);
+    callback set-presence(string);
     callback open-url(string);
     spacing: 2px;
 
@@ -70,6 +73,13 @@ export component SettingsBody inherits VerticalLayout {
         label: @tr("Kapatınca");
         Chip { text: @tr("Tamamen kapan"); on: !root.tray; clicked => { root.set-tray(false); } }
         Chip { text: @tr("Tepside kal"); on: root.tray; clicked => { root.set-tray(true); } }
+        Rectangle { }
+    }
+    Row {
+        label: @tr("Topluluk");
+        Chip { text: @tr("Ne oynadığım görünsün"); on: root.presence == "full"; clicked => { root.set-presence("full"); } }
+        Chip { text: @tr("Yalnız çevrimiçi"); on: root.presence == "online"; clicked => { root.set-presence("online"); } }
+        Chip { text: @tr("Gizli"); on: root.presence == "hidden"; clicked => { root.set-presence("hidden"); } }
         Rectangle { }
     }
     Row {

@@ -1,6 +1,7 @@
 //! vulu-net — HTTP istemcisi, vulu sunucusuna yedekli bağlantı ve indirme kuyruğu.
 
 mod download;
+pub mod ping;
 mod server;
 /// Testler için yerel HTTP sunucusu (diğer crate'lerin testleri `test-server` özelliğiyle kullanır).
 #[cfg(any(test, feature = "test-server"))]

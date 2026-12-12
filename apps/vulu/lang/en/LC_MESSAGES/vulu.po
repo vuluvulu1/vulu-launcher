@@ -480,3 +480,57 @@ msgstr "Files"
 
 msgid "Dosyaları doğrula"
 msgstr "Verify files"
+
+msgid "Arkadaşlar"
+msgstr "Friends"
+
+msgid "Arkadaşları sitede yönet"
+msgstr "Manage friends on the site"
+
+msgid "Daha eski"
+msgstr "Older"
+
+msgid "Gönder"
+msgstr "Send"
+
+msgid "Henüz arkadaşın yok."
+msgstr "You have no friends yet."
+
+msgid "Katıl"
+msgstr "Join"
+
+msgid "Kim oynuyor"
+msgstr "Who's playing"
+
+msgid "Oyundakilere yaz…"
+msgstr "Message players in game…"
+
+msgid "Sunucu yok."
+msgstr "No servers."
+
+msgid "Sunucular"
+msgstr "Servers"
+
+msgid "Topluluk"
+msgstr "Community"
+
+msgid "Yenile"
+msgstr "Refresh"
+
+msgid "Yükleniyor…"
+msgstr "Loading…"
+
+msgid "arkadaş"
+msgstr "friend"
+
+msgid "Şu an kimse çevrimiçi değil."
+msgstr "Nobody is online right now."
+
+msgid "Ne oynadığım görünsün"
+msgstr "Show what I play"
+
+msgid "Yalnız çevrimiçi"
+msgstr "Online only"
+
+msgid "Gizli"
+msgstr "Hidden"

@@ -7,6 +7,7 @@ pub mod authlib;
 mod profile;
 mod session;
 mod store;
+pub mod community;
 
 pub use profile::{Announcement, Me, announcement, check_skin, me, reset_skin, set_skin_model, skin_png, upload_skin};
 pub use session::{GameSession, SkinState, agent_args, game_session};

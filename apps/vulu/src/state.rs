@@ -31,6 +31,8 @@ pub struct InstanceView {
     pub modpack_version: String,
     /// vulu Packs instance'ı: içeriği değiştirilemez.
     pub shared_pack: bool,
+    /// vulu Packs kimliği (sunucuya Katıl bununla instance bulur).
+    pub pack_id: Option<String>,
     pub vanilla: bool,
 }
 
@@ -302,6 +304,7 @@ impl InstanceView {
             cf_modpack: meta.modpack_project_id.as_deref().is_some_and(|r| r.starts_with("curseforge:")),
             modpack_version: meta.modpack_version.clone().unwrap_or_default(),
             shared_pack: meta.shared_pack_id.is_some(),
+            pack_id: meta.shared_pack_id.clone(),
             vanilla: meta.loader == "vanilla",
         }
     }
@@ -357,6 +360,10 @@ pub enum Modal {
     Content = 11,
     /// Bakım katmanı: çökme bulguları ya da eksik bağımlılık uyarısı.
     Care = 12,
+    /// Kim oynuyor / arkadaşlar.
+    Community = 13,
+    /// Sunucular: durum, Katıl, sohbet.
+    Servers = 14,
 }
 
 /// Bakım katmanının içeriği.
@@ -402,6 +409,10 @@ pub struct SettingsForm {
     pub tray: bool,
     /// Beta güncelleme kanalı (settings.json `updateChannel: "beta"`).
     pub beta: bool,
+    /// "full", "online" ya da "hidden" (settings.json `presenceMode`).
+    pub presence: String,
+    /// Discord durumu (settings.json `discordPresence`).
+    pub discord: bool,
 }
 
 impl Default for SettingsForm {
@@ -422,6 +433,8 @@ impl SettingsForm {
             language: if s.language.as_deref() == Some("en") { "en".into() } else { "tr".into() },
             tray: s.close_to_tray,
             beta: s.update_channel.as_deref() == Some("beta"),
+            presence: s.presence_mode().into(),
+            discord: s.discord_enabled(),
         }
     }
 
@@ -436,6 +449,8 @@ impl SettingsForm {
         s.language = Some(self.language.clone());
         s.close_to_tray = self.tray;
         s.update_channel = self.beta.then(|| "beta".to_string());
+        s.presence_mode = Some(self.presence.clone());
+        s.discord_presence = Some(self.discord);
     }
 }
 
@@ -553,6 +568,8 @@ pub enum Update {
     /// CurseForge içerik kurulumu bitti (`manual`: elle indirilecek dosya sayısı).
     ContentInstalled { text: String, manual: usize },
     CfContentResults { key: CfContentKey, result: Result<(Vec<CfRow>, u32), String> },
+    /// Topluluk / sunucular / sohbet cevapları.
+    Community(crate::community::CommunityUpdate),
 }
 
 /// Oyun çıktısının son satırları.
@@ -637,6 +654,9 @@ pub struct Home {
     pub care: CareState,
     /// Son dosya doğrulamanın sonucu: (başarılı mı, özet).
     pub verify_msg: Option<(bool, String)>,
+    pub community: crate::community::CommunityState,
+    /// Katıl'dan gelen oyna akışı: oyun açılınca bağlanılacak sunucu (güncelleme sorusu arada kalabilir).
+    pub join_server: Option<String>,
 }
 
 /// Onay bekleyen yedek eylemi (iki adımlı düğme).
@@ -686,6 +706,8 @@ impl Default for Home {
             content: ContentState::default(),
             care: CareState::default(),
             verify_msg: None,
+            community: Default::default(),
+            join_server: None,
         }
     }
 }
@@ -714,7 +736,7 @@ impl Home {
         let folder = self.current()?.folder.clone();
         self.modal = Modal::None;
         self.play = PlayButton::Busy { stage: Stage::Java, pct: None };
-        Some(Cmd::Play { folder, update })
+        Some(Cmd::Play { folder, update, server: self.join_server.take() })
     }
 
     /// Oyun açık ya da paket işi sürüyor: launcher yeniden başlatılamaz / güncelleme başlamaz.
@@ -786,7 +808,18 @@ impl Home {
 
     /// Oyna düğmesi.
     pub fn on_play(&mut self) -> Option<Cmd> {
-        if self.screen != Screen::Home || self.game_active() || self.update_applying() || self.backup_job_active() || self.switch_job_active() {
+        self.join_server = None;
+        self.play_flow()
+    }
+
+    /// OYNA başlayamaz (ekran, oyun, güncelleme ya da iş).
+    pub(crate) fn play_locked(&self) -> bool {
+        self.screen != Screen::Home || self.game_active() || self.update_applying() || self.backup_job_active() || self.switch_job_active()
+    }
+
+    /// OYNA akışı (çevrimdışı izni, elle indirme, güncelleme sorusu); `join_server` korunur.
+    pub(crate) fn play_flow(&mut self) -> Option<Cmd> {
+        if self.play_locked() {
             return None;
         }
         let cur = self.current()?.clone();
@@ -910,9 +943,14 @@ impl Home {
 
     /// Katman açıldı/kapandı: açılan katmanın verisini ister.
     pub fn on_modal(&mut self, m: Modal) -> Option<Cmd> {
+        if self.modal == Modal::Servers && m != Modal::Servers {
+            self.on_community_closed();
+        }
         self.modal = m;
         self.backup_confirm = None;
         match m {
+            Modal::Community => self.on_community_open(),
+            Modal::Servers => self.on_servers_open(),
             Modal::Backups => {
                 self.backup_msg = None;
                 self.world_sel = 0;
@@ -939,6 +977,7 @@ impl Home {
             }
             Modal::None => {
                 self.account_msg = None;
+                self.join_server = None;
                 None
             }
             _ => None,
@@ -1478,6 +1517,7 @@ impl Home {
 
     pub fn apply(&mut self, u: Update) {
         match u {
+            Update::Community(c) => self.apply_community(c),
             Update::UpdateAvailable { version, notes } => {
                 // indirme sürerken ya da aynı sürüm için durum bozulmaz
                 if !self.update_applying() && self.update.as_ref().is_none_or(|o| o.version != version) {
@@ -1845,7 +1885,7 @@ mod tests {
     #[test]
     fn play_state_rejects_second_play() {
         let mut h = home(&["a"]);
-        assert!(matches!(h.on_play(), Some(Cmd::Play { ref folder, update: false }) if folder == "a"));
+        assert!(matches!(h.on_play(), Some(Cmd::Play { ref folder, update: false, server: None }) if folder == "a"));
         assert!(matches!(h.play, PlayButton::Busy { .. }));
         assert!(h.on_play().is_none(), "hazırlanırken ikinci Oyna");
         h.apply(Update::Play(Event::Started));

@@ -175,6 +175,8 @@ pub struct Play<'a> {
     /// Var olan dosyalar nasıl denetlensin (açılışta boyut; CLI `--verify` ile sha1).
     pub existing: Existing,
     pub quick_play_world: Option<String>,
+    /// Açılınca bağlanılacak sunucu adresi.
+    pub quick_play_server: Option<String>,
     pub events: Events,
 }
 
@@ -248,6 +250,7 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
         launcher_name: "vulu".into(),
         launcher_version: vulu_core::VERSION.into(),
         quick_play_world: p.quick_play_world.clone(),
+        quick_play_server: p.quick_play_server.clone(),
         window: window_for(p.settings),
     };
     let cmd = vulu_launch::args::build(&ready.prepared.version, &ready.prepared.libs, &ctx, &vulu_launch::Env::current())

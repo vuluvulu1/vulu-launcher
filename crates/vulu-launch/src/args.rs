@@ -42,6 +42,8 @@ pub struct LaunchContext {
     pub launcher_name: String,
     pub launcher_version: String,
     pub quick_play_world: Option<String>,
+    /// Açılınca bağlanılacak sunucu (`host` ya da `host:port`).
+    pub quick_play_server: Option<String>,
     /// Oyun penceresi (ayarlardan); `None` = oyunun varsayılanı.
     pub window: Option<GameWindow>,
 }
@@ -165,6 +167,16 @@ pub fn build(v: &Version, libs: &[LibFile], ctx: &LaunchContext, env: &Env) -> c
         env.features.insert("is_quick_play_singleplayer".into(), true);
         vars.insert("quickPlaySingleplayer", world.clone());
     }
+    // Sunucuya giriş: 1.20+ quick play; eskilerde --server/--port (oyunun eski bayrakları)
+    let mut legacy_server = None;
+    if let Some(server) = ctx.quick_play_server.as_deref().filter(|_| ctx.quick_play_world.is_none()) {
+        if v.supports_quick_play_multiplayer() {
+            env.features.insert("is_quick_play_multiplayer".into(), true);
+            vars.insert("quickPlayMultiplayer", server.to_string());
+        } else {
+            legacy_server = Some(vulu_net::ping::split_address(server));
+        }
+    }
 
     if let Some(w) = ctx.window
         && w.width > 0
@@ -189,6 +201,9 @@ pub fn build(v: &Version, libs: &[LibFile], ctx: &LaunchContext, env: &Env) -> c
     expand(&arguments.game, &env, &vars, &mut args);
     if ctx.window.is_some_and(|w| w.fullscreen) {
         args.push("--fullscreen".into());
+    }
+    if let Some((host, port)) = legacy_server {
+        args.extend(["--server".into(), host, "--port".into(), port.to_string()]);
     }
 
     Ok(Command { program: ctx.java.clone(), args, cwd: ctx.game_dir.clone() })
@@ -215,6 +230,7 @@ mod tests {
             launcher_name: "vulu".into(),
             launcher_version: "0.0.1".into(),
             quick_play_world: None,
+            quick_play_server: None,
             window: None,
         }
     }
@@ -277,5 +293,27 @@ mod tests {
     fn legacy_minecraft_arguments_unsupported() {
         let v = Version { minecraft_arguments: Some("--username ${auth_player_name}".into()), main_class: Some("x".into()), ..Default::default() };
         assert!(matches!(build(&v, &[], &ctx(), &linux()), Err(crate::Error::LegacyUnsupported(_))));
+    }
+
+    #[test]
+    fn server_join_uses_quick_play_on_new_versions() {
+        let v = fixture("26.3.json");
+        let mut cx = ctx();
+        cx.quick_play_server = Some("oyun.vulu:25570".into());
+        let c = build(&v, &[], &cx, &linux()).unwrap();
+        let i = c.args.iter().position(|s| s == "--quickPlayMultiplayer").expect("quick play");
+        assert_eq!(c.args[i + 1], "oyun.vulu:25570");
+        assert!(!c.args.contains(&"--server".to_string()));
+    }
+
+    #[test]
+    fn server_join_falls_back_to_server_flags_on_old_versions() {
+        let v = fixture("1.16.5.json");
+        let mut cx = ctx();
+        cx.quick_play_server = Some("oyun.vulu".into());
+        let c = build(&v, &[], &cx, &linux()).unwrap();
+        let i = c.args.iter().position(|s| s == "--server").expect("--server");
+        assert_eq!(&c.args[i + 1..i + 4], ["oyun.vulu", "--port", "25565"]);
+        assert!(!c.args.iter().any(|s| s.starts_with("--quickPlay")));
     }
 }
