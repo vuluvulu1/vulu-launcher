@@ -1,0 +1,83 @@
+import { Theme } from "theme.slint";
+import { PrimaryButton, Chip, Field } from "widgets.slint";
+
+/// Oluşturma formunun görünümü (Rust `ui::render` doldurur).
+export struct CreateView {
+    mc: [string],
+    mc-sel: int,
+    lv: [string],
+    lv-sel: int,
+    loader: int,
+    status: string,
+    error: bool,
+    busy: bool,
+}
+
+component PickRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    height: 24px; border-radius: 3px;
+    background: root.on ? Theme.accent.with-alpha(0.25) : touch.has-hover ? Theme.paper-deep : Theme.card;
+    accessible-role: button; accessible-label: root.text; accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    Text { x: 8px; text: root.text; color: Theme.ink; font-size: 12px; vertical-alignment: center; }
+    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+/// Kendi instance'ını oluştur: ad, Minecraft sürümü, yükleyici ve yükleyici sürümü. İşlevsel, görünüş sonraki aşamada.
+export component CreateBody inherits VerticalLayout {
+    in property <CreateView> v;
+    in-out property <string> name;
+    callback open();
+    callback pick-mc(int);
+    callback pick-loader(int);
+    callback pick-lv(int);
+    callback submit(string);
+    spacing: 6px;
+    init => { root.open(); }
+
+    HorizontalLayout {
+        spacing: 6px; height: 34px;
+        Field { text <=> root.name; placeholder: @tr("Instance adı"); accepted => { root.submit(root.name); } }
+        PrimaryButton { width: 110px; height: 34px; text: @tr("Oluştur"); enabled: !root.v.busy; clicked => { root.submit(root.name); } }
+    }
+    HorizontalLayout {
+        spacing: 4px; height: 26px;
+        Text { text: @tr("Yükleyici"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+        Chip { text: "Vanilla"; on: root.v.loader == 0; clicked => { root.pick-loader(0); } }
+        Chip { text: "Fabric"; on: root.v.loader == 1; clicked => { root.pick-loader(1); } }
+        Chip { text: "Forge"; on: root.v.loader == 2; clicked => { root.pick-loader(2); } }
+        Chip { text: "NeoForge"; on: root.v.loader == 3; clicked => { root.pick-loader(3); } }
+        Chip { text: "Quilt"; on: root.v.loader == 4; clicked => { root.pick-loader(4); } }
+        Rectangle { }
+    }
+    HorizontalLayout {
+        vertical-stretch: 1; spacing: 8px;
+        VerticalLayout {
+            spacing: 2px;
+            Text { text: @tr("Minecraft sürümü"); color: Theme.muted; font-size: 11px; }
+            Flickable {
+                content-height: ml.preferred-height;
+                ml := VerticalLayout {
+                    spacing: 2px;
+                    for m[i] in root.v.mc: PickRow { text: m; on: i == root.v.mc-sel; clicked => { root.pick-mc(i); } }
+                }
+            }
+        }
+        if root.v.loader != 0: VerticalLayout {
+            spacing: 2px;
+            Text { text: @tr("Yükleyici sürümü"); color: Theme.muted; font-size: 11px; }
+            Flickable {
+                content-height: ll.preferred-height;
+                ll := VerticalLayout {
+                    spacing: 2px;
+                    for m[i] in root.v.lv: PickRow { text: m; on: i == root.v.lv-sel; clicked => { root.pick-lv(i); } }
+                }
+            }
+        }
+    }
+    if root.v.status != "": Text {
+        text: root.v.status; color: root.v.error ? Theme.danger : Theme.muted; font-size: 12px; wrap: word-wrap;
+    }
+}

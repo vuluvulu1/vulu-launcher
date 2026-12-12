@@ -6425,6 +6425,7 @@ dependencies = [
  "tray-icon",
  "vulu-auth",
  "vulu-core",
+ "vulu-launch",
  "vulu-net",
  "vulu-play",
  "vulu-update",

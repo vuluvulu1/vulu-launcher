@@ -66,12 +66,14 @@ pub async fn loader_versions_from(net: &Net, src: &Sources, loader: Loader, mc: 
         }
         Loader::Quilt => {
             let list: Vec<Entry> = net.get_json(&format!("{}/versions/loader/{mc}", src.quilt_meta)).await?;
-            Ok(stable_first(list.into_iter().map(|e| e.loader.version).collect()))
+            let mut v: Vec<String> = list.into_iter().map(|e| e.loader.version).collect();
+            v.sort_by_key(|a| std::cmp::Reverse(version_key(a)));
+            Ok(stable_first(v))
         }
         Loader::Forge => {
             let all = maven_versions(net, &src.forge_metadata).await?;
             let mut v = strip_prefix_plain(&all, &format!("{mc}-"));
-            v.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
+            v.sort_by_key(|a| std::cmp::Reverse(version_key(a)));
             // Önerilen ve en yeni (promotions) en başa; liste alınamazsa sıra kalır
             if let Ok(p) = net.get_json::<Promos>(&src.forge_promos).await {
                 let top: Vec<&String> =
@@ -91,14 +93,14 @@ pub async fn loader_versions_from(net: &Net, src: &Sources, loader: Loader, mc: 
         Loader::NeoForge if mc == "1.20.1" => {
             let all = maven_versions(net, &src.legacy_neoforge_metadata).await?;
             let mut v = strip_prefix_plain(&all, &format!("{mc}-"));
-            v.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
+            v.sort_by_key(|a| std::cmp::Reverse(version_key(a)));
             Ok(dedup(v))
         }
         Loader::NeoForge => {
             let all = maven_versions(net, &src.neoforge_metadata).await?;
             let prefix = neoforge_prefix(mc);
             let mut v: Vec<String> = all.into_iter().filter(|x| x.starts_with(&prefix)).collect();
-            v.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
+            v.sort_by_key(|a| std::cmp::Reverse(version_key(a)));
             Ok(stable_first(v))
         }
     }

@@ -16,6 +16,7 @@ vulu-core.workspace = true
 vulu-net.workspace = true
 vulu-auth.workspace = true
 vulu-play.workspace = true
+vulu-launch.workspace = true
 vulu-update = { path = "../../crates/vulu-update" }
 p256.workspace = true
 anyhow.workspace = true

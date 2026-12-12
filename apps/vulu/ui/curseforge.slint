@@ -63,15 +63,18 @@ export component CfBody inherits VerticalLayout {
     callback install();
     callback import-zip();
     callback cancel-job();
+    /// İçerik modu: instance'a göre süzülür, her satırda Kur; modpack ayrıntısı, yükleyici ve zip yok.
+    in property <bool> content-mode;
+    callback install-row(int);
     spacing: 6px;
 
     if !root.v.detail-open: HorizontalLayout {
         spacing: 6px; height: 34px;
-        q := Field { placeholder: @tr("Modpack ara"); accepted => { root.search(q.text, mc.text); } }
-        mc := Field { width: 90px; placeholder: "1.20.1"; accepted => { root.search(q.text, mc.text); } }
-        PrimaryButton { width: 64px; height: 34px; text: @tr("Ara"); clicked => { root.search(q.text, mc.text); } }
+        q := Field { placeholder: root.content-mode ? @tr("Ara") : @tr("Modpack ara"); accepted => { root.search(q.text, root.content-mode ? "" : mc.text); } }
+        mc := Field { width: root.content-mode ? 0px : 90px; visible: !root.content-mode; placeholder: "1.20.1"; accepted => { root.search(q.text, root.content-mode ? "" : mc.text); } }
+        PrimaryButton { width: 64px; height: 34px; text: @tr("Ara"); clicked => { root.search(q.text, root.content-mode ? "" : mc.text); } }
     }
-    if !root.v.detail-open: HorizontalLayout {
+    if !root.v.detail-open && !root.content-mode: HorizontalLayout {
         spacing: 4px; height: 26px;
         Text { text: @tr("Yükleyici"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
         Chip { text: @tr("Hepsi"); on: root.v.loader == 0; clicked => { root.set-loader(0); } }
@@ -103,17 +106,20 @@ export component CfBody inherits VerticalLayout {
             for r[i] in root.v.rows: Rectangle {
                 height: 48px; border-radius: 4px; background: row-touch.has-hover ? Theme.paper-deep : Theme.card;
                 accessible-role: button; accessible-label: r.name;
-                accessible-action-default => { root.open(i); }
+                accessible-action-default => { if (!root.content-mode) { root.open(i); } }
                 VerticalLayout {
                     padding-left: 10px; padding-right: 10px; padding-top: 5px; padding-bottom: 5px; spacing: 1px;
                     HorizontalLayout {
                         spacing: 8px;
                         Text { text: r.name; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
                         Text { text: r.meta; color: Theme.muted; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                        if root.content-mode: PrimaryButton {
+                            width: 60px; height: 28px; text: @tr("Kur"); enabled: root.v.can-install; clicked => { root.install-row(i); }
+                        }
                     }
                     Text { text: r.summary; color: Theme.muted; font-size: 11px; overflow: elide; }
                 }
-                row-touch := TouchArea { clicked => { root.open(i); } mouse-cursor: pointer; }
+                row-touch := TouchArea { enabled: !root.content-mode; clicked => { root.open(i); } mouse-cursor: pointer; }
             }
         }
     }
@@ -122,7 +128,7 @@ export component CfBody inherits VerticalLayout {
         GhostButton { text: "‹"; enabled: root.v.has-prev && !root.job-active; clicked => { root.page(-1); } }
         GhostButton { text: "›"; enabled: root.v.has-next && !root.job-active; clicked => { root.page(1); } }
         Rectangle { }
-        GhostButton { text: @tr("Zip içe aktar…"); enabled: !root.job-active; clicked => { root.import-zip(); } }
+        if !root.content-mode: GhostButton { text: @tr("Zip içe aktar…"); enabled: !root.job-active; clicked => { root.import-zip(); } }
     }
 
     if root.v.detail-open: HorizontalLayout {

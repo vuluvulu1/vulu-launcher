@@ -414,3 +414,45 @@ msgstr "Downloads"
 
 msgid "‹ Geri"
 msgstr "‹ Back"
+
+msgid "Bilgisayardan ekle"
+msgstr "Add from computer"
+
+msgid "CurseForge'dan ekle"
+msgstr "Add from CurseForge"
+
+msgid "Emin misin? Sil"
+msgstr "Sure? Delete"
+
+msgid "Instance adı"
+msgstr "Instance name"
+
+msgid "Kaynak paketleri"
+msgstr "Resource packs"
+
+msgid "Minecraft sürümü"
+msgstr "Minecraft version"
+
+msgid "Modlar"
+msgstr "Mods"
+
+msgid "Oluştur"
+msgstr "Create"
+
+msgid "Shader'lar"
+msgstr "Shaders"
+
+msgid "Yükleyici sürümü"
+msgstr "Loader version"
+
+msgid "kilitli"
+msgstr "locked"
+
+msgid "sürüm ve yükleyici seç"
+msgstr "pick version and loader"
+
+msgid "İçeriği aç"
+msgstr "Open content"
+
+msgid "‹ Listeye dön"
+msgstr "‹ Back to list"

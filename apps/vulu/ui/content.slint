@@ -1,0 +1,115 @@
+import { Theme } from "theme.slint";
+import { PrimaryButton, GhostButton, Chip } from "widgets.slint";
+import { CfBody, CfView } from "curseforge.slint";
+
+export struct ContentRowView {
+    title: string,
+    meta: string,
+    enabled: bool,
+    locked: bool,
+    confirm: bool,
+}
+
+/// İçerik katmanının görünümü (Rust `ui::render` doldurur).
+export struct ContentView {
+    rows: [ContentRowView],
+    tab: int,
+    status: string,
+    error: bool,
+    msg: string,
+    msg-ok: bool,
+    /// vulu Packs instance'ı değilse düğmeler görünür.
+    editable: bool,
+    /// Oyun ve başka iş yokken.
+    can-change: bool,
+    cf-enabled: bool,
+    cf-open: bool,
+}
+
+/// Instance içeriği: sekmeler, aç-kapat, sil, CurseForge'dan ve bilgisayardan ekle. İşlevsel, görünüş sonraki aşamada.
+export component ContentBody inherits VerticalLayout {
+    in property <ContentView> v;
+    in property <CfView> cf;
+    in property <bool> job-active;
+    in property <string> job-text;
+    in property <string> job-error;
+    callback tab(int);
+    callback toggle(int);
+    callback remove(int);
+    callback cancel-confirm();
+    callback add-local();
+    callback cf-open();
+    callback cf-back();
+    callback cf-search(string);
+    callback cf-set-sort(int);
+    callback cf-page(int);
+    callback cf-install(int);
+    callback cancel-job();
+    spacing: 6px;
+
+    HorizontalLayout {
+        spacing: 4px; height: 30px;
+        Chip { text: @tr("Modlar"); on: root.v.tab == 0; clicked => { root.tab(0); } }
+        Chip { text: @tr("Kaynak paketleri"); on: root.v.tab == 1; clicked => { root.tab(1); } }
+        Chip { text: @tr("Shader'lar"); on: root.v.tab == 2; clicked => { root.tab(2); } }
+        Rectangle { }
+        if root.v.editable && !root.v.cf-open: GhostButton {
+            text: @tr("CurseForge'dan ekle"); enabled: root.v.cf-enabled && root.v.can-change; clicked => { root.cf-open(); }
+        }
+        if root.v.editable && !root.v.cf-open: GhostButton {
+            text: @tr("Bilgisayardan ekle"); enabled: root.v.can-change; clicked => { root.add-local(); }
+        }
+        if root.v.cf-open: GhostButton { text: @tr("‹ Listeye dön"); clicked => { root.cf-back(); } }
+    }
+
+    if root.v.cf-open: CfBody {
+        vertical-stretch: 1;
+        content-mode: true;
+        v: root.cf; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
+        search(q, m) => { root.cf-search(q); }
+        set-sort(i) => { root.cf-set-sort(i); }
+        page(d) => { root.cf-page(d); }
+        install-row(i) => { root.cf-install(i); }
+        cancel-job => { root.cancel-job(); }
+    }
+
+    if !root.v.cf-open && root.v.status != "": Text {
+        text: root.v.status; color: root.v.error ? Theme.danger : Theme.muted; font-size: 12px; wrap: word-wrap;
+    }
+    if !root.v.cf-open: Flickable {
+        vertical-stretch: 1;
+        content-height: list.preferred-height;
+        list := VerticalLayout {
+            spacing: 3px;
+            for r[i] in root.v.rows: Rectangle {
+                height: 40px; border-radius: 3px; background: Theme.card;
+                HorizontalLayout {
+                    padding-left: 10px; padding-right: 8px; spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: r.title; color: r.enabled ? Theme.ink : Theme.muted; font-size: 13px; overflow: elide; }
+                        Text { text: r.meta; color: Theme.muted; font-size: 10px; overflow: elide; }
+                    }
+                    if r.locked: Text { text: @tr("kilitli"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                    if !r.locked && root.v.editable: GhostButton {
+                        height: 28px; text: r.enabled ? @tr("Kapat") : @tr("Aç"); enabled: root.v.can-change; clicked => { root.toggle(i); }
+                    }
+                    if !r.locked && root.v.editable && r.confirm: GhostButton { height: 28px; text: @tr("Vazgeç"); clicked => { root.cancel-confirm(); } }
+                    if !r.locked && root.v.editable: GhostButton {
+                        height: 28px; text: r.confirm ? @tr("Emin misin? Sil") : @tr("Sil"); tint: Theme.danger;
+                        enabled: root.v.can-change; clicked => { root.remove(i); }
+                    }
+                }
+            }
+        }
+    }
+    if !root.v.cf-open && root.v.msg != "": Text {
+        text: root.v.msg; color: root.v.msg-ok ? Theme.ok : Theme.danger; font-size: 12px; wrap: word-wrap;
+    }
+    if !root.v.cf-open && root.job-active: HorizontalLayout {
+        spacing: 8px; height: 30px;
+        Text { text: root.job-text; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; }
+        GhostButton { text: @tr("İptal"); tint: Theme.danger; clicked => { root.cancel-job(); } }
+    }
+    if !root.v.cf-open && !root.job-active && root.job-error != "": Text { text: root.job-error; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+}

@@ -571,6 +571,7 @@ mod tests {
         e.put(&m.folder, "config/x.toml", b"x");
         e.record(&m.folder, "mods/b-mod.jar", "B Mod", false);
         let items = list(&e.store, &m.folder).unwrap();
+        #[allow(clippy::type_complexity)]
         let view: Vec<(Kind, &str, &str, bool, Option<&str>, u64)> =
             items.iter().map(|i| (i.kind, i.file.as_str(), i.title.as_str(), i.enabled, i.source.as_deref(), i.size)).collect();
         assert_eq!(

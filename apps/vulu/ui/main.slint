@@ -6,6 +6,8 @@ import { SplashWindow } from "splash.slint";
 import { AddPackBody, PackRow } from "add_pack.slint";
 import { CfView, CfVerView, CfRow, CfFileRow, CfVersionsBody } from "curseforge.slint";
 import { InstanceBody, ManualBody, UpdateBody, ManualRow } from "instance.slint";
+import { CreateView } from "create_instance.slint";
+import { ContentBody, ContentView, ContentRowView } from "content.slint";
 import { BackupsBody, WorldRow, BackupRow } from "backups.slint";
 import { SettingsBody } from "settings.slint";
 import { AccountBody } from "account.slint";
@@ -14,7 +16,7 @@ import { ConsoleBody } from "console.slint";
 import { UpdateBanner } from "update_banner.slint";
 import { SetupWindow } from "setup.slint";
 import { UninstallWindow } from "uninstall.slint";
-export { Theme, InstanceRow, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, WorldRow, BackupRow, SetupWindow, UninstallWindow }
+export { Theme, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, WorldRow, BackupRow, SetupWindow, UninstallWindow }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -38,7 +40,7 @@ export component MainWindow inherits Window {
     in property <string> play-text: "OYNA";
     in property <string> play-status;
     in property <float> play-progress: -1;
-    /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu, 9 yedekler, 10 CurseForge sürümleri
+    /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu, 9 yedekler, 10 CurseForge sürümleri, 11 içerik
     in-out property <int> modal;
     /// pencere gösterilince true: içerik aşağıdan kayarak belirir
     in property <bool> entered: true;
@@ -66,6 +68,28 @@ export component MainWindow inherits Window {
     callback cf-install();
     callback cf-import-zip();
     callback cf-switch(int);
+    // kendi instance'ım
+    in property <CreateView> create;
+    in-out property <string> create-name;
+    callback create-open();
+    callback create-pick-mc(int);
+    callback create-pick-loader(int);
+    callback create-pick-lv(int);
+    callback create-submit(string);
+    // içerik
+    in property <ContentView> content;
+    in property <CfView> content-cf;
+    callback content-tab(int);
+    callback content-toggle(int);
+    callback content-remove(int);
+    callback content-cancel-confirm();
+    callback content-add-local();
+    callback content-cf-open();
+    callback content-cf-back();
+    callback content-cf-search(string);
+    callback content-cf-set-sort(int);
+    callback content-cf-page(int);
+    callback content-cf-install(int);
     in property <bool> inst-update;
     in property <int> inst-ram;
     in property <[ManualRow]> manual;
@@ -226,6 +250,12 @@ export component MainWindow inherits Window {
         AddPackBody {
             packs: root.packs; job-active: root.job-active; job-pack: root.job-pack; job-text: root.job-text; job-error: root.job-error;
             cf: root.cf;
+            create: root.create; create-name <=> root.create-name;
+            create-open => { root.create-open(); }
+            create-pick-mc(i) => { root.create-pick-mc(i); }
+            create-pick-loader(i) => { root.create-pick-loader(i); }
+            create-pick-lv(i) => { root.create-pick-lv(i); }
+            create-submit(n) => { root.create-submit(n); }
             cf-open => { root.cf-open(); }
             cf-search(q, m) => { root.cf-search(q, m); }
             cf-set-loader(i) => { root.cf-set-loader(i); }
@@ -245,6 +275,7 @@ export component MainWindow inherits Window {
         InstanceBody {
             update: root.inst-update; ram: root.inst-ram; busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
             cf: root.inst-cf; modpack-version: root.inst-modpack-version;
+            open-content => { root.open-modal(11); }
             open-versions => { root.open-modal(10); }
             update-now => { root.update-choice(true); }
             open-folder => { root.open-folder(); }
@@ -310,6 +341,23 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             v: root.cf-ver; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
             choose(i) => { root.cf-switch(i); }
+            cancel-job => { root.cancel-job(); }
+        } }
+    Modal { open: root.modal == 11; title: @tr("İçerik"); card-width: 660px; card-height: 410px; close => { root.close-modal(); }
+        ContentBody {
+            vertical-stretch: 1;
+            v: root.content; cf: root.content-cf; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
+            tab(i) => { root.content-tab(i); }
+            toggle(i) => { root.content-toggle(i); }
+            remove(i) => { root.content-remove(i); }
+            cancel-confirm => { root.content-cancel-confirm(); }
+            add-local => { root.content-add-local(); }
+            cf-open => { root.content-cf-open(); }
+            cf-back => { root.content-cf-back(); }
+            cf-search(q) => { root.content-cf-search(q); }
+            cf-set-sort(i) => { root.content-cf-set-sort(i); }
+            cf-page(d) => { root.content-cf-page(d); }
+            cf-install(i) => { root.content-cf-install(i); }
             cancel-job => { root.cancel-job(); }
         } }
 }

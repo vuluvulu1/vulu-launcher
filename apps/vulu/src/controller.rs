@@ -6,6 +6,7 @@ use tokio::sync::mpsc;
 use vulu_auth::{Auth, KeyringStore};
 use vulu_core::backups;
 use vulu_core::cf_modpack;
+use vulu_core::content::{self, Kind as ContentKind};
 use vulu_core::curseforge::{self, CfFile, CfMod, PAGE_SIZE, Sort};
 use vulu_core::pack_apply::{self, Job};
 use vulu_core::settings::Settings;
@@ -16,7 +17,7 @@ use vulu_play::{Event, PlayError};
 
 use crate::messages::{Msg, t};
 use crate::state::{
-    Announce, CfDetail, CfFileRow, CfKey, CfRow, InstanceView, JobUpdate, PackRow, Profile, SettingsForm, Update, compact, html_text,
+    Announce, CfContentKey, CfDetail, CfFileRow, CfKey, CfRow, ContentRow, InstanceView, JobUpdate, PackRow, Profile, SettingsForm, Update, compact, html_text,
 };
 
 /// Arayüzden denetleyiciye.
@@ -72,6 +73,18 @@ pub enum Cmd {
     /// Instance'ın modpack sürümleri.
     CfVersions(String),
     CfSwitch { folder: String, file: u32 },
+    /// Minecraft sürüm listesi (oluşturma formu).
+    LoadCreateOptions,
+    /// Yükleyici sürümleri (`loader`: fabric/forge/neoforge/quilt).
+    LoaderVersions { loader: String, mc: String },
+    CreateInstance { name: String, mc: String, loader: String, loader_version: Option<String> },
+    LoadContent(String),
+    SetContentEnabled { folder: String, kind: ContentKind, file: String, on: bool },
+    RemoveContent { folder: String, kind: ContentKind, file: String },
+    /// Dosya seçiciyle bilgisayardan `.jar`/`.zip` ekle.
+    AddLocalContent { folder: String, kind: ContentKind },
+    CfContentSearch { folder: String, kind: ContentKind, query: String, sort: String, page: u32 },
+    CfInstallContent { folder: String, id: u32, file: Option<u32> },
 }
 
 /// Kendini güncelleme bağlamı; yalnız kurulu (Portable olmayan) çalışmada vardır.
@@ -173,6 +186,8 @@ struct Worker {
     found: Mutex<Option<vulu_update::fetch::Latest>>,
     /// İndirme/değiştirme sürüyor (aynı anda tek).
     applying: Mutex<bool>,
+    /// Sürüm listelerinin adresleri (testlerde yerel sunucu).
+    sources: Mutex<vulu_launch::catalog::Sources>,
 }
 
 /// İşçiyi başlatır; açılışta kayıtlı oturumla şifresiz giriş dener.
@@ -251,6 +266,7 @@ impl Worker {
             updater,
             found: Mutex::new(None),
             applying: Mutex::new(false),
+            sources: Mutex::new(Default::default()),
         })
     }
 
@@ -509,6 +525,15 @@ impl Worker {
             Cmd::CfImportZip => self.cf_import_zip().await,
             Cmd::CfVersions(folder) => self.cf_versions(folder).await,
             Cmd::CfSwitch { folder, file } => self.cf_switch(folder, file).await,
+            Cmd::LoadCreateOptions => self.load_create_options().await,
+            Cmd::LoaderVersions { loader, mc } => self.load_loader_versions(loader, mc).await,
+            Cmd::CreateInstance { name, mc, loader, loader_version } => self.create_instance(name, mc, loader, loader_version).await,
+            Cmd::LoadContent(folder) => self.load_content(&folder).await,
+            Cmd::SetContentEnabled { folder, kind, file, on } => self.content_change(&folder, move |s, f| content::set_enabled(s, f, kind, &file, on).map(|_| ())).await,
+            Cmd::RemoveContent { folder, kind, file } => self.content_change(&folder, move |s, f| content::remove(s, f, kind, &file)).await,
+            Cmd::AddLocalContent { folder, kind } => self.add_local_content(folder, kind).await,
+            Cmd::CfContentSearch { folder, kind, query, sort, page } => self.cf_content_search(CfContentKey { folder, kind, query, sort, page }).await,
+            Cmd::CfInstallContent { folder, id, file } => self.cf_install_content(folder, id, file).await,
         }
     }
 
@@ -863,34 +888,181 @@ impl Worker {
         self.cf_finish(r.map(|m| m.folder), &cancel).await;
     }
 
-    async fn cf_switch(&self, folder: String, file: u32) {
-        // Oyun ve iş denetimi tek seferde (play ile aynı kilit sırası); sürerken OYNA başlamaz
-        let cancel = {
-            let playing = self.playing.lock().unwrap();
-            let mut job = self.job.lock().unwrap();
-            let refusal = if playing.contains(&folder) {
-                Some(Msg::CfGameRunning)
-            } else if job.is_some() {
-                Some(Msg::BackupBusy)
-            } else {
-                None
-            };
-            if let Some(m) = refusal {
-                let busy = job.is_some();
-                drop((playing, job));
-                let msg = t(m).to_string();
-                self.send(Update::Job(if busy { JobUpdate::Refused(msg) } else { JobUpdate::Failed(msg) }));
-                return;
-            }
-            let c = CancellationToken::new();
-            *job = Some(c.clone());
-            self.backup_busy.store(true, std::sync::atomic::Ordering::SeqCst);
-            c
+    /// Bir instance'ta uzun iş başlatır: oyun o instance'ta açıksa `game_msg` ile `Failed`, başka iş sürüyorsa `Refused`.
+    /// Alınan iş sürerken OYNA başlamaz (`backup_busy`); iş bitince `end_instance_job` ile bırakılır.
+    fn take_instance_job(&self, folder: &str, game_msg: Msg) -> Option<CancellationToken> {
+        let playing = self.playing.lock().unwrap();
+        let mut job = self.job.lock().unwrap();
+        let refusal = if playing.iter().any(|f| f == folder) {
+            Some(game_msg)
+        } else if job.is_some() {
+            Some(Msg::BackupBusy)
+        } else {
+            None
         };
+        if let Some(m) = refusal {
+            let busy = job.is_some();
+            drop((playing, job));
+            let msg = t(m).to_string();
+            self.send(Update::Job(if busy { JobUpdate::Refused(msg) } else { JobUpdate::Failed(msg) }));
+            return None;
+        }
+        let c = CancellationToken::new();
+        *job = Some(c.clone());
+        self.backup_busy.store(true, std::sync::atomic::Ordering::SeqCst);
+        Some(c)
+    }
+
+    async fn cf_switch(&self, folder: String, file: u32) {
+        let Some(cancel) = self.take_instance_job(&folder, Msg::CfGameRunning) else { return };
         let log = self.cf_log();
         let r = cf_modpack::switch_version(&self.net, &self.store(), &self.paths, &folder, file, &Job { cancel: &cancel, log: &*log }).await;
         self.backup_busy.store(false, std::sync::atomic::Ordering::SeqCst);
         self.cf_finish(r.map(|m| m.folder), &cancel).await;
+    }
+
+    // --- Kendi instance'ım ve içerik ---
+
+    /// Katalog hatasının kullanıcıya gösterilen metni.
+    fn catalog_error(e: &vulu_launch::Error) -> String {
+        match e {
+            vulu_launch::Error::Net(n) if n.is_transient() => t(Msg::NoNetwork).into(),
+            other => other.to_string(),
+        }
+    }
+
+    async fn load_create_options(&self) {
+        let src = self.sources.lock().unwrap().clone();
+        let result = vulu_launch::catalog::minecraft_versions_from(&self.net, &src).await.map_err(|e| Self::catalog_error(&e));
+        self.send(Update::CreateOptions { result });
+    }
+
+    async fn load_loader_versions(&self, loader: String, mc: String) {
+        let src = self.sources.lock().unwrap().clone();
+        let result = match vulu_launch::loader::Loader::parse(&loader) {
+            Some(l) => vulu_launch::catalog::loader_versions_from(&self.net, &src, l, &mc).await.map_err(|e| Self::catalog_error(&e)),
+            None => Err(format!("{loader}: bilinmeyen mod yükleyici")),
+        };
+        self.send(Update::LoaderVersions { loader, mc, result });
+    }
+
+    async fn create_instance(&self, name: String, mc: String, loader: String, lv: Option<String>) {
+        let store = self.store();
+        let r = tokio::task::spawn_blocking(move || store.create_custom(&name, &mc, &loader, lv.as_deref())).await;
+        match r {
+            Ok(Ok(meta)) => {
+                self.refresh_instances().await;
+                self.send(Update::Created { folder: meta.folder });
+            }
+            Ok(Err(e)) => self.send(Update::CreateFailed(Self::cf_error(&e))),
+            Err(e) => self.send(Update::CreateFailed(e.to_string())),
+        }
+    }
+
+    async fn load_content(&self, folder: &str) {
+        let (store, f) = (self.store(), folder.to_string());
+        let r = tokio::task::spawn_blocking(move || content::list(&store, &f)).await;
+        let result = match r {
+            Ok(Ok(items)) => Ok(items.iter().map(content_row).collect()),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        self.send(Update::Content { folder: folder.to_string(), result });
+    }
+
+    /// Aç-kapat / sil: oyun o instance'ta açıkken ve başka iş sürerken reddedilir.
+    async fn content_change(&self, folder: &str, f: impl FnOnce(&InstanceStore, &str) -> vulu_core::Result<()> + Send + 'static) {
+        let busy = {
+            let playing = self.playing.lock().unwrap();
+            let job = self.job.lock().unwrap();
+            if playing.iter().any(|p| p == folder) {
+                Some(Msg::ContentGameRunning)
+            } else if job.is_some() {
+                Some(Msg::BackupBusy)
+            } else {
+                None
+            }
+        };
+        if let Some(m) = busy {
+            self.send(Update::ContentMsg { ok: false, text: t(m).into() });
+            return;
+        }
+        let (store, name) = (self.store(), folder.to_string());
+        let r = tokio::task::spawn_blocking(move || f(&store, &name)).await;
+        match r {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => self.send(Update::ContentMsg { ok: false, text: e.to_string() }),
+            Err(e) => self.send(Update::ContentMsg { ok: false, text: e.to_string() }),
+        }
+        self.load_content(folder).await;
+    }
+
+    async fn add_local_content(&self, folder: String, kind: ContentKind) {
+        let Some(path) = pick_file(t(Msg::PickContent), "jar / zip", &["jar", "zip"]).await else {
+            self.send(Update::Job(JobUpdate::Cancelled));
+            return;
+        };
+        let Some(_cancel) = self.take_instance_job(&folder, Msg::ContentGameRunning) else { return };
+        let (store, f) = (self.store(), folder.clone());
+        let r = tokio::task::spawn_blocking(move || content::add_local(&store, &f, &path, kind)).await;
+        self.end_content_job();
+        match r {
+            Ok(Ok(item)) => {
+                self.send(Update::Job(JobUpdate::Finished));
+                self.send(Update::ContentMsg { ok: true, text: t(Msg::ContentAdded).replace("{}", &item.title) });
+            }
+            Ok(Err(e)) => self.send(Update::Job(JobUpdate::Failed(e.to_string()))),
+            Err(e) => self.send(Update::Job(JobUpdate::Failed(e.to_string()))),
+        }
+        self.load_content(&folder).await;
+    }
+
+    fn end_content_job(&self) {
+        *self.job.lock().unwrap() = None;
+        self.backup_busy.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    async fn cf_content_search(&self, key: CfContentKey) {
+        let result = if !self.cf_online() {
+            Err(t(Msg::CfOffline).to_string())
+        } else {
+            async {
+                let meta = self.store().get(&key.folder)?;
+                let (class, loader) = match key.kind {
+                    ContentKind::Mod => (curseforge::MOD_CLASS, Some(if meta.loader == "quilt" { "fabric" } else { meta.loader.as_str() })),
+                    ContentKind::ResourcePack => (curseforge::RESOURCE_PACK_CLASS, None),
+                    ContentKind::Shader => (curseforge::SHADER_CLASS, None),
+                };
+                let q = key.query.trim();
+                curseforge::search(&self.net, class, q, Some(meta.mc_version.as_str()), loader, Sort::from_name(&key.sort), key.page * PAGE_SIZE)
+                    .await
+                    .map(|(hits, total)| (hits.iter().map(cf_row).collect(), total))
+            }
+            .await
+            .map_err(|e| Self::cf_error(&e))
+        };
+        self.send(Update::CfContentResults { key, result });
+    }
+
+    async fn cf_install_content(&self, folder: String, id: u32, file: Option<u32>) {
+        let Some(cancel) = self.take_instance_job(&folder, Msg::ContentGameRunning) else { return };
+        let log = self.cf_log();
+        let r = content::install_cf(&self.net, &self.store(), &folder, id, file, &Job { cancel: &cancel, log: &*log }).await;
+        self.end_content_job();
+        match r {
+            Ok((installed, manual)) => {
+                self.refresh_instances().await;
+                self.send(Update::Job(JobUpdate::Finished));
+                let mut text = if installed.is_empty() { t(Msg::ContentNothing).to_string() } else { t(Msg::ContentInstalled).replace("{}", &installed.join(", ")) };
+                if !manual.is_empty() {
+                    text.push_str(&format!(" ({})", t(Msg::CfManualNote)));
+                }
+                self.send(Update::ContentInstalled { text, manual: manual.len() });
+            }
+            Err(_) if cancel.is_cancelled() => self.send(Update::Job(JobUpdate::Cancelled)),
+            Err(e) => self.send(Update::Job(JobUpdate::Failed(Self::cf_error(&e)))),
+        }
+        self.load_content(&folder).await;
     }
 
     // --- dünya yedekleri ---
@@ -1113,6 +1285,29 @@ impl Worker {
             Err(_) if cancel.is_cancelled() => self.send(Update::Job(JobUpdate::Cancelled)),
             Err(e) => self.send(Update::Job(JobUpdate::Failed(e.to_string()))),
         }
+    }
+}
+
+fn content_row(i: &content::ContentItem) -> ContentRow {
+    let mut meta = Vec::new();
+    if let Some(s) = &i.source {
+        meta.push(s.clone());
+    }
+    meta.push(crate::ui::size_label(i.size));
+    if i.locked {
+        meta.push(t(Msg::ContentFromPack).into());
+    }
+    ContentRow {
+        kind: match i.kind {
+            ContentKind::Mod => 0,
+            ContentKind::ResourcePack => 1,
+            ContentKind::Shader => 2,
+        },
+        file: i.file.clone(),
+        title: i.title.clone(),
+        meta: meta.join(" · "),
+        enabled: i.enabled,
+        locked: i.locked,
     }
 }
 
@@ -1998,5 +2193,138 @@ mod tests {
         assert_eq!(fails, [t(Msg::CfGameRunning)], "meşgulken Failed gönderilmez (çalışan işin şeridi silinirdi)");
         let refused = got.lock().unwrap().iter().filter(|u| matches!(u, Update::Job(JobUpdate::Refused(m)) if *m == t(Msg::BackupBusy))).count();
         assert_eq!(refused, 2);
+    }
+
+    // --- F5c: kendi instance ve içerik ---
+
+    fn updates(got: &StdMutex<Vec<Update>>) -> Vec<Update> {
+        got.lock().unwrap().clone()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn create_lists_and_creation_reach_the_ui() {
+        let srv = serve(|_, path| match path {
+            "/manifest" => Reply::json(
+                r#"{"latest":{"release":"1.21.1","snapshot":"x"},"versions":[
+                {"id":"1.21.1","type":"release","url":"u","sha1":"s","releaseTime":"2024-08-08T00:00:00+00:00"},
+                {"id":"25w01a","type":"snapshot","url":"u","sha1":"s","releaseTime":"2025-01-01T00:00:00+00:00"}]}"#,
+            ),
+            "/fabric/versions/loader/1.21.1" => Reply::json(r#"[{"loader":{"version":"0.16.9","stable":true}}]"#),
+            _ => Reply::status(404, r#"{"error":"yok"}"#),
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(srv.port, dir.path());
+        let b = format!("http://127.0.0.1:{}", srv.port);
+        *w.sources.lock().unwrap() = vulu_launch::catalog::Sources {
+            manifest: format!("{b}/manifest"),
+            fabric_meta: format!("{b}/fabric"),
+            ..Default::default()
+        };
+        w.clone().handle(Cmd::LoadCreateOptions).await;
+        w.clone().handle(Cmd::LoaderVersions { loader: "fabric".into(), mc: "1.21.1".into() }).await;
+        w.clone().handle(Cmd::CreateInstance { name: "Benim".into(), mc: "1.21.1".into(), loader: "fabric".into(), loader_version: Some("0.16.9".into()) }).await;
+        w.clone().handle(Cmd::CreateInstance { name: "benim".into(), mc: "1.21.1".into(), loader: "vanilla".into(), loader_version: None }).await;
+        let ups = updates(&got);
+        assert!(ups.iter().any(|u| matches!(u, Update::CreateOptions { result: Ok(v) } if v == &["1.21.1"])), "{ups:?}");
+        assert!(ups.iter().any(|u| matches!(u, Update::LoaderVersions { result: Ok(v), .. } if v == &["0.16.9"])));
+        assert!(ups.iter().any(|u| matches!(u, Update::Created { folder } if folder == "Benim")));
+        assert!(ups.iter().any(|u| matches!(u, Update::CreateFailed(e) if e.contains("zaten var"))), "çakışan ad");
+        assert_eq!(w.store().list().len(), 1, "çakışan ad yarım instance bırakmaz");
+        // ağ yokken liste: açık hata
+        let (w2, got2) = worker(closed_port(), dir.path());
+        w2.sources.lock().unwrap().manifest = format!("http://127.0.0.1:{}/manifest", closed_port());
+        w2.clone().handle(Cmd::LoadCreateOptions).await;
+        assert!(matches!(updates(&got2).last(), Some(Update::CreateOptions { result: Err(e) }) if *e == t(Msg::NoNetwork)));
+    }
+
+    fn put(w: &Worker, folder: &str, rel: &str, body: &[u8]) {
+        let p = w.store().path_of(folder).join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn content_commands_list_toggle_remove_and_respect_the_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(closed_port(), dir.path());
+        let m = w.store().create("Deneme", "1.21.1", "fabric", Some("0.16.9")).unwrap();
+        put(&w, &m.folder, "mods/a.jar", b"a");
+        w.clone().handle(Cmd::LoadContent(m.folder.clone())).await;
+        let rows = match updates(&got).last() {
+            Some(Update::Content { result: Ok(r), .. }) => r.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((rows.len(), rows[0].file.as_str(), rows[0].enabled), (1, "mods/a.jar", true));
+        let off = Cmd::SetContentEnabled { folder: m.folder.clone(), kind: ContentKind::Mod, file: "mods/a.jar".into(), on: false };
+        w.clone().handle(off.clone()).await;
+        assert!(w.store().path_of(&m.folder).join("mods/a.jar.disabled").exists());
+        assert!(matches!(updates(&got).last(), Some(Update::Content { result: Ok(r), .. }) if !r[0].enabled));
+        // oyun o instance'ta açıkken değişiklik yok
+        w.playing.lock().unwrap().push(m.folder.clone());
+        w.clone().handle(Cmd::RemoveContent { folder: m.folder.clone(), kind: ContentKind::Mod, file: "mods/a.jar".into() }).await;
+        assert!(matches!(updates(&got).last(), Some(Update::ContentMsg { ok: false, text }) if *text == t(Msg::ContentGameRunning)));
+        assert!(w.store().path_of(&m.folder).join("mods/a.jar.disabled").exists());
+        w.playing.lock().unwrap().clear();
+        // başka iş sürerken de yok
+        *w.job.lock().unwrap() = Some(CancellationToken::new());
+        w.clone().handle(Cmd::RemoveContent { folder: m.folder.clone(), kind: ContentKind::Mod, file: "mods/a.jar".into() }).await;
+        assert!(matches!(updates(&got).last(), Some(Update::ContentMsg { ok: false, text }) if *text == t(Msg::BackupBusy)));
+        *w.job.lock().unwrap() = None;
+        w.clone().handle(Cmd::RemoveContent { folder: m.folder.clone(), kind: ContentKind::Mod, file: "mods/a.jar".into() }).await;
+        assert!(!w.store().path_of(&m.folder).join("mods/a.jar.disabled").exists());
+        // kilitli içerik core'da da silinmez: hata kullanıcıya gider
+        let mut meta = w.store().get(&m.folder).unwrap();
+        meta.shared_pack_id = Some("p".into());
+        w.store().save(&meta).unwrap();
+        put(&w, &m.folder, "mods/p.jar", b"p");
+        w.clone().handle(Cmd::RemoveContent { folder: m.folder.clone(), kind: ContentKind::Mod, file: "mods/p.jar".into() }).await;
+        assert!(matches!(updates(&got).iter().rev().find(|u| matches!(u, Update::ContentMsg { .. })), Some(Update::ContentMsg { ok: false, .. })));
+        assert!(w.store().path_of(&m.folder).join("mods/p.jar").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cf_content_install_search_and_refusals() {
+        let srv = serve_body_cf().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (w, got) = worker(srv.port, dir.path());
+        let m = w.store().create("Deneme", "1.21.1", "fabric", Some("0.16.9")).unwrap();
+        w.clone().handle(Cmd::CfContentSearch { folder: m.folder.clone(), kind: ContentKind::Mod, query: "x".into(), sort: "downloads".into(), page: 0 }).await;
+        assert!(matches!(updates(&got).last(), Some(Update::CfContentResults { result: Ok((rows, 1)), .. }) if rows[0].id == 10));
+        {
+            let seen = srv.seen.lock().unwrap();
+            let p = &seen[0].path;
+            assert!(p.contains("classId=6&") && p.contains("gameVersion=1.21.1") && p.contains("modLoaderType=4") && p.contains("searchFilter=x"), "{p}");
+        }
+        // oyun açıkken ve iş sürerken kurulum reddedilir, yuva bozulmaz
+        w.playing.lock().unwrap().push(m.folder.clone());
+        w.clone().handle(Cmd::CfInstallContent { folder: m.folder.clone(), id: 10, file: None }).await;
+        assert!(w.job.lock().unwrap().is_none() && !w.backup_busy.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(matches!(updates(&got).last(), Some(Update::Job(JobUpdate::Failed(msg))) if *msg == t(Msg::ContentGameRunning)));
+        w.playing.lock().unwrap().clear();
+        // izinsiz dosya: elle-indir listesine, iş yuvası bırakılır
+        w.clone().handle(Cmd::CfInstallContent { folder: m.folder.clone(), id: 10, file: None }).await;
+        assert!(w.job.lock().unwrap().is_none() && !w.backup_busy.load(std::sync::atomic::Ordering::SeqCst));
+        let ups = updates(&got);
+        assert!(ups.iter().any(|u| matches!(u, Update::ContentInstalled { manual: 1, .. })), "{ups:?}");
+        assert_eq!(w.store().get(&m.folder).unwrap().pending_manual.len(), 1);
+        assert!(ups.iter().any(|u| matches!(u, Update::Instances(v) if v[0].pending_manual.len() == 1)));
+    }
+
+    async fn serve_body_cf() -> vulu_net::testsrv::Server {
+        vulu_net::testsrv::serve_body(|_, path, _| {
+            let ok = |v: serde_json::Value| Reply::json(&v.to_string());
+            if path.starts_with("/api/curseforge/search?") {
+                ok(serde_json::json!({"data": [{"id": 10, "name": "Mod", "classId": 6}], "pagination": {"totalCount": 1}}))
+            } else if path == "/api/curseforge/mods" {
+                ok(serde_json::json!({"data": [{"id": 10, "name": "Mod", "slug": "mod", "classId": 6}]}))
+            } else if path.starts_with("/api/curseforge/mods/10/files?") {
+                ok(serde_json::json!({"data": [{"id": 100, "modId": 10, "displayName": "Mod 1", "fileName": "mod.jar", "downloadUrl": null,
+                    "releaseType": 1, "fileDate": "2026-01-01T00:00:00Z", "gameVersions": ["1.21.1", "Fabric"]}]}))
+            } else {
+                Reply::status(404, r#"{"error":"yok"}"#)
+            }
+        })
+        .await
     }
 }

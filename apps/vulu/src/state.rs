@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 
 use vulu_core::InstanceMeta;
 use vulu_core::backups::WorldInfo;
+use vulu_core::content::Kind as ContentKind;
 use vulu_core::packs::SharedPack;
 use vulu_core::settings::Settings;
 use vulu_core::ui_state::UiState;
@@ -28,6 +29,9 @@ pub struct InstanceView {
     /// CurseForge modpack'inden kurulmuş (sürüm değiştirilebilir).
     pub cf_modpack: bool,
     pub modpack_version: String,
+    /// vulu Packs instance'ı: içeriği değiştirilemez.
+    pub shared_pack: bool,
+    pub vanilla: bool,
 }
 
 /// Elle indirilecek dosya (katmandaki satır).
@@ -128,6 +132,87 @@ impl CfState {
     }
 }
 
+/// İçerik listesindeki satır. `kind`: 0 mod, 1 kaynak paketi, 2 shader.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContentRow {
+    pub kind: u8,
+    /// "mods/sodium.jar" (`.disabled` eki olmadan).
+    pub file: String,
+    pub title: String,
+    /// "curseforge · 1.2 MB · paketten"
+    pub meta: String,
+    pub enabled: bool,
+    pub locked: bool,
+}
+
+/// İçerik için CurseForge aramasının anahtarı (eski cevaplar atılsın).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CfContentKey {
+    pub folder: String,
+    pub kind: ContentKind,
+    pub query: String,
+    pub sort: String,
+    pub page: u32,
+}
+
+/// Yükleyici sırası arayüzdeki gibi.
+pub const CREATE_LOADERS: [&str; 5] = ["vanilla", "fabric", "forge", "neoforge", "quilt"];
+
+/// "Kendi instance'ım" oluşturma formunun durumu (ad alanı arayüzde durur).
+#[derive(Debug, Clone)]
+pub struct CreateState {
+    pub loaded: bool,
+    pub loading: bool,
+    pub mc: Vec<String>,
+    pub mc_sel: Option<usize>,
+    /// `CREATE_LOADERS` içinde sıra.
+    pub loader: usize,
+    pub lv: Vec<String>,
+    pub lv_sel: Option<usize>,
+    pub lv_loading: bool,
+    pub error: Option<String>,
+    pub busy: bool,
+    /// Her başarılı oluşturmada artar (arayüz ad alanını temizler).
+    pub name_rev: u64,
+    followup: Option<Cmd>,
+}
+
+impl Default for CreateState {
+    fn default() -> Self {
+        Self {
+            loaded: false,
+            loading: false,
+            mc: vec![],
+            mc_sel: None,
+            loader: 1,
+            lv: vec![],
+            lv_sel: None,
+            lv_loading: false,
+            error: None,
+            busy: false,
+            name_rev: 0,
+            followup: None,
+        }
+    }
+}
+
+/// İçerik katmanının durumu.
+#[derive(Debug, Clone, Default)]
+pub struct ContentState {
+    pub folder: String,
+    /// 0 modlar, 1 kaynak paketleri, 2 shader'lar.
+    pub tab: usize,
+    pub rows: Vec<ContentRow>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub msg: Option<(bool, String)>,
+    /// Silme onayı bekleyen dosya.
+    pub confirm: Option<String>,
+    pub cf_open: bool,
+    pub cf: CfState,
+    requested: Option<CfContentKey>,
+}
+
 /// 950 → "950", 12 300 → "12.3K", 4 560 000 → "4.6M".
 pub fn compact(n: u64) -> String {
     match n {
@@ -210,6 +295,8 @@ impl InstanceView {
             ram_gb: meta.ram_gb,
             cf_modpack: meta.modpack_project_id.as_deref().is_some_and(|r| r.starts_with("curseforge:")),
             modpack_version: meta.modpack_version.clone().unwrap_or_default(),
+            shared_pack: meta.shared_pack_id.is_some(),
+            vanilla: meta.loader == "vanilla",
         }
     }
 }
@@ -261,6 +348,7 @@ pub enum Modal {
     UpdatePrompt = 8,
     Backups = 9,
     CfVersions = 10,
+    Content = 11,
 }
 
 /// Ayarlar katmanının alanları (`settings.json`'a C# adlarıyla yazılır).
@@ -410,6 +498,16 @@ pub enum Update {
     CfDetails { id: u32, result: Result<CfDetail, String> },
     /// Instance'ın modpack sürümleri.
     CfVersions { folder: String, result: Result<Vec<CfFileRow>, String> },
+    /// Minecraft sürüm listesi (oluşturma formu).
+    CreateOptions { result: Result<Vec<String>, String> },
+    LoaderVersions { loader: String, mc: String, result: Result<Vec<String>, String> },
+    Created { folder: String },
+    CreateFailed(String),
+    Content { folder: String, result: Result<Vec<ContentRow>, String> },
+    ContentMsg { ok: bool, text: String },
+    /// CurseForge içerik kurulumu bitti (`manual`: elle indirilecek dosya sayısı).
+    ContentInstalled { text: String, manual: usize },
+    CfContentResults { key: CfContentKey, result: Result<(Vec<CfRow>, u32), String> },
 }
 
 /// Oyun çıktısının son satırları.
@@ -489,6 +587,8 @@ pub struct Home {
     pub backup_confirm: Option<BackupConfirm>,
     pub backup_msg: Option<(bool, String)>,
     pub cf: CfState,
+    pub create: CreateState,
+    pub content: ContentState,
 }
 
 /// Onay bekleyen yedek eylemi (iki adımlı düğme).
@@ -534,6 +634,8 @@ impl Default for Home {
             backup_confirm: None,
             backup_msg: None,
             cf: CfState::default(),
+            create: CreateState::default(),
+            content: ContentState::default(),
         }
     }
 }
@@ -774,6 +876,7 @@ impl Home {
                 self.cf.versions_loading = true;
                 Some(Cmd::CfVersions(folder))
             }
+            Modal::Content => self.on_content_open(),
             Modal::AddPack => Some(Cmd::LoadPacks),
             Modal::Account => {
                 self.account_msg = None;
@@ -968,6 +1071,254 @@ impl Home {
         Some(Cmd::CfSwitch { folder, file })
     }
 
+    // --- Kendi instance'ım ---
+
+    /// Oluşturma formu açıldı: Minecraft sürümleri yoksa istenir.
+    pub fn on_create_open(&mut self) -> Option<Cmd> {
+        if self.create.loaded || self.create.loading {
+            return None;
+        }
+        self.create.loading = true;
+        self.create.error = None;
+        Some(Cmd::LoadCreateOptions)
+    }
+
+    /// Seçili yükleyici ve Minecraft sürümü için yükleyici sürümlerini ister (vanilla: yok).
+    fn create_lv_cmd(&mut self) -> Option<Cmd> {
+        self.create.lv.clear();
+        self.create.lv_sel = None;
+        self.create.lv_loading = false;
+        let mc = self.create.mc.get(self.create.mc_sel?)?.clone();
+        if self.create.loader == 0 {
+            return None;
+        }
+        self.create.lv_loading = true;
+        Some(Cmd::LoaderVersions { loader: CREATE_LOADERS[self.create.loader].into(), mc })
+    }
+
+    pub fn on_create_mc(&mut self, i: usize) -> Option<Cmd> {
+        if i >= self.create.mc.len() {
+            return None;
+        }
+        self.create.mc_sel = Some(i);
+        self.create.error = None;
+        self.create_lv_cmd()
+    }
+
+    pub fn on_create_loader(&mut self, i: usize) -> Option<Cmd> {
+        if i >= CREATE_LOADERS.len() {
+            return None;
+        }
+        self.create.loader = i;
+        self.create.error = None;
+        self.create_lv_cmd()
+    }
+
+    pub fn on_create_lv(&mut self, i: usize) {
+        if i < self.create.lv.len() {
+            self.create.lv_sel = Some(i);
+        }
+    }
+
+    /// "Oluştur": ad, Minecraft sürümü ve (vanilla dışında) yükleyici sürümü gerekir.
+    pub fn on_create_submit(&mut self, name: &str) -> Option<Cmd> {
+        if self.create.busy {
+            return None;
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            self.create.error = Some(t(Msg::CreateNameRequired).into());
+            return None;
+        }
+        let c = &self.create;
+        let Some(mc) = c.mc_sel.and_then(|i| c.mc.get(i)).cloned() else {
+            if self.create.error.is_none() {
+                self.create.error = Some(t(if c.loaded { Msg::CreateNeedMc } else { Msg::CreateNoList }).into());
+            }
+            return None;
+        };
+        let loader = CREATE_LOADERS[c.loader];
+        let loader_version = c.lv_sel.and_then(|i| c.lv.get(i)).cloned();
+        if loader != "vanilla" && loader_version.is_none() {
+            if self.create.error.is_none() {
+                self.create.error = Some(t(Msg::CreateNeedLoaderVersion).into());
+            }
+            return None;
+        }
+        self.create.busy = true;
+        self.create.error = None;
+        Some(Cmd::CreateInstance { name: name.into(), mc, loader: loader.into(), loader_version: (loader != "vanilla").then_some(loader_version).flatten() })
+    }
+
+    /// `apply`'ın doğurduğu sıradaki komut (bekleyen güncelleme ya da yükleyici sürümleri).
+    pub fn take_followup(&mut self) -> Option<Cmd> {
+        self.create.followup.take().or_else(|| self.take_deferred_update())
+    }
+
+    // --- İçerik ---
+
+    fn content_kind(&self) -> ContentKind {
+        [ContentKind::Mod, ContentKind::ResourcePack, ContentKind::Shader][self.content.tab.min(2)]
+    }
+
+    /// Açık sekmedeki satırlar.
+    pub fn content_rows(&self) -> Vec<&ContentRow> {
+        self.content.rows.iter().filter(|r| usize::from(r.kind) == self.content.tab).collect()
+    }
+
+    /// vulu Packs instance'ının içeriği salt okunur.
+    pub fn content_editable(&self) -> bool {
+        self.current().is_some_and(|c| !c.shared_pack)
+    }
+
+    /// Ekle / sil / aç-kapat: oyun ve başka iş yokken, düzenlenebilir instance'ta.
+    pub fn content_can_change(&self) -> bool {
+        self.content_editable() && !self.game_active() && self.job.is_none() && !self.update_applying()
+    }
+
+    /// CurseForge'dan ekleme açık mı (vanilla'ya mod kurulmaz).
+    pub fn content_cf_enabled(&self) -> bool {
+        self.content_editable() && !(self.current().is_some_and(|c| c.vanilla) && self.content.tab == 0)
+    }
+
+    /// İçerik katmanı açıldı: seçili instance'ın listesini ister.
+    pub fn on_content_open(&mut self) -> Option<Cmd> {
+        let folder = self.current()?.folder.clone();
+        self.modal = Modal::Content;
+        self.content = ContentState { folder: folder.clone(), loading: true, ..Default::default() };
+        Some(Cmd::LoadContent(folder))
+    }
+
+    pub fn on_content_tab(&mut self, i: usize) {
+        if i < 3 {
+            self.content.tab = i;
+            self.content.confirm = None;
+            self.content.cf_open = false;
+            self.content.cf = CfState::default();
+            self.content.requested = None;
+        }
+    }
+
+    pub fn on_content_toggle(&mut self, i: usize) -> Option<Cmd> {
+        self.content.confirm = None;
+        if !self.content_can_change() {
+            return None;
+        }
+        let row = (*self.content_rows().get(i)?).clone();
+        if row.locked {
+            return None;
+        }
+        Some(Cmd::SetContentEnabled { folder: self.content.folder.clone(), kind: self.content_kind(), file: row.file, on: !row.enabled })
+    }
+
+    /// Silme iki adımlı: ilk dokunuş onay ister, aynı öğeye ikincisi siler.
+    pub fn on_content_remove(&mut self, i: usize) -> Option<Cmd> {
+        if !self.content_can_change() {
+            self.content.confirm = None;
+            return None;
+        }
+        let Some(row) = self.content_rows().get(i).map(|r| (*r).clone()).filter(|r| !r.locked) else {
+            self.content.confirm = None;
+            return None;
+        };
+        if self.content.confirm.as_deref() == Some(row.file.as_str()) {
+            self.content.confirm = None;
+            return Some(Cmd::RemoveContent { folder: self.content.folder.clone(), kind: self.content_kind(), file: row.file });
+        }
+        self.content.confirm = Some(row.file);
+        None
+    }
+
+    pub fn on_content_cancel_confirm(&mut self) {
+        self.content.confirm = None;
+    }
+
+    pub fn on_content_add_local(&mut self) -> Option<Cmd> {
+        if !self.content_can_change() {
+            return None;
+        }
+        self.job = Some(Job { pack: "content:add".into(), text: String::new(), backup: false });
+        self.job_error = None;
+        self.content.msg = None;
+        Some(Cmd::AddLocalContent { folder: self.content.folder.clone(), kind: self.content_kind() })
+    }
+
+    fn content_cf_request(&mut self) -> Cmd {
+        let c = &mut self.content;
+        let key = CfContentKey {
+            folder: c.folder.clone(),
+            kind: [ContentKind::Mod, ContentKind::ResourcePack, ContentKind::Shader][c.tab.min(2)],
+            query: c.cf.query.clone(),
+            sort: CF_SORTS[c.cf.sort].into(),
+            page: c.cf.page,
+        };
+        c.cf.loading = true;
+        c.cf.error = None;
+        c.requested = Some(key.clone());
+        Cmd::CfContentSearch { folder: key.folder, kind: key.kind, query: key.query, sort: key.sort, page: key.page }
+    }
+
+    /// "CurseForge'dan ekle": arama görünümüne geçer, sonuç yoksa popülerleri ister.
+    pub fn on_content_cf_open(&mut self) -> Option<Cmd> {
+        if !self.content_cf_enabled() {
+            return None;
+        }
+        self.content.cf_open = true;
+        if self.content.cf.loaded || self.content.cf.loading {
+            return None;
+        }
+        self.content.cf.page = 0;
+        Some(self.content_cf_request())
+    }
+
+    pub fn on_content_cf_back(&mut self) {
+        self.content.cf_open = false;
+    }
+
+    pub fn on_content_cf_search(&mut self, query: &str) -> Option<Cmd> {
+        if !self.content_cf_enabled() {
+            return None;
+        }
+        self.content.cf_open = true;
+        self.content.cf.query = query.trim().into();
+        self.content.cf.page = 0;
+        Some(self.content_cf_request())
+    }
+
+    pub fn on_content_cf_sort(&mut self, i: usize) -> Option<Cmd> {
+        if i >= CF_SORTS.len() || !self.content_cf_enabled() {
+            return None;
+        }
+        self.content.cf.sort = i;
+        self.content.cf.page = 0;
+        Some(self.content_cf_request())
+    }
+
+    pub fn on_content_cf_page(&mut self, delta: i32) -> Option<Cmd> {
+        if self.content.cf.loading || !self.content_cf_enabled() {
+            return None;
+        }
+        let page = if delta > 0 { self.content.cf.page + 1 } else { self.content.cf.page.checked_sub(1)? };
+        if page >= self.content.cf.pages() {
+            return None;
+        }
+        self.content.cf.page = page;
+        Some(self.content_cf_request())
+    }
+
+    /// Sonuç satırındaki "Kur": en yeni uyumlu release, bağımlılıklarıyla.
+    pub fn on_content_cf_install(&mut self, i: usize) -> Option<Cmd> {
+        if !self.content_can_change() || !self.content_cf_enabled() {
+            return None;
+        }
+        let id = self.content.cf.rows.get(i)?.id;
+        let folder = self.content.folder.clone();
+        self.job = Some(Job { pack: format!("content:{folder}"), text: String::new(), backup: false });
+        self.job_error = None;
+        self.content.msg = None;
+        Some(Cmd::CfInstallContent { folder, id, file: None })
+    }
+
     pub fn on_cancel_job(&mut self) -> Option<Cmd> {
         self.job.as_ref().map(|_| Cmd::CancelJob)
     }
@@ -1097,6 +1448,93 @@ impl Home {
                             self.cf.versions.clear();
                             self.cf.versions_error = Some(e);
                         }
+                    }
+                }
+            }
+            Update::CreateOptions { result } => {
+                self.create.loading = false;
+                match result {
+                    Ok(list) if !list.is_empty() => {
+                        self.create.loaded = true;
+                        self.create.mc = list;
+                        self.create.mc_sel = Some(0);
+                        self.create.error = None;
+                        self.create.followup = self.create_lv_cmd();
+                    }
+                    Ok(_) => self.create.error = Some(t(Msg::CreateNoList).into()),
+                    Err(e) => self.create.error = Some(e),
+                }
+            }
+            Update::LoaderVersions { loader, mc, result } => {
+                let current_mc = self.create.mc_sel.and_then(|i| self.create.mc.get(i));
+                if CREATE_LOADERS[self.create.loader] != loader || current_mc != Some(&mc) {
+                    return;
+                }
+                self.create.lv_loading = false;
+                match result {
+                    Ok(v) if !v.is_empty() => {
+                        self.create.lv = v;
+                        self.create.lv_sel = Some(0);
+                        self.create.error = None;
+                    }
+                    Ok(_) => self.create.error = Some(t(Msg::CreateNeedLoaderVersion).into()),
+                    Err(e) => self.create.error = Some(e),
+                }
+            }
+            Update::Created { folder } => {
+                self.create.busy = false;
+                self.create.error = None;
+                self.create.name_rev += 1;
+                self.modal = Modal::None;
+                if let Some(i) = self.instances.iter().position(|v| v.folder == folder) {
+                    self.selected = i;
+                }
+                self.celebrate = true;
+            }
+            Update::CreateFailed(e) => {
+                self.create.busy = false;
+                self.create.error = Some(e);
+            }
+            Update::Content { folder, result } => {
+                if self.content.folder == folder {
+                    self.content.loading = false;
+                    self.content.confirm = None;
+                    match result {
+                        Ok(rows) => {
+                            self.content.rows = rows;
+                            self.content.error = None;
+                        }
+                        Err(e) => {
+                            self.content.rows.clear();
+                            self.content.error = Some(e);
+                        }
+                    }
+                }
+            }
+            Update::ContentMsg { ok, text } => self.content.msg = Some((ok, text)),
+            Update::ContentInstalled { text, manual } => {
+                self.content.msg = Some((true, text));
+                if manual > 0 && self.current().is_some_and(|c| !c.pending_manual.is_empty()) {
+                    self.modal = Modal::Manual;
+                }
+            }
+            Update::CfContentResults { key, result } => {
+                if self.content.requested.as_ref() != Some(&key) {
+                    return;
+                }
+                self.content.cf.loading = false;
+                match result {
+                    Ok((rows, total)) => {
+                        self.content.cf.rows = rows;
+                        self.content.cf.total = total;
+                        self.content.cf.loaded = true;
+                        self.content.cf.error = None;
+                    }
+                    Err(e) => {
+                        self.content.cf.rows.clear();
+                        self.content.cf.total = 0;
+                        self.content.cf.loaded = false;
+                        self.content.cf.error = Some(e);
                     }
                 }
             }
@@ -1863,5 +2301,185 @@ mod tests {
         assert_eq!(compact(12_300), "12.3K");
         assert_eq!(compact(4_560_000), "4.6M");
         assert_eq!(compact(1_200_000_000), "1.2B");
+    }
+
+    // --- F5c: kendi instance ve içerik ---
+
+    fn content_row(kind: u8, file: &str, locked: bool) -> ContentRow {
+        ContentRow { kind, file: file.into(), title: file.into(), meta: String::new(), enabled: true, locked }
+    }
+
+    fn own_home() -> Home {
+        let mut h = Home::default();
+        h.apply(Update::LoggedIn { user: "ali".into(), online: true, can_offline: false });
+        let mut pk = inst("pk");
+        pk.shared_pack = true;
+        let mut van = inst("van");
+        van.vanilla = true;
+        h.apply(Update::Instances(vec![inst("own"), pk, van]));
+        h
+    }
+
+    fn loaded(h: &mut Home, folder: &str) {
+        let cmd = h.on_content_open();
+        assert_eq!(cmd, Some(Cmd::LoadContent(folder.into())));
+        h.apply(Update::Content {
+            folder: folder.into(),
+            result: Ok(vec![content_row(0, "mods/a.jar", false), content_row(0, "mods/b.jar", true), content_row(1, "resourcepacks/r.zip", false)]),
+        });
+    }
+
+    #[test]
+    fn content_changes_are_gated() {
+        let mut h = own_home();
+        loaded(&mut h, "own");
+        assert_eq!(h.modal, Modal::Content);
+        assert_eq!(h.content_rows().len(), 2, "mod sekmesi");
+        let toggle = Cmd::SetContentEnabled { folder: "own".into(), kind: vulu_core::content::Kind::Mod, file: "mods/a.jar".into(), on: false };
+        assert_eq!(h.on_content_toggle(0), Some(toggle.clone()));
+        assert!(h.on_content_toggle(1).is_none(), "kilitli öğe kapatılamaz");
+        assert!(h.on_content_remove(1).is_none() && h.content.confirm.is_none(), "kilitli öğe silinemez");
+        // oyun açıkken
+        h.play = PlayButton::InGame;
+        assert!(h.on_content_toggle(0).is_none() && h.on_content_remove(0).is_none() && h.on_content_add_local().is_none());
+        assert!(!h.content_can_change());
+        h.play = PlayButton::Play;
+        // iş sürerken
+        h.job = Some(Job { pack: "x".into(), text: String::new(), backup: false });
+        assert!(h.on_content_toggle(0).is_none() && h.on_content_add_local().is_none() && h.on_content_cf_install(0).is_none());
+        h.job = None;
+        assert_eq!(h.on_content_toggle(0), Some(toggle));
+    }
+
+    #[test]
+    fn content_remove_takes_two_steps() {
+        let mut h = own_home();
+        loaded(&mut h, "own");
+        assert!(h.on_content_remove(0).is_none());
+        assert_eq!(h.content.confirm.as_deref(), Some("mods/a.jar"));
+        h.on_content_cancel_confirm();
+        assert!(h.content.confirm.is_none());
+        h.on_content_remove(0);
+        assert!(h.on_content_remove(1).is_none(), "başka öğeye geçince onay yeniden istenir");
+        h.on_content_remove(0);
+        assert_eq!(
+            h.on_content_remove(0),
+            Some(Cmd::RemoveContent { folder: "own".into(), kind: vulu_core::content::Kind::Mod, file: "mods/a.jar".into() })
+        );
+        assert!(h.content.confirm.is_none());
+    }
+
+    #[test]
+    fn vulu_packs_instance_has_no_edit_buttons_and_vanilla_takes_no_mods() {
+        let mut h = own_home();
+        h.select(1);
+        loaded(&mut h, "pk");
+        assert!(!h.content_editable());
+        assert!(h.on_content_toggle(0).is_none() && h.on_content_remove(0).is_none() && h.on_content_add_local().is_none());
+        assert!(h.on_content_cf_open().is_none(), "paket instance'ında CurseForge'dan ekleme yok");
+        h.select(2);
+        loaded(&mut h, "van");
+        assert!(!h.content_cf_enabled(), "vanilla'ya mod yok");
+        h.on_content_tab(1);
+        assert!(h.content_cf_enabled(), "kaynak paketi kurulur");
+        assert!(h.on_content_add_local().is_some());
+    }
+
+    #[test]
+    fn content_curseforge_search_and_install() {
+        let mut h = own_home();
+        loaded(&mut h, "own");
+        let Some(Cmd::CfContentSearch { folder, kind, query, sort, page }) = h.on_content_cf_search("sodium") else { panic!() };
+        assert_eq!((folder.as_str(), kind, query.as_str(), sort.as_str(), page), ("own", vulu_core::content::Kind::Mod, "sodium", "", 0));
+        let key = CfContentKey { folder, kind, query, sort, page };
+        h.apply(Update::CfContentResults {
+            key: CfContentKey { page: 9, ..key.clone() },
+            result: Ok((vec![CfRow { id: 1, ..Default::default() }], 1)),
+        });
+        assert!(h.content.cf.loading, "eski cevap yok sayılır");
+        h.apply(Update::CfContentResults { key, result: Ok((vec![CfRow { id: 42, ..Default::default() }], 1)) });
+        assert_eq!(h.content.cf.rows.len(), 1);
+        assert_eq!(h.on_content_cf_install(0), Some(Cmd::CfInstallContent { folder: "own".into(), id: 42, file: None }));
+        assert!(h.job.is_some());
+        assert!(h.on_content_cf_install(0).is_none(), "ikinci kurulum olmaz");
+        // bitti: bekleyen elle-indir dosyası varsa liste açılır
+        let mut fresh = inst("own");
+        fresh.pending_manual = vec![ManualRow { title: "x".into(), url: "u".into(), file: "mods/x.jar".into() }];
+        h.apply(Update::Instances(vec![fresh]));
+        h.apply(Update::Job(JobUpdate::Finished));
+        h.apply(Update::ContentInstalled { text: "Kuruldu: Sodium".into(), manual: 1 });
+        assert!(h.job.is_none());
+        assert_eq!(h.content.msg, Some((true, "Kuruldu: Sodium".into())));
+        assert_eq!(h.modal, Modal::Manual);
+    }
+
+    #[test]
+    fn content_add_local_uses_the_job_slot() {
+        let mut h = own_home();
+        loaded(&mut h, "own");
+        h.on_content_tab(2);
+        assert_eq!(
+            h.on_content_add_local(),
+            Some(Cmd::AddLocalContent { folder: "own".into(), kind: vulu_core::content::Kind::Shader })
+        );
+        assert!(h.on_content_add_local().is_none());
+        h.apply(Update::Job(JobUpdate::Cancelled));
+        assert!(h.on_content_add_local().is_some());
+    }
+
+    fn versions(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn create_flow_loads_lists_validates_and_creates() {
+        let mut h = own_home();
+        assert_eq!(h.on_create_open(), Some(Cmd::LoadCreateOptions));
+        assert!(h.on_create_open().is_none(), "yüklenirken ikinci istek yok");
+        h.apply(Update::CreateOptions { result: Ok(versions(&["1.21.1", "1.20.1"])) });
+        assert_eq!(h.create.mc_sel, Some(0));
+        // varsayılan yükleyici Fabric: sürüm listesi kendiliğinden istenir
+        assert_eq!(h.take_followup(), Some(Cmd::LoaderVersions { loader: "fabric".into(), mc: "1.21.1".into() }));
+        assert!(h.take_followup().is_none());
+        // eski (başka sürüm) cevabı yok sayılır
+        h.apply(Update::LoaderVersions { loader: "fabric".into(), mc: "1.20.1".into(), result: Ok(versions(&["0.1"])) });
+        assert!(h.create.lv.is_empty());
+        h.apply(Update::LoaderVersions { loader: "fabric".into(), mc: "1.21.1".into(), result: Ok(versions(&["0.16.9", "0.16.5"])) });
+        assert_eq!(h.create.lv_sel, Some(0));
+        // doğrulama
+        assert!(h.on_create_submit("  ").is_none());
+        assert_eq!(h.create.error.as_deref(), Some(t(Msg::CreateNameRequired)));
+        assert_eq!(
+            h.on_create_submit("Benim"),
+            Some(Cmd::CreateInstance { name: "Benim".into(), mc: "1.21.1".into(), loader: "fabric".into(), loader_version: Some("0.16.9".into()) })
+        );
+        assert!(h.create.busy && h.on_create_submit("Benim").is_none(), "çift tıklama ikinci instance açmaz");
+        h.apply(Update::CreateFailed("zaten var".into()));
+        assert!(!h.create.busy);
+        assert_eq!(h.create.error.as_deref(), Some("zaten var"));
+        // vanilla: yükleyici sürümü gerekmez
+        assert!(h.on_create_loader(0).is_none());
+        assert!(matches!(h.on_create_submit("V"), Some(Cmd::CreateInstance { loader_version: None, .. })));
+        h.apply(Update::Instances(vec![inst("own"), inst("V")]));
+        h.apply(Update::Created { folder: "V".into() });
+        assert_eq!((h.modal, h.current().unwrap().folder.as_str(), h.create.busy), (Modal::None, "V", false));
+    }
+
+    #[test]
+    fn create_needs_loader_version_and_survives_network_errors() {
+        let mut h = own_home();
+        h.on_create_open();
+        h.apply(Update::CreateOptions { result: Err("Ağ yok".into()) });
+        assert_eq!(h.create.error.as_deref(), Some("Ağ yok"));
+        assert!(h.on_create_submit("x").is_none(), "sürüm listesi yokken oluşturulmaz");
+        assert_eq!(h.on_create_open(), Some(Cmd::LoadCreateOptions), "yeniden denenebilir");
+        h.apply(Update::CreateOptions { result: Ok(versions(&["1.21.1"])) });
+        h.take_followup();
+        h.apply(Update::LoaderVersions { loader: "fabric".into(), mc: "1.21.1".into(), result: Err("Ağ yok".into()) });
+        assert!(h.on_create_submit("x").is_none());
+        assert_eq!(h.create.error.as_deref(), Some("Ağ yok"));
+        // yükleyici değişince o yükleyicinin listesi istenir
+        assert_eq!(h.on_create_loader(3), Some(Cmd::LoaderVersions { loader: "neoforge".into(), mc: "1.21.1".into() }));
+        assert!(h.create.lv.is_empty() && h.create.lv_loading);
     }
 }

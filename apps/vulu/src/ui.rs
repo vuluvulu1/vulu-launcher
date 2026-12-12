@@ -9,7 +9,8 @@ use vulu_play::Stage;
 use crate::messages::{Msg, t};
 use crate::state::{Home, Modal, PlayButton, Screen};
 use crate::state::CfFileRow as StFile;
-use crate::{BackupRow, CfFileRow, CfRow, CfVerView, CfView, InstanceRow, MainWindow, ManualRow, PackRow, WorldRow};
+use crate::{BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InstanceRow, MainWindow, ManualRow, PackRow, WorldRow};
+use crate::state::CfState;
 use vulu_core::backups::Kind;
 
 /// Oyna düğmesi: (tür, düğme metni, altındaki durum metni, ilerleme 0–1 ya da -1 belirsiz).
@@ -60,6 +61,7 @@ pub fn banner_view(h: &Home) -> (i32, String, f32) {
 thread_local! {
     /// Son yazılan (konsol, profil) sürümleri: pahalı alanlar yalnız değişince yeniden kurulur.
     static MEMO: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    static NAME_REV: Cell<u64> = const { Cell::new(0) };
 }
 
 /// "812 KB" / "12.3 MB" / "1.4 GB".
@@ -96,7 +98,74 @@ fn file_rows(files: &[StFile]) -> ModelRc<CfFileRow> {
 
 /// CurseForge arama/ayrıntı ekranı.
 pub fn cf_view(h: &Home) -> CfView {
-    let c = &h.cf;
+    cf_view_for(&h.cf, h.cf_can_install())
+}
+
+fn strings(v: &[String]) -> ModelRc<slint::SharedString> {
+    ModelRc::from(Rc::new(VecModel::from(v.iter().map(|s| s.as_str().into()).collect::<Vec<slint::SharedString>>())))
+}
+
+/// Oluşturma formu.
+pub fn create_view(h: &Home) -> CreateView {
+    let c = &h.create;
+    let status = if let Some(e) = &c.error {
+        e.clone()
+    } else if c.loading || c.lv_loading {
+        t(Msg::CfLoading).into()
+    } else {
+        String::new()
+    };
+    CreateView {
+        mc: strings(&c.mc),
+        mc_sel: c.mc_sel.map_or(-1, |i| i as i32),
+        lv: strings(&c.lv),
+        lv_sel: c.lv_sel.map_or(-1, |i| i as i32),
+        loader: c.loader as i32,
+        status: status.into(),
+        error: c.error.is_some(),
+        busy: c.busy,
+    }
+}
+
+/// İçerik katmanı.
+pub fn content_view(h: &Home) -> ContentView {
+    let c = &h.content;
+    let rows: Vec<ContentRowView> = h
+        .content_rows()
+        .iter()
+        .map(|r| ContentRowView {
+            title: r.title.clone().into(),
+            meta: r.meta.clone().into(),
+            enabled: r.enabled,
+            locked: r.locked,
+            confirm: c.confirm.as_deref() == Some(r.file.as_str()),
+        })
+        .collect();
+    let status = if let Some(e) = &c.error {
+        e.clone()
+    } else if c.loading {
+        t(Msg::CfLoading).into()
+    } else if rows.is_empty() {
+        t(Msg::ContentEmpty).into()
+    } else {
+        String::new()
+    };
+    let (msg_ok, msg) = c.msg.clone().unwrap_or_default();
+    ContentView {
+        rows: ModelRc::from(Rc::new(VecModel::from(rows))),
+        tab: c.tab as i32,
+        status: status.into(),
+        error: c.error.is_some(),
+        msg: msg.into(),
+        msg_ok,
+        editable: h.content_editable(),
+        can_change: h.content_can_change(),
+        cf_enabled: h.content_cf_enabled(),
+        cf_open: c.cf_open,
+    }
+}
+
+pub fn cf_view_for(c: &CfState, can_install: bool) -> CfView {
     let status = if let Some(e) = &c.error {
         e.clone()
     } else if c.loading {
@@ -136,7 +205,7 @@ pub fn cf_view(h: &Home) -> CfView {
         detail_note: if d.is_some_and(|d| d.manual_only) || selected_closed { t(Msg::CfManualNote).into() } else { "".into() },
         files: file_rows(d.map_or(&[], |d| d.files.as_slice())),
         file_sel: d.map_or(0, |d| d.sel as i32),
-        can_install: h.cf_can_install(),
+        can_install,
     }
 }
 
@@ -185,6 +254,9 @@ pub fn render(ui: &MainWindow, h: &Home) {
     let cur = h.current();
     ui.set_cf(cf_view(h));
     ui.set_cf_ver(cf_ver_view(h));
+    ui.set_create(create_view(h));
+    ui.set_content(content_view(h));
+    ui.set_content_cf(cf_view_for(&h.content.cf, h.content_can_change()));
     ui.set_inst_cf(cur.is_some_and(|c| c.cf_modpack));
     ui.set_inst_modpack_version(cur.map(|c| c.modpack_version.clone()).unwrap_or_default().into());
     ui.set_inst_update(cur.is_some_and(|c| c.update_available) && h.online);
@@ -281,6 +353,12 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_play_text(text.into());
     ui.set_play_status(status.into());
     ui.set_play_progress(progress);
+    NAME_REV.with(|r| {
+        if r.get() != h.create.name_rev {
+            r.set(h.create.name_rev);
+            ui.set_create_name("".into());
+        }
+    });
     let modal = h.modal as i32;
     if ui.get_modal() != modal {
         ui.set_modal(modal);
@@ -415,5 +493,35 @@ mod tests {
         el(&ui, "Büyük Paket").invoke_accessible_default_action();
         el(&ui, "Ara").invoke_accessible_default_action();
         assert_eq!(*opened.borrow(), ["open", "details 0", "search |"]);
+    }
+
+    #[test]
+    fn content_layer_buttons_follow_the_view() {
+        let ui = window();
+        ui.set_screen(2);
+        ui.invoke_open_modal(11);
+        let row = |locked| ContentRowView { title: "Sodium".into(), meta: "".into(), enabled: false, locked, confirm: false };
+        let view = |editable, locked| ContentView {
+            rows: slint::ModelRc::new(slint::VecModel::from(vec![row(locked)])),
+            editable,
+            can_change: true,
+            cf_enabled: true,
+            ..Default::default()
+        };
+        let none = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).next().is_none();
+        ui.set_content(view(true, false));
+        let toggled = Rc::new(RefCell::new(Vec::<String>::new()));
+        let (t1, t2) = (toggled.clone(), toggled.clone());
+        ui.on_content_toggle(move |i| t1.borrow_mut().push(format!("toggle {i}")));
+        ui.on_content_remove(move |i| t2.borrow_mut().push(format!("remove {i}")));
+        el(&ui, "Aç").invoke_accessible_default_action();
+        el(&ui, "Sil").invoke_accessible_default_action();
+        assert_eq!(*toggled.borrow(), ["toggle 0", "remove 0"]);
+        el(&ui, "CurseForge'dan ekle");
+        // kilitli öğe ve paket instance'ı: düğme yok
+        ui.set_content(view(true, true));
+        assert!(none("Aç") && none("Sil"));
+        ui.set_content(view(false, false));
+        assert!(none("Aç") && none("Sil") && none("CurseForge'dan ekle") && none("Bilgisayardan ekle"));
     }
 }

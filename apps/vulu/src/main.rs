@@ -268,7 +268,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                     });
                 }
                 // bekleyen güncelleme: oyun ya da kurulum bitti
-                let deferred = h.borrow_mut().take_deferred_update();
+                let deferred = h.borrow_mut().take_followup();
                 if let (Some(c), Some(tx)) = (deferred, tx.get()) {
                     let _ = tx.send(c);
                 }
@@ -486,6 +486,92 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         let act = act.clone();
         ui.on_cf_switch(move |i| act(&|h| h.on_cf_switch(i.max(0) as usize)));
     }
+    // Kendi instance'ım
+    {
+        let act = act.clone();
+        ui.on_create_open(move || act(&|h| h.on_create_open()));
+    }
+    {
+        let act = act.clone();
+        ui.on_create_pick_mc(move |i| act(&|h| h.on_create_mc(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
+        ui.on_create_pick_loader(move |i| act(&|h| h.on_create_loader(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
+        ui.on_create_pick_lv(move |i| {
+            act(&|h| {
+                h.on_create_lv(i.max(0) as usize);
+                None
+            })
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_create_submit(move |n| act(&|h| h.on_create_submit(&n)));
+    }
+    // İçerik
+    {
+        let act = act.clone();
+        ui.on_content_tab(move |i| {
+            act(&|h| {
+                h.on_content_tab(i.max(0) as usize);
+                None
+            })
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_content_toggle(move |i| act(&|h| h.on_content_toggle(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
+        ui.on_content_remove(move |i| act(&|h| h.on_content_remove(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
+        ui.on_content_cancel_confirm(move || {
+            act(&|h| {
+                h.on_content_cancel_confirm();
+                None
+            })
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_content_add_local(move || act(&|h| h.on_content_add_local()));
+    }
+    {
+        let act = act.clone();
+        ui.on_content_cf_open(move || act(&|h| h.on_content_cf_open()));
+    }
+    {
+        let act = act.clone();
+        ui.on_content_cf_back(move || {
+            act(&|h| {
+                h.on_content_cf_back();
+                None
+            })
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_content_cf_search(move |q| act(&|h| h.on_content_cf_search(&q)));
+    }
+    {
+        let act = act.clone();
+        ui.on_content_cf_set_sort(move |i| act(&|h| h.on_content_cf_sort(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
+        ui.on_content_cf_page(move |d| act(&|h| h.on_content_cf_page(d)));
+    }
+    {
+        let act = act.clone();
+        ui.on_content_cf_install(move |i| act(&|h| h.on_content_cf_install(i.max(0) as usize)));
+    }
     {
         let act = act.clone();
         ui.on_modal_changed(move |m| {
@@ -500,6 +586,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 8 => Modal::UpdatePrompt,
                 9 => Modal::Backups,
                 10 => Modal::CfVersions,
+                11 => Modal::Content,
                 _ => Modal::None,
             };
             act(&|h| h.on_modal(m))

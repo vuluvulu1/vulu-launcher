@@ -105,6 +105,17 @@ pub enum Msg {
     CfLoading,
     CfNoVersions,
     CfManualNote,
+    ContentGameRunning,
+    PickContent,
+    ContentAdded,
+    ContentInstalled,
+    ContentNothing,
+    CreateNameRequired,
+    CreateNeedMc,
+    CreateNeedLoaderVersion,
+    CreateNoList,
+    ContentFromPack,
+    ContentEmpty,
 }
 
 #[cfg(test)]
@@ -180,6 +191,17 @@ pub const ALL: &[Msg] = &[
     Msg::CfLoading,
     Msg::CfNoVersions,
     Msg::CfManualNote,
+    Msg::ContentGameRunning,
+    Msg::PickContent,
+    Msg::ContentAdded,
+    Msg::ContentInstalled,
+    Msg::ContentNothing,
+    Msg::CreateNameRequired,
+    Msg::CreateNeedMc,
+    Msg::CreateNeedLoaderVersion,
+    Msg::CreateNoList,
+    Msg::ContentFromPack,
+    Msg::ContentEmpty,
 ];
 
 pub fn text(key: Msg, lang: Lang) -> &'static str {
@@ -298,6 +320,17 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
             "Yapımcı bu sürümün başka uygulamalardan indirilmesine izin vermiyor; launcher kuramaz. CurseForge uygulamasıyla kurulabilir.",
             "The author does not allow this version to be downloaded by other apps, so the launcher cannot install it. Use the CurseForge app.",
         ),
+        Msg::ContentGameRunning => ("Oyun açıkken içerik değiştirilemez; önce oyunu kapat.", "Content cannot be changed while the game is running; close it first."),
+        Msg::PickContent => ("Eklenecek mod, kaynak paketi ya da shader", "Choose a mod, resource pack or shader to add"),
+        Msg::ContentAdded => ("{} eklendi", "{} added"),
+        Msg::ContentInstalled => ("Kuruldu: {}", "Installed: {}"),
+        Msg::ContentNothing => ("Hiçbir şey kurulmadı.", "Nothing was installed."),
+        Msg::CreateNameRequired => ("Instance'a bir ad ver.", "Give the instance a name."),
+        Msg::CreateNeedMc => ("Minecraft sürümü seç.", "Choose a Minecraft version."),
+        Msg::CreateNeedLoaderVersion => ("Mod yükleyici sürümü seç.", "Choose a mod loader version."),
+        Msg::CreateNoList => ("Sürüm listesi alınamadı.", "The version list could not be loaded."),
+        Msg::ContentFromPack => ("paketten", "from pack"),
+        Msg::ContentEmpty => ("Bu sekmede içerik yok.", "No content in this tab."),
         Msg::PickModpack => ("CurseForge modpack zip'i seç", "Choose a CurseForge modpack zip"),
         Msg::IssueNotAbsolute => ("Tam bir klasör yolu yaz (ör. /home/ali/vulu)", "Enter a full folder path (e.g. /home/ali/vulu)"),
     };

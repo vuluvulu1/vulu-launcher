@@ -1,6 +1,7 @@
 import { Theme } from "theme.slint";
 import { PrimaryButton, GhostButton } from "widgets.slint";
 import { CfBody, CfView } from "curseforge.slint";
+import { CreateBody, CreateView } from "create_instance.slint";
 
 export struct PackRow {
     id: string,
@@ -39,6 +40,13 @@ export component AddPackBody inherits VerticalLayout {
     in property <string> job-text;
     in property <string> job-error;
     in property <CfView> cf;
+    in property <CreateView> create;
+    in-out property <string> create-name;
+    callback create-open();
+    callback create-pick-mc(int);
+    callback create-pick-loader(int);
+    callback create-pick-lv(int);
+    callback create-submit(string);
     callback install(string);
     callback cancel-job();
     callback cf-open();
@@ -57,7 +65,7 @@ export component AddPackBody inherits VerticalLayout {
         spacing: 8px;
         SourceCard { title: "vulu Packs"; note: @tr("hazır paketler"); active: root.source == 0; clicked => { root.source = 0; } }
         SourceCard { title: "CurseForge"; note: @tr("modpack ara, kur"); active: root.source == 1; clicked => { root.source = 1; root.cf-open(); } }
-        SourceCard { title: @tr("Kendi instance'ım"); soon: true; active: root.source == 2; clicked => { root.source = 2; } }
+        SourceCard { title: @tr("Kendi instance'ım"); note: @tr("sürüm ve yükleyici seç"); active: root.source == 2; clicked => { root.source = 2; } }
     }
     if root.source == 1: CfBody {
         vertical-stretch: 1;
@@ -73,8 +81,14 @@ export component AddPackBody inherits VerticalLayout {
         import-zip => { root.cf-import-zip(); }
         cancel-job => { root.cancel-job(); }
     }
-    if root.source == 2: Rectangle {
-        Text { text: @tr("Bu bölüm yakında geliyor."); color: Theme.muted; font-size: 13px; }
+    if root.source == 2: CreateBody {
+        vertical-stretch: 1;
+        v: root.create; name <=> root.create-name;
+        open => { root.create-open(); }
+        pick-mc(i) => { root.create-pick-mc(i); }
+        pick-loader(i) => { root.create-pick-loader(i); }
+        pick-lv(i) => { root.create-pick-lv(i); }
+        submit(n) => { root.create-submit(n); }
     }
     if root.source == 0 && root.packs.length == 0: Rectangle {
         Text { text: root.job-error != "" ? root.job-error : "Paketler yükleniyor…"; color: root.job-error != "" ? Theme.danger : Theme.muted; font-size: 13px; wrap: word-wrap; }
