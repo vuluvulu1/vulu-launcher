@@ -891,26 +891,30 @@ impl Worker {
     /// Bir instance'ta uzun iş başlatır: oyun o instance'ta açıksa `game_msg` ile `Failed`, başka iş sürüyorsa `Refused`.
     /// Alınan iş sürerken OYNA başlamaz (`backup_busy`); iş bitince `end_instance_job` ile bırakılır.
     fn take_instance_job(&self, folder: &str, game_msg: Msg) -> Option<CancellationToken> {
+        match self.try_take_instance_job(folder, game_msg) {
+            Ok(c) => Some(c),
+            Err((m, busy)) => {
+                let msg = t(m).to_string();
+                self.send(Update::Job(if busy { JobUpdate::Refused(msg) } else { JobUpdate::Failed(msg) }));
+                None
+            }
+        }
+    }
+
+    /// Oyun ve iş yuvası kilitleri birlikte alınır. Reddedilirse (mesaj, başka iş sürüyor mu) döner.
+    fn try_take_instance_job(&self, folder: &str, game_msg: Msg) -> Result<CancellationToken, (Msg, bool)> {
         let playing = self.playing.lock().unwrap();
         let mut job = self.job.lock().unwrap();
-        let refusal = if playing.iter().any(|f| f == folder) {
-            Some(game_msg)
-        } else if job.is_some() {
-            Some(Msg::BackupBusy)
-        } else {
-            None
-        };
-        if let Some(m) = refusal {
-            let busy = job.is_some();
-            drop((playing, job));
-            let msg = t(m).to_string();
-            self.send(Update::Job(if busy { JobUpdate::Refused(msg) } else { JobUpdate::Failed(msg) }));
-            return None;
+        if playing.iter().any(|f| f == folder) {
+            return Err((game_msg, job.is_some()));
+        }
+        if job.is_some() {
+            return Err((Msg::BackupBusy, true));
         }
         let c = CancellationToken::new();
         *job = Some(c.clone());
         self.backup_busy.store(true, std::sync::atomic::Ordering::SeqCst);
-        Some(c)
+        Ok(c)
     }
 
     async fn cf_switch(&self, folder: String, file: u32) {
@@ -972,23 +976,14 @@ impl Worker {
 
     /// Aç-kapat / sil: oyun o instance'ta açıkken ve başka iş sürerken reddedilir.
     async fn content_change(&self, folder: &str, f: impl FnOnce(&InstanceStore, &str) -> vulu_core::Result<()> + Send + 'static) {
-        let busy = {
-            let playing = self.playing.lock().unwrap();
-            let job = self.job.lock().unwrap();
-            if playing.iter().any(|p| p == folder) {
-                Some(Msg::ContentGameRunning)
-            } else if job.is_some() {
-                Some(Msg::BackupBusy)
-            } else {
-                None
-            }
-        };
-        if let Some(m) = busy {
+        // Yuva işlem boyunca tutulur: yeniden adlandırma sürerken Oyna başlayamaz
+        if let Err((m, _)) = self.try_take_instance_job(folder, Msg::ContentGameRunning) {
             self.send(Update::ContentMsg { ok: false, text: t(m).into() });
             return;
         }
         let (store, name) = (self.store(), folder.to_string());
         let r = tokio::task::spawn_blocking(move || f(&store, &name)).await;
+        self.end_content_job();
         match r {
             Ok(Ok(())) => {}
             Ok(Err(e)) => self.send(Update::ContentMsg { ok: false, text: e.to_string() }),
@@ -2281,6 +2276,25 @@ mod tests {
         w.clone().handle(Cmd::RemoveContent { folder: m.folder.clone(), kind: ContentKind::Mod, file: "mods/p.jar".into() }).await;
         assert!(matches!(updates(&got).iter().rev().find(|u| matches!(u, Update::ContentMsg { .. })), Some(Update::ContentMsg { ok: false, .. })));
         assert!(w.store().path_of(&m.folder).join("mods/p.jar").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn content_change_holds_the_job_slot_while_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, _got) = worker(closed_port(), dir.path());
+        let m = w.store().create("Deneme", "1.21.1", "vanilla", None).unwrap();
+        let (w2, seen) = (w.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let seen2 = seen.clone();
+        w.content_change(&m.folder, move |_, _| {
+            // işlem sürerken yuva dolu: Oyna / başka iş araya giremez
+            let held = w2.job.lock().unwrap().is_some() && w2.backup_busy.load(std::sync::atomic::Ordering::SeqCst);
+            seen2.store(held, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+        assert!(seen.load(std::sync::atomic::Ordering::SeqCst), "işlem sürerken iş yuvası alınmamış");
+        assert!(w.job.lock().unwrap().is_none(), "yuva bırakılmalı");
+        assert!(!w.backup_busy.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

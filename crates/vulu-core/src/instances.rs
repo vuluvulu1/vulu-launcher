@@ -221,6 +221,10 @@ impl InstanceStore {
 
     /// Yeni instance: klasörü açar, bilgiyi kaydeder.
     pub fn create(&self, name: &str, mc_version: &str, loader: &str, loader_version: Option<&str>) -> Result<InstanceMeta> {
+        self.create_at(self.unique_folder(name.trim()), name, mc_version, loader, loader_version)
+    }
+
+    fn create_at(&self, folder: String, name: &str, mc_version: &str, loader: &str, loader_version: Option<&str>) -> Result<InstanceMeta> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 40 {
             return Err(Error::Invalid("Instance adı 1-40 karakter olmalı.".into()));
@@ -238,7 +242,7 @@ impl InstanceStore {
             loader: loader.to_string(),
             loader_version: if loader == "vanilla" { None } else { lv.map(str::to_string) },
             created_at: now_iso(),
-            folder: self.unique_folder(name),
+            folder,
             ..Default::default()
         };
         self.save(&meta)?;
@@ -249,6 +253,18 @@ impl InstanceStore {
     /// yok, başka bir instance'ın adıyla (büyük/küçük harf farksız) çakışmaz; sürüm adları dosya/yol karakteri taşımaz.
     /// Hata olursa klasör açılmaz (ya da açıldıysa silinir).
     pub fn create_custom(&self, name: &str, mc_version: &str, loader: &str, loader_version: Option<&str>) -> Result<InstanceMeta> {
+        self.create_custom_hooked(name, mc_version, loader, loader_version, &|_| {})
+    }
+
+    /// `create_custom`; `hook(klasör)` klasör adı seçildikten sonra, yazmadan önce çağrılır (testler yarışı taklit eder).
+    pub(crate) fn create_custom_hooked(
+        &self,
+        name: &str,
+        mc_version: &str,
+        loader: &str,
+        loader_version: Option<&str>,
+        hook: &dyn Fn(&str),
+    ) -> Result<InstanceMeta> {
         let name = name.trim();
         if name.chars().any(char::is_control) {
             return Err(Error::Invalid("Instance adı özel karakter içeremez.".into()));
@@ -262,19 +278,15 @@ impl InstanceStore {
         if loader != "vanilla" && !loader_version.map(str::trim).is_some_and(plain_version) {
             return Err(Error::Invalid("Mod yükleyici sürümü seçilmedi ya da geçersiz.".into()));
         }
-        let before = self.dir_names();
-        self.create(name, mc_version, loader, loader_version).inspect_err(|_| {
-            // Yazım yarıda kaldıysa açılan klasör bırakılmaz
-            for n in self.dir_names().into_iter().filter(|n| !before.contains(n)) {
-                let _ = std::fs::remove_dir_all(self.path_of(&n));
-            }
+        if !modern_mc(mc_version.trim()) {
+            return Err(Error::Invalid("Bu Minecraft sürümü (1.13 öncesi) desteklenmiyor.".into()));
+        }
+        let folder = self.unique_folder(name);
+        hook(&folder);
+        // Yazım yarıda kalırsa yalnız bu çağrının seçtiği klasör silinir
+        self.create_at(folder.clone(), name, mc_version, loader, loader_version).inspect_err(|_| {
+            let _ = std::fs::remove_dir_all(self.path_of(&folder));
         })
-    }
-
-    fn dir_names(&self) -> std::collections::HashSet<String> {
-        std::fs::read_dir(&self.root)
-            .map(|rd| rd.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).collect())
-            .unwrap_or_default()
     }
 
     /// Yalnız instance.json'u olan klasör silinir.
@@ -315,6 +327,15 @@ pub fn slug(name: &str) -> String {
         out = out[..32].trim_matches('-').to_string();
     }
     out
+}
+
+/// Launcher'ın çalıştırabildiği Minecraft sürümü: 1.13 ve sonrası ya da yeni yıl şeması (26.x).
+fn modern_mc(v: &str) -> bool {
+    let mut p = v.split('.').map(|x| x.parse::<u32>());
+    match (p.next(), p.next()) {
+        (Some(Ok(a)), Some(Ok(b))) => a > 1 || (a == 1 && b >= 13),
+        _ => false,
+    }
 }
 
 /// Sürüm adı dosya/yol karakteri taşımaz: harf, rakam ve `. _ + -`.
@@ -413,6 +434,33 @@ mod tests {
         let v = store.create_custom("Duz", "1.21.1", "vanilla", Some("../x")).unwrap();
         assert_eq!(v.loader_version, None);
         assert_eq!(store.list().len(), 2);
+    }
+
+    #[test]
+    fn create_custom_rejects_legacy_minecraft_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(dir.path());
+        for bad in ["1.12.2", "1.8.9", "1.7"] {
+            assert!(store.create_custom("Eski", bad, "vanilla", None).is_err(), "{bad}");
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        for (i, ok) in ["1.13", "1.21.1", "26.3"].iter().enumerate() {
+            store.create_custom(&format!("Yeni{i}"), ok, "vanilla", None).unwrap();
+        }
+    }
+
+    #[test]
+    fn create_custom_failure_removes_only_its_own_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(dir.path());
+        let r = store.create_custom_hooked("Yeni", "1.21.1", "vanilla", None, &|folder| {
+            // başka bir işin aynı anda açtığı klasör ve yazmayı bozan engel
+            std::fs::create_dir_all(dir.path().join("baska-is")).unwrap();
+            std::fs::create_dir_all(dir.path().join(folder).join(META_FILE)).unwrap();
+        });
+        assert!(r.is_err());
+        assert!(!dir.path().join("Yeni").exists(), "kendi klasörü silinir");
+        assert!(dir.path().join("baska-is").exists(), "başkasının klasörüne dokunulmaz");
     }
 
     #[cfg(unix)]

@@ -33,7 +33,15 @@ impl Default for Sources {
     }
 }
 
-/// Yayınlanmış (release) Minecraft sürümleri, yeniden eskiye.
+/// Launcher'ın çalıştırabildiği sürüm: 1.13 ve sonrası ya da yeni yıl şeması (26.x). Eski biçimler `LegacyUnsupported`.
+pub fn supported_mc(v: &str) -> bool {
+    let mut parts = v.split('.');
+    let (Some(a), Some(b)) = (parts.next(), parts.next()) else { return false };
+    let (Ok(a), Ok(b)) = (a.parse::<u32>(), b.parse::<u32>()) else { return false };
+    a > 1 || (a == 1 && b >= 13)
+}
+
+/// Yayınlanmış (release) ve çalıştırılabilir Minecraft sürümleri, yeniden eskiye.
 pub async fn minecraft_versions(net: &Net) -> Result<Vec<String>> {
     minecraft_versions_from(net, &Sources::default()).await
 }
@@ -47,6 +55,7 @@ pub async fn minecraft_versions_from(net: &Net, src: &Sources) -> Result<Vec<Str
     let m: crate::manifest::VersionManifest = net.get_json(&src.manifest).await?;
     let mut rel: Vec<_> = m.versions.into_iter().filter(|v| v.kind == "release").collect();
     // Yayın zamanları aynı biçimde (ISO 8601, +00:00) olduğundan metin sırası zaman sırasıdır
+    rel.retain(|v| supported_mc(&v.id));
     rel.sort_by(|a, b| b.release_time.cmp(&a.release_time));
     Ok(dedup(rel.into_iter().map(|v| v.id).collect()))
 }
@@ -55,6 +64,9 @@ pub async fn loader_versions_from(net: &Net, src: &Sources, loader: Loader, mc: 
     let mc = mc.trim();
     if mc.is_empty() {
         return Err(Error::Other("Minecraft sürümü seçilmedi.".into()));
+    }
+    if !supported_mc(mc) {
+        return Ok(Vec::new());
     }
     match loader {
         Loader::Vanilla => Ok(Vec::new()),
@@ -187,6 +199,10 @@ mod tests {
                 {"id":"24w01a","type":"snapshot","url":"u","sha1":"s","releaseTime":"2024-01-03T00:00:00+00:00"},
                 {"id":"1.20.1","type":"release","url":"u","sha1":"s","releaseTime":"2023-06-12T00:00:00+00:00"},
                 {"id":"1.21.1","type":"release","url":"u","sha1":"s","releaseTime":"2024-08-08T00:00:00+00:00"},
+                {"id":"1.12.2","type":"release","url":"u","sha1":"s","releaseTime":"2017-09-18T00:00:00+00:00"},
+                {"id":"1.8.9","type":"release","url":"u","sha1":"s","releaseTime":"2015-12-09T00:00:00+00:00"},
+                {"id":"1.13","type":"release","url":"u","sha1":"s","releaseTime":"2018-07-18T00:00:00+00:00"},
+                {"id":"26.3","type":"release","url":"u","sha1":"s","releaseTime":"2026-06-01T00:00:00+00:00"},
                 {"id":"b1.7.3","type":"old_beta","url":"u","sha1":"s","releaseTime":"2011-07-01T00:00:00+00:00"},
                 {"id":"1.21","type":"release","url":"u","sha1":"s","releaseTime":"2024-06-13T00:00:00+00:00"}]}"#,
             ),
@@ -231,7 +247,7 @@ mod tests {
     async fn minecraft_versions_are_releases_newest_first() {
         let (_s, src) = srv().await;
         let v = minecraft_versions_from(&Net::new().unwrap(), &src).await.unwrap();
-        assert_eq!(v, ["1.21.1", "1.21", "1.20.1"]);
+        assert_eq!(v, ["26.3", "1.21.1", "1.21", "1.20.1", "1.13"], "1.13 öncesi çalıştırılamaz");
     }
 
     #[tokio::test]
@@ -280,6 +296,26 @@ mod tests {
         let v = loader_versions_from(&Net::new().unwrap(), &src, Loader::NeoForge, "1.20.1").await.unwrap();
         assert_eq!(v, ["47.1.106", "47.1.20", "47.1.5"], "sayısal olmayanlar ve başka MC sürümleri dışarıda, sayısal sıra");
         assert_eq!(s.seen.lock().unwrap()[0].path, "/legacy/meta.xml");
+    }
+
+    #[test]
+    fn supported_versions() {
+        for ok in ["1.13", "1.13.2", "1.21.1", "26.3", "26.1.2"] {
+            assert!(supported_mc(ok), "{ok}");
+        }
+        for bad in ["1.12.2", "1.8.9", "1.7.10", "1.0", "", "abc", "1."] {
+            assert!(!supported_mc(bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn unsupported_versions_have_no_loader_versions_and_no_request() {
+        let (s, src) = srv().await;
+        let n = Net::new().unwrap();
+        for l in [Loader::Fabric, Loader::Forge, Loader::NeoForge, Loader::Quilt] {
+            assert!(loader_versions_from(&n, &src, l, "1.12.2").await.unwrap().is_empty(), "{l:?}");
+        }
+        assert_eq!(s.hits(), 0);
     }
 
     #[tokio::test]

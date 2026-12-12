@@ -243,9 +243,13 @@ pub fn add_local(store: &InstanceStore, folder: &str, path: &Path, tab: Kind) ->
     let kind = match ext.as_str() {
         "jar" => Kind::Mod,
         "zip" if tab == Kind::Shader => Kind::Shader,
-        "zip" => Kind::ResourcePack,
+        "zip" if tab == Kind::ResourcePack => Kind::ResourcePack,
+        "zip" => return Err(invalid("Zip dosyası mod sekmesine eklenemez; kaynak paketi ya da shader sekmesini kullanın.")),
         _ => return Err(invalid("Yalnız .jar (mod) ya da .zip (kaynak paketi, shader) eklenebilir.")),
     };
+    if kind != tab {
+        return Err(invalid("Jar dosyası yalnız mod sekmesine eklenebilir; doğru sekmeye geçip yeniden deneyin."));
+    }
     if kind == Kind::Mod && meta.loader == "vanilla" {
         return Err(invalid("Vanilla instance'a mod kurulamaz; mod yükleyicili bir instance seçin."));
     }
@@ -292,6 +296,25 @@ pub fn add_local(store: &InstanceStore, folder: &str, path: &Path, tab: Kind) ->
     });
     store.save(&meta)?;
     item_of(store, folder, &base)
+}
+
+/// Klasörde (açık ya da kapalı) bağımlılığa denk bir dosya: sha1 aynı ya da ad proje slug'ıyla başlıyor. Dosya adı döner.
+fn untracked_copy(dir: &Path, kind: Kind, slug: &str, sha1: Option<&str>) -> Option<String> {
+    let slug = slug.trim().to_ascii_lowercase();
+    for e in std::fs::read_dir(dir.join(kind.folder())).ok()?.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let lower = name.to_ascii_lowercase();
+        let stem = lower.strip_suffix(DISABLED).unwrap_or(&lower);
+        if !stem.ends_with(".jar") && !stem.ends_with(".zip") {
+            continue;
+        }
+        let by_name = !slug.is_empty() && stem.strip_prefix(slug.as_str()).is_some_and(|r| r.starts_with(['-', '_', '+', '.']));
+        let by_hash = sha1.is_some_and(|w| file_sha1(&e.path()).is_ok_and(|h| h.eq_ignore_ascii_case(w)));
+        if by_name || by_hash {
+            return Some(name);
+        }
+    }
+    None
 }
 
 /// Kurulum bağlamı ve bildirimleri.
@@ -401,6 +424,14 @@ pub(crate) async fn install_cf_in(
             skip_or_fail!(format!("{}: geçersiz dosya adı ({}).", project.name, file.file_name));
         }
         let previous = meta.content.iter().position(|c| own_record(c, &sid));
+        // Elle konmuş (kayıtsız) eşdeğer dosya varsa bağımlılığın ikinci kopyası kurulmaz
+        if is_dep
+            && previous.is_none()
+            && let Some(found) = untracked_copy(&dir, kind, &project.slug, file.sha1().as_deref())
+        {
+            (job.log)(&format!("{}: {found} zaten var, bağımlılık atlandı.", project.name));
+            continue;
+        }
         if previous.is_some_and(|i| meta.content[i].from_pack) {
             skip_or_fail!(format!("{}: paketten geliyor, değiştirilemez.", project.name));
         }
@@ -711,17 +742,20 @@ mod tests {
         assert_eq!((b.kind, b.file.as_str()), (Kind::ResourcePack, "resourcepacks/doku.zip"));
         assert_eq!((c.kind, c.file.as_str()), (Kind::Shader, "shaderpacks/golge.zip"));
         assert!(a.enabled && !a.locked && a.source.as_deref() == Some(LOCAL));
-        // jar hangi sekmede seçilirse seçilsin mod, zip mod sekmesinde kaynak paketi
         let jar2 = e.source_file("baska.jar", &zip_bytes("j2"));
-        assert_eq!(add_local(&e.store, &m.folder, &jar2, Kind::Shader).unwrap().kind, Kind::Mod);
+        // sekmeyle uyuşmayan dosya sessizce başka yere gitmez
         let zip2 = e.source_file("baska.zip", &zip_bytes("z2"));
-        assert_eq!(add_local(&e.store, &m.folder, &zip2, Kind::Mod).unwrap().kind, Kind::ResourcePack);
+        for (p, tab) in [(&jar2, Kind::Shader), (&jar2, Kind::ResourcePack), (&zip2, Kind::Mod)] {
+            let err = add_local(&e.store, &m.folder, p, tab).unwrap_err().to_string();
+            assert!(err.contains("sekme"), "{err}");
+        }
+        assert_eq!(files_in(&e, &m.folder, "mods"), ["kendi-mod.jar"]);
         let meta = e.store.get(&m.folder).unwrap();
-        assert_eq!(meta.content.len(), 5);
+        assert_eq!(meta.content.len(), 3);
         let rec = meta.content.iter().find(|c| c.file == "mods/kendi-mod.jar").unwrap();
         assert_eq!((rec.source.as_deref(), rec.r#type.as_str(), rec.from_pack, rec.title.as_str()), (Some("local"), "mod", false, "kendi-mod"));
         assert_eq!(std::fs::read(e.store.path_of(&m.folder).join("mods/kendi-mod.jar")).unwrap(), zip_bytes("jar"));
-        assert_eq!(list(&e.store, &m.folder).unwrap().len(), 5);
+        assert_eq!(list(&e.store, &m.folder).unwrap().len(), 3);
         assert!(!std::fs::read_dir(e.store.path_of(&m.folder).join("mods")).unwrap().flatten().any(|f| f.file_name().to_string_lossy().contains(".part")));
     }
 
@@ -801,6 +835,11 @@ mod tests {
     impl Cf {
         fn project(&mut self, id: u32, class: u32) {
             self.mods.push(serde_json::json!({"id": id, "name": format!("Proje {id}"), "slug": format!("p{id}"), "classId": class}));
+        }
+
+        fn slug(&mut self, id: u32, slug: &str) {
+            let m = self.mods.iter_mut().find(|m| m["id"] == id).unwrap();
+            m["slug"] = serde_json::json!(slug);
         }
 
         /// `loader`: "Fabric", "Forge", "Quilt" ya da boş (kaynak paketi).
@@ -1059,6 +1098,32 @@ mod tests {
         assert!(installed.contains(&"Proje 10".to_string()));
         assert_eq!(files_in(&e, &m.folder, "mods"), ["ayni-ad.jar.disabled", "dep.jar"]);
         assert_eq!(e.store.get(&m.folder).unwrap().content.iter().filter(|c| c.project_id == "10").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_dependency_present_as_an_untracked_jar_is_not_installed_twice() {
+        for (existing, body) in [
+            ("mods/fabric-api-0.100.0+1.21.1.jar", &b"yerel"[..]),
+            ("mods/fabric-api-0.100.0+1.21.1.jar.disabled", &b"yerel"[..]),
+            ("mods/baska-ad.jar", &b"lib"[..]), // adı farklı ama içerik (sha1) aynı
+        ] {
+            let mut cf = Cf::default();
+            cf.project(10, 6);
+            cf.project(20, 6);
+            cf.slug(20, "fabric-api");
+            cf.simple(10, 100, "ana.jar", b"ana", &[(20, 3)]);
+            cf.simple(20, 200, "fabric-api-1.jar", b"lib", &[]);
+            let srv = cf.serve().await;
+            let e = Env::new();
+            let m = e.inst("fabric");
+            e.put(&m.folder, existing, body);
+            let (installed, _) = run(&e, &srv, &m.folder, 10, None).await.unwrap();
+            assert_eq!(installed, ["Proje 10"], "{existing}");
+            let names = files_in(&e, &m.folder, "mods");
+            assert_eq!(names.len(), 2, "{existing}: ikinci kopya kurulmamalı: {names:?}");
+            assert!(!names.iter().any(|n| n.starts_with("fabric-api-1")), "{names:?}");
+            assert_eq!(blob_hits(&srv), 1, "{existing}");
+        }
     }
 
     #[tokio::test]
