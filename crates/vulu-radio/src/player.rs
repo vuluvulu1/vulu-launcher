@@ -40,6 +40,8 @@ enum Ctl {
     Stop(u64),
     /// Çözücü bitti (sona erdi ya da hata); hâlâ son çalışsa ses aygıtı bırakılır.
     Done(u64),
+    /// Uygulama kapanıyor: çalan durur, aygıt bırakılır, denetim iş parçacığı biter.
+    Exit,
 }
 
 /// Ses aygıtında en çok bu kadar ses bekletilir.
@@ -73,6 +75,11 @@ impl Player {
         let _ = self.tx.send(Ctl::Stop(run));
     }
 
+    /// Kapanışta: ses hemen kesilir.
+    pub fn shutdown(&self) {
+        let _ = self.tx.send(Ctl::Exit);
+    }
+
     /// 0.0–1.0; hemen uygulanır.
     pub fn set_volume(&self, v: f32) {
         self.volume.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
@@ -97,6 +104,7 @@ fn control(rx: mpsc::Receiver<Ctl>, done: mpsc::Sender<Ctl>, rt: tokio::runtime:
     let mut current: Option<u64> = None;
     while let Ok(c) = rx.recv() {
         match &c {
+            Ctl::Exit => break,
             Ctl::Done(run) => {
                 if current == Some(*run) {
                     current = None;
@@ -120,7 +128,7 @@ fn control(rx: mpsc::Receiver<Ctl>, done: mpsc::Sender<Ctl>, rt: tokio::runtime:
             o.buf.lock().unwrap().clear();
         }
         match c {
-            Ctl::Done(_) => {}
+            Ctl::Done(_) | Ctl::Exit => {}
             Ctl::Stop(_) => out = None,
             Ctl::Play(run, src) => {
                 if out.as_ref().is_some_and(|o| o.dead.load(Ordering::SeqCst)) {
@@ -206,9 +214,14 @@ where
                     *s = T::from_sample(x * v);
                 }
             },
-            move |e| {
+            move |e: cpal::Error| {
+                use cpal::ErrorKind as K;
+                // alt taşma (oyun açılırken işlemci yükü) ve yol değişimi akışı bitirmez; yalnız aygıt/sunucu kaybı biter
+                let fatal = matches!(e.kind(), K::DeviceNotAvailable | K::HostUnavailable | K::StreamInvalidated | K::BackendError);
                 tracing::warn!("radyo ses akışı: {e}");
-                dead.store(true, Ordering::SeqCst);
+                if fatal {
+                    dead.store(true, Ordering::SeqCst);
+                }
             },
             None,
         )
@@ -412,6 +425,10 @@ fn decode(src: Source, rt: &tokio::runtime::Handle, net: &Net, sink: &Sink, star
             Err(e) => return Err(format!("Ses çözülemiyor: {e}")),
         };
         bad = 0;
+        // bozuk başlık: 0 ya da saçma hız dönüştürücüyü sonsuz döngüye sokar
+        if !(1000..=768_000).contains(&rate) {
+            return Err("Ses çözülemiyor: geçersiz örnekleme hızı.".into());
+        }
         let r = rs.get_or_insert_with(|| Resampler::new(rate, sink.rate, sink.channels));
         if r.from != rate {
             *r = Resampler::new(rate, sink.rate, sink.channels);

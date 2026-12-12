@@ -1701,6 +1701,11 @@ impl Home {
             Update::Updated(v) => self.notice = Some(t(Msg::UpdatedNotice).replace("{}", &v)),
             Update::NeedLogin(err) => {
                 self.community = Default::default();
+                // radyo yalnız ana ekranda yönetilir: girişe dönünce susar
+                if self.radio.playing || self.radio.starting {
+                    self.radio.followup = self.radio_stop();
+                }
+                self.radio.now = None;
                 self.join_server = None;
                 self.screen = Screen::Login;
                 self.account = None;

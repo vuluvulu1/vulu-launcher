@@ -125,7 +125,7 @@ impl Home {
         self.radio_play_at(0)
     }
 
-    fn radio_stop(&mut self) -> Option<Cmd> {
+    pub(crate) fn radio_stop(&mut self) -> Option<Cmd> {
         self.radio.run += 1;
         self.radio.playing = false;
         self.radio.starting = false;
@@ -339,6 +339,17 @@ mod tests {
         h.apply_radio(RadioUpdate::Player(Event::Failed(2, "Ses çıkışı bulunamadı.".into())));
         assert_eq!(h.radio.msg.as_deref(), Some("Ses çıkışı bulunamadı."));
         assert!(h.on_radio_genre("yok").is_none());
+    }
+
+    #[test]
+    fn logout_stops_radio() {
+        let mut h = home();
+        h.on_radio_genre("lofi");
+        h.apply_radio(RadioUpdate::Stations { genre: "lofi".into(), result: Ok(vec![st("a", false)]) });
+        h.on_radio_pick(0);
+        h.apply(Update::NeedLogin(None));
+        assert!(matches!(h.take_followup(), Some(Cmd::RadioStop(2))));
+        assert!(!h.radio.playing && !h.radio.starting && h.radio.now.is_none());
     }
 
     #[test]

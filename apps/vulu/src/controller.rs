@@ -238,6 +238,8 @@ struct Worker {
     radio_run: std::sync::atomic::AtomicU64,
     /// Ses düzeyi kaydının sırası (yalnız sonuncusu yazılır).
     volume_gen: std::sync::atomic::AtomicU64,
+    /// Son seçilen ses düzeyi (kaydı beklerken açılan çalar da bunu kullansın); `u32::MAX` = ayarlardaki.
+    radio_volume: std::sync::atomic::AtomicU32,
 }
 
 /// Durum bildirimi aralığı (sunucu 2 dk ses gelmeyeni çevrimdışı sayar).
@@ -335,6 +337,7 @@ impl Worker {
             radio_songs: vulu_radio::songs::SongCache::new(radio_cache),
             radio_run: Default::default(),
             volume_gen: Default::default(),
+            radio_volume: std::sync::atomic::AtomicU32::new(u32::MAX),
         })
     }
 
@@ -359,6 +362,10 @@ impl Worker {
 
     /// Kurulum sürüyorsa iptal eder, yarım instance temizlenene kadar (en çok `limit`) bekler.
     async fn shutdown(&self, limit: std::time::Duration) {
+        // pencere kapanınca ses hemen kesilir
+        if let Some(p) = self.radio.get() {
+            p.shutdown();
+        }
         if let Some(t) = self.job.lock().unwrap().as_ref() {
             t.cancel();
         }
@@ -502,11 +509,11 @@ impl Worker {
             }
             Cmd::RadioStop(run) => {
                 self.radio_run.fetch_max(run, std::sync::atomic::Ordering::SeqCst);
-                if let Some(p) = self.radio.get() {
-                    p.stop(run);
-                }
+                // çalar henüz yoksa da açılır (aygıt açılmaz): yoldaki ilk çalma isteği durdurmayı geçemesin
+                self.player().stop(run);
             }
             Cmd::RadioVolume(volume) => {
+                self.radio_volume.store(volume as u32, std::sync::atomic::Ordering::SeqCst);
                 if let Some(p) = self.radio.get() {
                     p.set_volume(volume as f32 / 100.0);
                 }
@@ -1591,7 +1598,9 @@ impl Worker {
     fn player(&self) -> &vulu_radio::player::Player {
         self.radio.get_or_init(|| {
             let sink = self.sink.clone();
-            let vol = Settings::load_or_default(&self.paths.settings()).music_volume() as f32 / 100.0;
+            let v = self.radio_volume.load(std::sync::atomic::Ordering::SeqCst);
+            let v = if v == u32::MAX { Settings::load_or_default(&self.paths.settings()).music_volume() as u32 } else { v };
+            let vol = v as f32 / 100.0;
             vulu_radio::player::Player::new(
                 tokio::runtime::Handle::current(),
                 self.net.clone(),
@@ -3026,7 +3035,6 @@ mod tests {
         ups.lock().unwrap().clear();
         w.clone().handle(Cmd::RadioPlay { run: 8, station: list[0].clone(), genre: "vulu".into() }).await;
         assert!(!ups.lock().unwrap().iter().any(|u| matches!(u, Update::Radio(_))));
-        assert!(w.radio.get().is_none());
         let st = UiState::load(&w.paths.ui_state());
         assert_eq!((st.radio_genre.as_deref(), st.radio_station.as_deref()), (Some("vulu"), Some("65a1b2c3d4e5f60718293a4b")));
     }
