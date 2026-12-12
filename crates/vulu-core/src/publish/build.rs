@@ -73,6 +73,19 @@ fn cf_entry(file: &CfFile, project: Option<&CfMod>, rel: &str, base: PackMod) ->
     PackMod { url: manual.url, manual: true, ..common }
 }
 
+/// `dir` altında, yolun hiçbir parçası sembolik bağ olmayan düz dosya (instance dışına çıkan dosya pakete girmesin).
+fn plain_file(dir: &Path, rel: &str) -> Option<PathBuf> {
+    let target = crate::fsutil::resolve_inside(dir, rel)?;
+    let mut p = dir.to_path_buf();
+    for c in target.strip_prefix(dir).ok()?.components() {
+        p.push(c);
+        if std::fs::symlink_metadata(&p).ok()?.file_type().is_symlink() {
+            return None;
+        }
+    }
+    std::fs::symlink_metadata(&target).ok().filter(|m| m.is_file()).map(|_| target)
+}
+
 fn hash_all(dir: &Path, rels: Vec<String>, fingerprint: bool) -> Result<HashMap<String, (String, u32, u64)>> {
     let mut out = HashMap::new();
     for rel in rels {
@@ -112,7 +125,7 @@ pub async fn build(
         .content
         .iter()
         .filter(|c| !c.version_id.is_empty() && seen.insert(key(&c.file)))
-        .filter(|c| crate::fsutil::resolve_inside(dir, &c.file).is_some_and(|p| p.is_file()))
+        .filter(|c| plain_file(dir, &c.file).is_some())
         .map(|c| InstalledContent { file: c.file.replace('\\', "/"), ..c.clone() })
         .collect();
     let d = dir.to_path_buf();
@@ -204,6 +217,10 @@ pub async fn build(
         if !includes.iter().any(|i| i.eq_ignore_ascii_case(folder)) {
             continue;
         }
+        if std::fs::symlink_metadata(dir.join(folder)).is_ok_and(|m| m.file_type().is_symlink()) {
+            built.warnings.push(format!("{folder} klasörü sembolik bağ; içindekiler pakete girmedi."));
+            continue;
+        }
         for p in shared_files(dir, folder, &linked) {
             let rel = relative(dir, &p);
             if rel.matches('/').count() == 1 {
@@ -222,6 +239,8 @@ pub async fn build(
         let list = candidates.clone();
         let hashes = blocking(move || hash_all(&d, list, true)).await?;
         let mut left: Vec<String> = candidates.clone();
+        // CurseForge'da yalnız elle inebilen dosya: önce Modrinth'te aranır (orada otomatik iner), yoksa elle girdisi
+        let mut manual_later: HashMap<String, PackMod> = HashMap::new();
 
         let fps: Vec<u32> = hashes.values().map(|h| h.1).collect();
         match curseforge::match_fingerprints(src.net, &fps).await {
@@ -241,7 +260,12 @@ pub async fn build(
                         icon_url: project.and_then(CfMod::icon),
                         ..Default::default()
                     };
-                    built.mods.push(cf_entry(file, project, &rel, base));
+                    let entry = cf_entry(file, project, &rel, base);
+                    if entry.manual {
+                        manual_later.insert(rel, entry);
+                        continue;
+                    }
+                    built.mods.push(entry);
                     linked.insert(key(&rel));
                     left.retain(|r| r != &rel);
                 }
@@ -277,10 +301,33 @@ pub async fn build(
                 Err(e) => built.warnings.push(format!("Modrinth'te arama yapılamadı, dosyalar pakete gömülecek: {e}")),
             }
         }
+        for rel in left.clone() {
+            if let Some(entry) = manual_later.remove(&rel) {
+                built.mods.push(entry);
+                linked.insert(key(&rel));
+                left.retain(|r| r != &rel);
+            }
+        }
         let found = candidates.len() - left.len();
         if found > 0 {
             log(&format!("{found} dosya bulundu, bağlantı olarak eklendi."));
         }
+    }
+
+    // ── Aynı projeden ikinci bağlantı: kuran taraf proje başına yalnız ilkini kurar; ikinci dosya zip'e girer ──
+    let mut projects_seen: HashSet<String> = HashSet::new();
+    let mut moved: Vec<String> = Vec::new();
+    built.mods.retain(|m| {
+        let keep = !m.project_id.is_empty() && projects_seen.insert(m.project_id.clone());
+        if !keep {
+            moved.push(m.file.clone());
+        }
+        keep
+    });
+    for rel in moved {
+        built.warnings.push(format!("{rel}: aynı projeden ikinci dosya (ya da proje kimliği yok); pakete gömüldü."));
+        linked.remove(&key(&rel));
+        fallback.push(rel);
     }
 
     // ── Overrides zip ──
@@ -324,7 +371,7 @@ fn write_zip(zip_path: &Path, dir: &Path, includes: &[String], linked: &HashSet<
         }
     }
     for rel in fallback {
-        if let Some(p) = crate::fsutil::resolve_inside(dir, rel).filter(|p| p.is_file()) {
+        if let Some(p) = plain_file(dir, rel) {
             add(&mut zip, &p)?;
         }
     }

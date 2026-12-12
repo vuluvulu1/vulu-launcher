@@ -164,11 +164,16 @@ impl Net {
         }
         if let Some((path, ct)) = &req.file {
             b = b.header(reqwest::header::CONTENT_TYPE, *ct);
-            // Açılamazsa boş gövde gider; çağıran dosyayı önceden denetler (`api_post_file`)
-            if let Ok(f) = std::fs::File::open(path) {
-                let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-                let stream = tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(f));
-                b = b.header(reqwest::header::CONTENT_LENGTH, len).body(reqwest::Body::wrap_stream(stream));
+            // Açılamazsa gövde hemen hata verir: istek boş gövdeyle gitmez (yinelemede ya da Worker yolunda)
+            match std::fs::File::open(path).and_then(|f| Ok((f.metadata()?.len(), f))) {
+                Ok((len, f)) => {
+                    let stream = tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(f));
+                    b = b.header(reqwest::header::CONTENT_LENGTH, len).body(reqwest::Body::wrap_stream(stream));
+                }
+                Err(e) => {
+                    let failing = futures_util::stream::once(async move { Err::<bytes::Bytes, std::io::Error>(e) });
+                    b = b.header(reqwest::header::CONTENT_LENGTH, 1u64).body(reqwest::Body::wrap_stream(failing));
+                }
             }
         }
         if auth && let Some(t) = self.token() {
@@ -355,7 +360,9 @@ mod tests {
         assert_eq!(seen.auth.as_deref(), Some("Bearer jwt"));
         let missing = net.api_post_file::<serde_json::Value>("/x", &dir.path().join("yok"), "a/b").await.unwrap_err();
         assert!(matches!(missing, Error::Io { .. }), "{missing:?}");
-        assert_eq!(srv.hits(), 1);
+        // Ön denetimden sonra kaybolan dosya (yineleme, Worker yolu): boş gövdeyle istek gitmez, hata döner
+        let gone = net.send(Request::post_file(&net.api_url("/x"), &dir.path().join("yok"), "a/b")).await;
+        assert!(gone.is_err());
     }
 
     #[tokio::test]

@@ -146,6 +146,7 @@ async fn publishes_links_manual_entries_and_zip_then_links_instance() {
         description: "Açıklama".into(),
         ram_gb: 5,
         includes: vec!["config".into(), "mods".into(), "resourcepacks".into(), "saves".into(), "../x".into(), "MODS".into()],
+        roles: Some(vec![]),
         ..Default::default()
     };
     let lines = Mutex::new(Vec::<String>::new());
@@ -164,7 +165,8 @@ async fn publishes_links_manual_entries_and_zip_then_links_instance() {
     assert_eq!(body["includes"], serde_json::json!(["config", "mods", "resourcepacks"]));
     assert_eq!((body["mcVersion"].as_str(), body["loaderVersion"].as_str()), (Some("26.3"), Some("0.17.2")));
     assert_eq!(body["overridesFileId"], "overrides-id");
-    assert!(body.get("id").is_none() && body.get("roles").is_none() && body.get("clearLogo").is_none());
+    assert!(body.get("id").is_none() && body.get("clearLogo").is_none());
+    assert_eq!(body["roles"], serde_json::json!([]));
     let mods = body["mods"].as_array().unwrap();
     let by_file = |f: &str| mods.iter().find(|m| m["file"] == f).unwrap_or_else(|| panic!("{f}: {mods:#?}"));
     assert_eq!(mods.len(), 5, "{mods:#?}");
@@ -185,11 +187,15 @@ async fn publishes_links_manual_entries_and_zip_then_links_instance() {
     assert!(after.content.iter().all(|c| c.from_pack));
     assert_eq!(after.description.as_deref(), Some("Açıklama"));
     assert!(lines.lock().unwrap().iter().any(|l| l.contains("rev 1")));
-    // Geçici zip kalmadı
-    let left = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().filter(|e| {
-        e.file_name().to_string_lossy().starts_with(&format!("vulu-publish-{}-", std::process::id()))
-    });
-    assert_eq!(left.count(), 0);
+}
+
+#[test]
+fn temp_zip_is_removed_on_drop() {
+    let z = TempZip::new();
+    std::fs::write(&z.0, b"x").unwrap();
+    let p = z.0.clone();
+    drop(z);
+    assert!(!p.exists());
 }
 
 #[tokio::test]
@@ -242,9 +248,11 @@ async fn refuses_bad_forms_before_any_request() {
         (Form { name: " ".into(), ..Default::default() }, "Paket adı"),
         (Form { name: "x".repeat(41), ..Default::default() }, "Paket adı"),
         (Form { name: "ş".repeat(40), description: "a".repeat(601), ..Default::default() }, "Açıklama"),
+        (Form { name: "😀".repeat(21), roles: Some(vec![]), ..Default::default() }, "Paket adı"),
         (Form { name: "a".into(), update: Some("baska".into()), ..Default::default() }, "güncellenemez"),
-        (Form { name: "a".into(), logo: Some(big.clone()), ..Default::default() }, "4 MB"),
-        (Form { name: "a".into(), cover: Some(tmp.path().join("k.gif")), ..Default::default() }, "PNG"),
+        (Form { name: "a".into(), ..Default::default() }, "kimlerin görebileceği"),
+        (Form { name: "a".into(), roles: Some(vec![]), logo: Some(big.clone()), ..Default::default() }, "4 MB"),
+        (Form { name: "a".into(), roles: Some(vec![]), cover: Some(tmp.path().join("k.gif")), ..Default::default() }, "PNG"),
     ];
     for (form, want) in cases {
         let err = publish(&src, &store, &meta.folder, form, &|_| {}).await.unwrap_err().to_string();
@@ -262,7 +270,8 @@ async fn curseforge_outage_stops_publish_without_upload() {
     let net = net(api.port);
     let modrinth = modrinth::Modrinth::with_base(Net::new().unwrap(), "http://127.0.0.1:9");
     let src = Sources { net: &net, modrinth: &modrinth };
-    let err = publish(&src, &store, &meta.folder, Form { name: "a".into(), ..Default::default() }, &|_| {}).await.unwrap_err();
+    let form = Form { name: "a".into(), roles: Some(vec![]), ..Default::default() };
+    let err = publish(&src, &store, &meta.folder, form, &|_| {}).await.unwrap_err();
     assert!(err.to_string().contains("CurseForge'a ulaşılamadı"), "{err}");
     assert!(!api.seen.lock().unwrap().iter().any(|s| s.path.starts_with("/api/packs")));
     assert!(store.get(&meta.folder).unwrap().shared_pack_id.is_none());
@@ -278,4 +287,104 @@ async fn roles_set_roles_and_delete_paths() {
     let seen = api.seen.lock().unwrap().clone();
     assert_eq!((seen[1].method.as_str(), seen[1].path.as_str(), seen[1].body.as_str()), ("PUT", "/api/packs/p%201/roles", r#"{"roles":["r1"]}"#));
     assert_eq!((seen[2].method.as_str(), seen[2].path.as_str()), ("DELETE", "/api/packs/p1"));
+}
+
+/// Takip edilmeyen iki dosya CurseForge'da yalnız elle inebiliyor: Modrinth'te bulunan bağlantı olur, bulunmayan elle
+/// girdisi kalır. Takipli içerikle aynı projeye düşen dosya ikinci bağlantı olmaz, zip'e girer.
+#[tokio::test]
+async fn manual_matches_prefer_modrinth_and_duplicate_projects_are_zipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = InstanceStore::new(tmp.path());
+    let mut meta = store.create_custom("P", "26.3", "fabric", Some("0.17.2")).unwrap();
+    let dir = store.path_of(&meta.folder);
+    put(&dir.join("mods/a.jar"), b"AAAA");
+    put(&dir.join("mods/q.jar"), b"QQQQ");
+    put(&dir.join("mods/w.jar"), b"WWWW");
+    put(&dir.join("mods/a2.jar"), b"A2A2");
+    meta.content = vec![content(Some("curseforge"), "10", "100", "mods/a.jar")];
+    store.save(&meta).unwrap();
+    let api = serve_body(|_, path, _| match path {
+        "/api/curseforge/files" => Reply::json(&serde_json::json!({ "data": [cf_file(100, 10, b"AAAA", Some("https://edge.forgecdn.net/files/100/a.jar"))] }).to_string()),
+        "/api/curseforge/mods" => Reply::json(&serde_json::json!({ "data": [{ "id": 21, "name": "Ve", "slug": "ve", "classId": 6 }] }).to_string()),
+        "/api/curseforge/fingerprints" => Reply::json(
+            &serde_json::json!({ "data": { "exactMatches": [
+                { "file": cf_file(200, 20, b"QQQQ", None) },
+                { "file": cf_file(210, 21, b"WWWW", None) },
+                { "file": cf_file(101, 10, b"A2A2", Some("https://edge.forgecdn.net/files/101/a2.jar")) },
+            ]}})
+            .to_string(),
+        ),
+        p if p.starts_with("/api/packs/files") => Reply::json(r#"{"fileId":"f"}"#),
+        "/api/packs" => Reply::json(r#"{"id":"p9","name":"P","revision":1}"#),
+        _ => Reply::status(404, "{}"),
+    })
+    .await;
+    let mr = serve(|_, path| {
+        if path == "/version_files" {
+            let v = serde_json::json!({ sha1(b"QQQQ"): { "id": "VQ", "project_id": "PQ", "name": "Ku", "files": [
+                { "url": "https://cdn.modrinth.com/data/PQ/versions/VQ/q.jar", "size": 4, "hashes": { "sha1": sha1(b"QQQQ") } }
+            ]}});
+            return Reply::json(&v.to_string());
+        }
+        Reply::status(404, "{}")
+    })
+    .await;
+    let net = net(api.port);
+    let modrinth = modrinth::Modrinth::with_base(Net::new().unwrap(), &format!("http://127.0.0.1:{}", mr.port));
+    let src = Sources { net: &net, modrinth: &modrinth };
+    let form = Form { name: "P".into(), includes: vec!["mods".into()], roles: Some(vec![]), ..Default::default() };
+    publish(&src, &store, &meta.folder, form, &|_| {}).await.unwrap();
+    let seen = api.seen.lock().unwrap().clone();
+    let body: serde_json::Value = serde_json::from_str(&seen.iter().find(|s| s.path == "/api/packs").unwrap().body).unwrap();
+    let mods = body["mods"].as_array().unwrap();
+    let get = |f: &str| mods.iter().find(|m| m["file"] == f).cloned();
+    assert_eq!(get("mods/q.jar").unwrap()["url"], "https://cdn.modrinth.com/data/PQ/versions/VQ/q.jar");
+    let w = get("mods/w.jar").unwrap();
+    assert_eq!((w["manual"].as_bool(), w["url"].as_str()), (Some(true), Some("https://www.curseforge.com/minecraft/mc-mods/ve/download/210")));
+    assert!(get("mods/a2.jar").is_none(), "aynı projeden ikinci bağlantı: {mods:#?}");
+    let zip = seen.iter().find(|s| s.path == "/api/packs/files?kind=overrides").unwrap();
+    assert_eq!(zip_names(&zip.raw), ["mods/a2.jar"]);
+}
+
+#[tokio::test]
+async fn failed_publish_leaves_instance_untouched() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = InstanceStore::new(tmp.path());
+    let mut meta = instance(&store);
+    meta.content.clear();
+    store.save(&meta).unwrap();
+    let before = std::fs::read(store.path_of(&meta.folder).join("instance.json")).unwrap();
+    let api = serve(|_, path| if path == "/api/packs" { Reply::status(400, r#"{"error":"Sürüm bilgisi eksik."}"#) } else { Reply::json(r#"{"fileId":"f"}"#) }).await;
+    let net = net(api.port);
+    let modrinth = modrinth::Modrinth::with_base(Net::new().unwrap(), "http://127.0.0.1:9");
+    let src = Sources { net: &net, modrinth: &modrinth };
+    let form = Form { name: "a".into(), includes: vec!["config".into()], roles: Some(vec![]), ..Default::default() };
+    let err = publish(&src, &store, &meta.folder, form, &|_| {}).await.unwrap_err();
+    assert_eq!(err.to_string(), "Sürüm bilgisi eksik.");
+    assert_eq!(std::fs::read(store.path_of(&meta.folder).join("instance.json")).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn symlinked_content_is_neither_linked_nor_zipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    put(&outside.path().join("secret.jar"), b"SECRET");
+    let store = InstanceStore::new(tmp.path());
+    let mut meta = store.create_custom("S", "26.3", "fabric", Some("0.17.2")).unwrap();
+    let dir = store.path_of(&meta.folder);
+    put(&dir.join("config/c.toml"), b"c");
+    std::fs::create_dir_all(dir.join("mods")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("secret.jar"), dir.join("mods/x.jar")).unwrap();
+    meta.content = vec![content(Some("curseforge"), "12", "120", "mods/x.jar")];
+    store.save(&meta).unwrap();
+    let modrinth = modrinth::Modrinth::with_base(Net::new().unwrap(), "http://127.0.0.1:9");
+    let api = serve(|_, _| Reply::status(500, "{}")).await;
+    let net = net(api.port);
+    let src = Sources { net: &net, modrinth: &modrinth };
+    let zip = tmp.path().join("o.zip");
+    let built = prepare(&src, &meta, &dir, &["config".into(), "mods".into()], &zip, &|_| {}).await.unwrap();
+    assert!(built.mods.is_empty());
+    assert_eq!(zip_names(&std::fs::read(&zip).unwrap()), ["config/c.toml"]);
+    assert_eq!(api.hits(), 0, "bağ olan içerik için CurseForge'a hiç sorulmadı");
 }

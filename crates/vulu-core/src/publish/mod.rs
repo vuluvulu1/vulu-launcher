@@ -24,6 +24,8 @@ use crate::{Error, Result};
 pub const RAM_OPTIONS_GB: [u32; 4] = [4, 8, 12, 16];
 /// Paket dosyası sınırı (vulu-api `LIMITS.overrides`).
 pub const MAX_OVERRIDES: u64 = 200 * 1024 * 1024;
+/// Bağlantı sınırı (vulu-api `POST /packs`).
+pub const MAX_MODS: usize = 2000;
 const IMAGE_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
 /// Görsel türleri ve sınırları (vulu-api `LIMITS`).
@@ -136,19 +138,30 @@ pub fn normalize(meta: &InstanceMeta, dir: &Path, mut form: Form) -> Result<Form
     form.name = form.name.trim().to_string();
     form.description = form.description.trim().to_string();
     form.change_note = form.change_note.trim().to_string();
-    if !(1..=40).contains(&form.name.chars().count()) {
+    // Sunucu JavaScript uzunluğuyla (UTF-16 birimi) sayar
+    if !(1..=40).contains(&form.name.encode_utf16().count()) {
         return Err(Error::Invalid("Paket adı 1-40 karakter olmalı.".into()));
     }
-    if form.description.chars().count() > 600 {
+    if form.description.encode_utf16().count() > 600 {
         return Err(Error::Invalid("Açıklama en fazla 600 karakter olabilir.".into()));
     }
-    if form.change_note.chars().count() > 1000 {
+    if form.change_note.encode_utf16().count() > 1000 {
         return Err(Error::Invalid("Güncelleme notu en fazla 1000 karakter olabilir.".into()));
     }
     if let Some(id) = &form.update
         && meta.shared_pack_id.as_deref() != Some(id.as_str())
     {
         return Err(Error::Invalid("Bu paket bu instance'tan yayınlanmamış; güncellenemez.".into()));
+    }
+    // Yeni paket herkese ancak açıkça seçilirse açılır (sunucu `roles` yoksa herkese açık yayınlar)
+    if form.update.is_none() && form.roles.is_none() {
+        return Err(Error::Invalid("Yeni pakette kimlerin görebileceği seçilmeli (herkes ya da roller).".into()));
+    }
+    if !crate::packs::valid_version(&meta.mc_version)
+        || (meta.loader != "vanilla" && !meta.loader_version.as_deref().is_some_and(crate::packs::valid_version))
+        || !crate::instances::LOADERS.contains(&meta.loader.as_str())
+    {
+        return Err(Error::Invalid("Instance'ın sürüm bilgisi geçersiz; sunucu kabul etmez.".into()));
     }
     let mut includes: Vec<String> = Vec::new();
     for i in form.includes.iter().map(|i| i.trim()) {
@@ -210,7 +223,7 @@ pub async fn prepare(src: &Sources<'_>, meta: &InstanceMeta, dir: &Path, include
 
 /// Instance'ı vulu Packs'te yayınlar ya da paketini yeni revizyonla günceller; instance kaydını pakete bağlar.
 pub async fn publish(src: &Sources<'_>, store: &InstanceStore, folder: &str, form: Form, log: &(dyn Fn(&str) + Send + Sync)) -> Result<SharedPack> {
-    let mut meta = store.get(folder)?;
+    let meta = store.get(folder)?;
     let dir = store.path_of(folder);
     let form = normalize(&meta, &dir, form)?;
 
@@ -219,6 +232,9 @@ pub async fn publish(src: &Sources<'_>, store: &InstanceStore, folder: &str, for
     let built = build::build(src, &meta, &dir, &form.includes, &zip.0, log).await?;
     for w in &built.warnings {
         log(w);
+    }
+    if built.mods.len() > MAX_MODS {
+        return Err(Error::Invalid(format!("Pakette {} bağlantı var; sunucu en çok {MAX_MODS} kabul eder.", built.mods.len())));
     }
     if built.zip_size > MAX_OVERRIDES {
         return Err(Error::Invalid("Paket dosyaları 200 MB'ı aşıyor. Büyük klasörleri (ör. resourcepacks) çıkarmayı dene.".into()));
@@ -254,6 +270,8 @@ pub async fn publish(src: &Sources<'_>, store: &InstanceStore, folder: &str, for
     }
     let pack: SharedPack = src.net.api_post("/packs", &body).await?;
 
+    // Yükleme sürerken launcher instance kaydına yazmış olabilir: güncel kayıt okunur, yalnız paket alanları değişir
+    let mut meta = store.get(folder).unwrap_or(meta);
     meta.shared_pack_id = Some(pack.id.clone());
     meta.shared_pack_revision = pack.revision;
     meta.description = Some(form.description.clone());

@@ -95,6 +95,8 @@ pub struct PublishOpts {
     pub dry_run: bool,
     pub note: Option<String>,
     pub out: Option<std::path::PathBuf>,
+    /// Denetim bulgusu olsa da yayınla.
+    pub force: bool,
 }
 
 /// Bağlı paketi tek tıkla günceller (vulu Admin'in "Güncelle"si) ya da `--dry-run` ile yalnız hazırlar.
@@ -122,10 +124,14 @@ pub async fn pack_publish(ctx: &Ctx, o: PublishOpts) -> Result<()> {
         None => bail!("{} bir vulu paketine bağlı değil; yeni paket vulu Admin'den yayınlanır", meta.name),
     };
 
-    for i in publish::check::run(&dir, &meta.loader) {
+    let issues = publish::check::run(&dir, &meta.loader);
+    for i in &issues {
         eprintln!("denetim: {} — {}", i.title, i.detail);
     }
     if !o.dry_run {
+        if !issues.is_empty() && !o.force {
+            bail!("denetimde {} bulgu var; yine de yayınlamak için --force", issues.len());
+        }
         if !acc.is_admin {
             bail!("bu hesap admin değil");
         }
@@ -141,7 +147,7 @@ pub async fn pack_publish(ctx: &Ctx, o: PublishOpts) -> Result<()> {
     let built = match built {
         Ok(b) => b,
         Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::remove_file(&zip); // yarım zip kalmasın
             return Err(e.into());
         }
     };

@@ -30,7 +30,14 @@ pub const NEVER_SHARED: [&str; 20] = [
 ];
 
 /// Paylaşılmayan launcher dosyaları (paket ve kurulum izleri).
-const NEVER_SHARED_FILES: [&str; 2] = [crate::pack_options::APPLIED_KEYS_FILE, crate::instances::INSTALLING_MARKER];
+/// Launcher'ın instance içindeki yedekleri de (mod güncelleme yedekleri, sürüm değişimi ayar yedekleri; options.txt kopyası
+/// içerir) paylaşılmaz.
+const NEVER_SHARED_FILES: [&str; 4] = [
+    crate::pack_options::APPLIED_KEYS_FILE,
+    crate::instances::INSTALLING_MARKER,
+    crate::content::BACKUP_DIR,
+    crate::cf_modpack::CONFIG_BACKUP_DIR,
+];
 
 /// Varsayılan işaretli girdiler: modpack'i oluşturan klasörler (görev kitabı config ve kubejs'te).
 pub const SHARED_BY_DEFAULT: [&str; 12] = [
