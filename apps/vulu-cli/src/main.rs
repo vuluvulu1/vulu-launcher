@@ -14,6 +14,8 @@ const USAGE: &str = "kullanım:
   vulu-cli login [kullanıcı]          vulu hesabıyla giriş (şifre sorulur, saklanmaz)
   vulu-cli logout | whoami
   vulu-cli pack list | install <ad|id> | update <ad|id>
+  vulu-cli pack publish <klasör> [--dry-run] [--note N] [--out ZIP]
+                                      (admin) bağlı paketi günceller; --dry-run hiçbir şey yüklemez
   vulu-cli instances                  kurulu instance'lar
   vulu-cli legacy [--data DIR]        eski launcher verisini yalnız okuyup listeler
   vulu-cli launch --instance <klasör> [--smoke] [--verify] [--world W]
@@ -41,6 +43,9 @@ struct Opts {
     from: Option<PathBuf>,
     to: Option<PathBuf>,
     loader: Option<String>,
+    note: Option<String>,
+    out: Option<PathBuf>,
+    dry_run: bool,
     smoke: bool,
     verify: bool,
 }
@@ -65,6 +70,9 @@ fn parse() -> Result<Opts> {
             "--from" => o.from = Some(val()?.into()),
             "--to" => o.to = Some(val()?.into()),
             "--loader" => o.loader = Some(val()?),
+            "--note" => o.note = Some(val()?),
+            "--out" => o.out = Some(val()?.into()),
+            "--dry-run" => o.dry_run = true,
             "--smoke" => o.smoke = true,
             "--verify" => o.verify = true,
             s if s.starts_with("--") => bail!("bilinmeyen seçenek: {s}\n{USAGE}"),
@@ -90,6 +98,10 @@ async fn main() -> Result<()> {
         ["pack", "list"] => commands::pack_list(&Ctx::new(paths)?).await,
         ["pack", "install", key] => commands::pack_install(&Ctx::new(paths)?, key, false).await,
         ["pack", "update", key] => commands::pack_install(&Ctx::new(paths)?, key, true).await,
+        ["pack", "publish", folder] => {
+            let opts = commands::PublishOpts { folder: folder.to_string(), dry_run: o.dry_run, note: o.note.clone(), out: o.out.clone() };
+            commands::pack_publish(&Ctx::new(paths)?, opts).await
+        }
         ["instances"] => commands::instances(&paths),
         ["legacy"] => {
             let legacy = match &o.data {

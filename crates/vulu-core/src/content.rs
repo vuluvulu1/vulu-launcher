@@ -225,7 +225,7 @@ pub fn remove(store: &InstanceStore, folder: &str, kind: Kind, file: &str) -> Re
     store.save(&meta)
 }
 
-fn file_sha1(path: &Path) -> Result<String> {
+pub(crate) fn file_sha1(path: &Path) -> Result<String> {
     use sha1::Digest;
     use std::io::Read;
     let mut f = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;

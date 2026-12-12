@@ -90,6 +90,85 @@ pub async fn pack_list(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
+pub struct PublishOpts {
+    pub folder: String,
+    pub dry_run: bool,
+    pub note: Option<String>,
+    pub out: Option<std::path::PathBuf>,
+}
+
+/// Bağlı paketi tek tıkla günceller (vulu Admin'in "Güncelle"si) ya da `--dry-run` ile yalnız hazırlar.
+pub async fn pack_publish(ctx: &Ctx, o: PublishOpts) -> Result<()> {
+    use vulu_core::publish;
+    let acc = ctx.require_login().await?;
+    let store = ctx.store();
+    let meta = store.get(&o.folder)?;
+    let dir = store.path_of(&o.folder);
+    let modrinth = publish::modrinth::Modrinth::new(Net::new()?);
+    let src = publish::Sources { net: &ctx.net, modrinth: &modrinth };
+    let log = |s: &str| eprintln!("{s}");
+
+    let existing = match &meta.shared_pack_id {
+        Some(id) => packs::get(&ctx.net, id).await?,
+        None => None,
+    };
+    let form = match &existing {
+        Some(p) => publish::update_form(p, &meta, o.note.as_deref().unwrap_or("")),
+        None if o.dry_run => publish::Form {
+            name: meta.name.clone(),
+            includes: publish::default_includes(&dir, &meta),
+            ..Default::default()
+        },
+        None => bail!("{} bir vulu paketine bağlı değil; yeni paket vulu Admin'den yayınlanır", meta.name),
+    };
+
+    for i in publish::check::run(&dir, &meta.loader) {
+        eprintln!("denetim: {} — {}", i.title, i.detail);
+    }
+    if !o.dry_run {
+        if !acc.is_admin {
+            bail!("bu hesap admin değil");
+        }
+        let pack = publish::publish(&src, &store, &o.folder, form, &log).await?;
+        println!("{} yayınlandı: rev {}", pack.name, pack.revision);
+        return Ok(());
+    }
+
+    let form = publish::normalize(&meta, &dir, form)?;
+    let tmp = std::env::temp_dir().join(format!("vulu-dry-{}.zip", std::process::id()));
+    let zip = o.out.clone().unwrap_or(tmp.clone());
+    let built = publish::prepare(&src, &meta, &dir, &form.includes, &zip, &log).await;
+    let built = match built {
+        Ok(b) => b,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+    };
+    for w in &built.warnings {
+        eprintln!("uyarı: {w}");
+    }
+    let manual = built.mods.iter().filter(|m| m.manual).count();
+    let cf = built.mods.iter().filter(|m| m.source.as_deref() == Some("curseforge") && !m.manual).count();
+    println!("paket: {} (girdiler: {})", form.name, form.includes.join(", "));
+    println!(
+        "bağlantı: {} (CurseForge {cf}, Modrinth {}, elle {manual}) · zip: {} dosya, {:.1} MB",
+        built.mods.len(),
+        built.mods.len() - cf - manual,
+        built.files,
+        built.zip_size as f64 / 1024.0 / 1024.0
+    );
+    if built.zip_size > publish::MAX_OVERRIDES {
+        println!("uyarı: zip 200 MB sınırını aşıyor, sunucu kabul etmez");
+    }
+    if o.out.is_some() {
+        println!("zip: {}", zip.display());
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(())
+}
+
 pub async fn pack_install(ctx: &Ctx, key: &str, update: bool) -> Result<()> {
     ctx.require_login().await?;
     let cancel = CancellationToken::new();

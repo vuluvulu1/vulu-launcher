@@ -12,6 +12,7 @@ pub mod migrate;
 pub mod modscan;
 pub mod pack_apply;
 pub mod pack_options;
+pub mod publish;
 pub mod packs;
 pub mod paths;
 pub mod settings;

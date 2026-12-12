@@ -59,26 +59,31 @@ pub struct Request {
     pub json: Option<serde_json::Value>,
     /// Ham gövde ve içerik türü (ör. skin PNG'si).
     pub body: Option<(bytes::Bytes, &'static str)>,
+    /// Diskten akıtılan gövde (belleğe alınmaz; her denemede yeniden açılır).
+    pub file: Option<(std::path::PathBuf, &'static str)>,
 }
 
 impl Request {
     pub fn get(url: &str) -> Self {
-        Self { method: reqwest::Method::GET, url: url.into(), json: None, body: None }
+        Self { method: reqwest::Method::GET, url: url.into(), json: None, body: None, file: None }
     }
     pub fn post(url: &str, body: &serde_json::Value) -> Self {
-        Self { method: reqwest::Method::POST, url: url.into(), json: Some(body.clone()), body: None }
+        Self { method: reqwest::Method::POST, url: url.into(), json: Some(body.clone()), body: None, file: None }
     }
     pub fn put(url: &str, body: &serde_json::Value) -> Self {
-        Self { method: reqwest::Method::PUT, url: url.into(), json: Some(body.clone()), body: None }
+        Self { method: reqwest::Method::PUT, url: url.into(), json: Some(body.clone()), body: None, file: None }
     }
     pub fn put_bytes(url: &str, body: bytes::Bytes, content_type: &'static str) -> Self {
-        Self { method: reqwest::Method::PUT, url: url.into(), json: None, body: Some((body, content_type)) }
+        Self { method: reqwest::Method::PUT, url: url.into(), json: None, body: Some((body, content_type)), file: None }
     }
     pub fn post_bytes(url: &str, body: bytes::Bytes, content_type: &'static str) -> Self {
-        Self { method: reqwest::Method::POST, url: url.into(), json: None, body: Some((body, content_type)) }
+        Self { method: reqwest::Method::POST, url: url.into(), json: None, body: Some((body, content_type)), file: None }
+    }
+    pub fn post_file(url: &str, path: &std::path::Path, content_type: &'static str) -> Self {
+        Self { method: reqwest::Method::POST, url: url.into(), json: None, body: None, file: Some((path.to_path_buf(), content_type)) }
     }
     pub fn delete(url: &str) -> Self {
-        Self { method: reqwest::Method::DELETE, url: url.into(), json: None, body: None }
+        Self { method: reqwest::Method::DELETE, url: url.into(), json: None, body: None, file: None }
     }
 }
 
@@ -156,6 +161,15 @@ impl Net {
         }
         if let Some((bytes, ct)) = &req.body {
             b = b.header(reqwest::header::CONTENT_TYPE, *ct).body(bytes.clone());
+        }
+        if let Some((path, ct)) = &req.file {
+            b = b.header(reqwest::header::CONTENT_TYPE, *ct);
+            // Açılamazsa boş gövde gider; çağıran dosyayı önceden denetler (`api_post_file`)
+            if let Ok(f) = std::fs::File::open(path) {
+                let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+                let stream = tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(f));
+                b = b.header(reqwest::header::CONTENT_LENGTH, len).body(reqwest::Body::wrap_stream(stream));
+            }
         }
         if auth && let Some(t) = self.token() {
             b = b.bearer_auth(t);
@@ -255,6 +269,17 @@ impl Net {
         self.api(Request::put_bytes(&self.api_url(path), body, content_type)).await
     }
 
+    /// Dosyayı gövde olarak akıtır (ör. paket zip'i). Dosya açılamıyorsa istek gönderilmez.
+    pub async fn api_post_file<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        file: &std::path::Path,
+        content_type: &'static str,
+    ) -> Result<T> {
+        std::fs::File::open(file).map_err(|source| Error::Io { path: file.display().to_string(), source })?;
+        self.api(Request::post_file(&self.api_url(path), file, content_type)).await
+    }
+
     pub async fn api_delete<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
         self.api(Request::delete(&self.api_url(path))).await
     }
@@ -312,6 +337,25 @@ mod tests {
         assert_eq!(seen.content_type.as_deref(), Some("image/png"));
         assert_eq!(seen.raw, png.to_vec());
         assert_eq!(seen.auth.as_deref(), Some("Bearer jwt"));
+    }
+
+    #[tokio::test]
+    async fn post_file_streams_body_with_length() {
+        let srv = serve(|_, _| Reply::json(r#"{"fileId":"f1","size":5}"#)).await;
+        let net = local(srv.port);
+        net.set_token(Some("jwt".into()));
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.zip");
+        std::fs::write(&f, b"PK\x03\x04z").unwrap();
+        let v: serde_json::Value = net.api_post_file("/packs/files?kind=overrides", &f, "application/octet-stream").await.unwrap();
+        assert_eq!(v["fileId"], "f1");
+        let seen = srv.seen.lock().unwrap()[0].clone();
+        assert_eq!((seen.method.as_str(), seen.path.as_str()), ("POST", "/api/packs/files?kind=overrides"));
+        assert_eq!(seen.raw, b"PK\x03\x04z");
+        assert_eq!(seen.auth.as_deref(), Some("Bearer jwt"));
+        let missing = net.api_post_file::<serde_json::Value>("/x", &dir.path().join("yok"), "a/b").await.unwrap_err();
+        assert!(matches!(missing, Error::Io { .. }), "{missing:?}");
+        assert_eq!(srv.hits(), 1);
     }
 
     #[tokio::test]

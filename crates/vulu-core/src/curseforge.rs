@@ -369,6 +369,95 @@ pub async fn mods_by_ids(net: &Net, ids: &[u32]) -> Result<Vec<CfMod>> {
     Ok(out)
 }
 
+/// CurseForge parmak izi (C# `FileHashes.CurseForgeFingerprint`): 9, 10, 13 ve 32 baytları atılır, kalan MurmurHash2
+/// (tohum 1) ile özetlenir. Uzunluk özetin başında gerektiği için dosya iki kez okunur.
+pub fn fingerprint_file(path: &std::path::Path) -> std::io::Result<u32> {
+    use std::io::Read;
+    fn each(path: &std::path::Path, mut f: impl FnMut(u8)) -> std::io::Result<()> {
+        let mut file = std::fs::File::open(path)?;
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                return Ok(());
+            }
+            buf[..n].iter().copied().filter(|b| !matches!(b, 9 | 10 | 13 | 32)).for_each(&mut f);
+        }
+    }
+    let mut len: u32 = 0;
+    each(path, |_| len = len.wrapping_add(1))?;
+    let mut m = Murmur::new(len);
+    each(path, |b| m.push(b))?;
+    Ok(m.finish())
+}
+
+/// Bellekteki baytların parmak izi.
+pub fn fingerprint(bytes: &[u8]) -> u32 {
+    let kept = || bytes.iter().copied().filter(|b| !matches!(b, 9 | 10 | 13 | 32));
+    let mut m = Murmur::new(kept().count() as u32);
+    kept().for_each(|b| m.push(b));
+    m.finish()
+}
+
+struct Murmur {
+    h: u32,
+    word: u32,
+    shift: u32,
+}
+
+impl Murmur {
+    const M: u32 = 0x5bd1_e995;
+
+    fn new(len: u32) -> Self {
+        Self { h: 1 ^ len, word: 0, shift: 0 }
+    }
+
+    fn push(&mut self, b: u8) {
+        self.word |= u32::from(b) << self.shift;
+        self.shift += 8;
+        if self.shift == 32 {
+            let mut k = self.word.wrapping_mul(Self::M);
+            k ^= k >> 24;
+            k = k.wrapping_mul(Self::M);
+            self.h = self.h.wrapping_mul(Self::M) ^ k;
+            self.word = 0;
+            self.shift = 0;
+        }
+    }
+
+    fn finish(mut self) -> u32 {
+        if self.shift > 0 {
+            self.h ^= self.word;
+            self.h = self.h.wrapping_mul(Self::M);
+        }
+        self.h ^= self.h >> 13;
+        self.h = self.h.wrapping_mul(Self::M);
+        self.h ^ (self.h >> 15)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FingerprintMatches {
+    #[serde(default)]
+    exact_matches: Vec<FingerprintMatch>,
+}
+
+#[derive(Deserialize)]
+struct FingerprintMatch {
+    file: Option<CfFile>,
+}
+
+/// Parmak izleri tam tutan CurseForge dosyaları (1000'lik parçalarla).
+pub async fn match_fingerprints(net: &Net, fingerprints: &[u32]) -> Result<Vec<CfFile>> {
+    let mut out = Vec::new();
+    for chunk in unique(fingerprints).chunks(1000) {
+        let r: Resp<FingerprintMatches> = post(net, "/curseforge/fingerprints", serde_json::json!({ "fingerprints": chunk })).await?;
+        out.extend(r.data.map(|d| d.exact_matches).unwrap_or_default().into_iter().filter_map(|m| m.file));
+    }
+    Ok(out)
+}
+
 fn unique(ids: &[u32]) -> Vec<u32> {
     let mut seen = std::collections::HashSet::new();
     ids.iter().copied().filter(|i| seen.insert(*i)).collect()
@@ -378,6 +467,18 @@ fn unique(ids: &[u32]) -> Vec<u32> {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn fingerprint_matches_reference_values_and_file_version() {
+        // Bağımsız MurmurHash2 (Python) ile hesaplanan değerler; boşluk/sekme/CR/LF atılır
+        assert_eq!(fingerprint(b""), 1_540_447_798);
+        assert_eq!(fingerprint(b"hello world\n"), 2_824_650_221);
+        assert_eq!(fingerprint(b"abcde fgh\r\n\tij"), 125_300_744);
+        let d = tempfile::tempdir().unwrap();
+        let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(d.path().join("a.jar"), &big).unwrap();
+        assert_eq!(fingerprint_file(&d.path().join("a.jar")).unwrap(), fingerprint(&big));
+    }
     use vulu_net::ServerConfig;
     use vulu_net::testsrv::{Reply, Server, serve_body};
 

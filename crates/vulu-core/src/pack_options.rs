@@ -34,6 +34,43 @@ impl Data {
     }
 }
 
+/// Paylaşan tarafı (C# `ReadResourcePacks` + `ReadIncompatiblePacks` + `ReadKeys` + `Serialize`): instance'ın
+/// `options.txt`'sinden pakete girecek `vulu-pack.json`. Kaynak paketleri yalnız `with_resource_packs` ise (klasör
+/// paylaşılıyorsa); tuş atamaları her zaman. Yazacak bir şey yoksa `None`.
+pub fn export(instance_dir: &Path, with_resource_packs: bool) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(instance_dir.join("options.txt")).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let option = |key: &str| -> Option<Vec<String>> {
+        let prefix = format!("{key}:");
+        let line = text.lines().find(|l| l.starts_with(&prefix))?;
+        serde_json::from_str(&line[prefix.len()..]).ok()
+    };
+    let mut out = serde_json::Map::new();
+    if with_resource_packs && let Some(packs) = option(KEY).filter(|p| !p.is_empty()) {
+        out.insert(KEY.into(), packs.into());
+        if let Some(inc) = option(INCOMPATIBLE_KEY) {
+            out.insert(INCOMPATIBLE_KEY.into(), inc.into());
+        }
+    }
+    // Dosyadaki sıra korunur (aynı eylem iki kez varsa ilk yerinde, son değeriyle: C# Dictionary gibi)
+    let mut keys = serde_json::Map::new();
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("key_") else { continue };
+        let Some(colon) = line.rfind(':') else { continue };
+        if colon <= 4 {
+            continue;
+        }
+        keys.insert(rest[..colon - 4].to_string(), line[colon + 1..].into());
+    }
+    if !keys.is_empty() {
+        out.insert("keys".into(), keys.into());
+    }
+    if out.is_empty() {
+        return None;
+    }
+    serde_json::to_vec(&out).ok()
+}
+
 /// Seçenekleri `instance_dir/options.txt`'ye işler. Bozuk JSON sessizce yok sayılır (C# gibi).
 pub fn apply(instance_dir: &Path, json: &[u8]) -> std::io::Result<()> {
     let Some(data) = Data::parse(json) else { return Ok(()) };
@@ -169,6 +206,42 @@ mod tests {
 
     fn opts(dir: &Path) -> String {
         std::fs::read_to_string(dir.join("options.txt")).unwrap()
+    }
+
+    #[test]
+    fn export_reads_packs_and_ordered_keys_and_round_trips() {
+        let src = tempfile::tempdir().unwrap();
+        std::fs::write(
+            src.path().join("options.txt"),
+            "fov:0.5\nresourcePacks:[\"vanilla\",\"file/a.zip\"]\nincompatibleResourcePacks:[\"file/a.zip\"]\n\
+             key_key.jump:key.keyboard.space\nkey_key.attack:key.mouse.left\nkey_key.jump:key.keyboard.j\n",
+        )
+        .unwrap();
+        let json = export(src.path(), true).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(v["resourcePacks"], serde_json::json!(["vanilla", "file/a.zip"]));
+        assert_eq!(v["incompatibleResourcePacks"], serde_json::json!(["file/a.zip"]));
+        let keys: Vec<_> = v["keys"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string())).collect();
+        assert_eq!(keys, [("key.jump".into(), "key.keyboard.j".into()), ("key.attack".into(), "key.mouse.left".into())]);
+        assert!(!String::from_utf8_lossy(&json).contains("fov"));
+
+        // Paylaşılmayan kaynak paketleri girmez; yalnız tuşlar
+        let v: serde_json::Value = serde_json::from_slice(&export(src.path(), false).unwrap()).unwrap();
+        assert!(v.get("resourcePacks").is_none() && v["keys"].is_object());
+
+        // Kuranda uygulanınca aynı satırlar
+        let dst = tempfile::tempdir().unwrap();
+        apply(dst.path(), &json).unwrap();
+        let o = opts(dst.path());
+        assert!(o.contains("resourcePacks:[\"vanilla\",\"file/a.zip\"]") && o.contains("key_key.jump:key.keyboard.j"), "{o}");
+    }
+
+    #[test]
+    fn export_without_options_or_content_is_none() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(export(d.path(), true).is_none());
+        std::fs::write(d.path().join("options.txt"), "fov:0.5\nresourcePacks:[]\n").unwrap();
+        assert!(export(d.path(), true).is_none());
     }
 
     #[test]
