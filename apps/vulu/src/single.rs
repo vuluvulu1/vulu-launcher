@@ -1,8 +1,9 @@
 //! Tek kopya: veri kökündeki `vulu.lock` kilidini tutan ilk kopya yerel bir bağlantı noktası dinler; ikinci kopya
-//! oraya "show" gönderip çıkar. Süreç ölünce işletim sistemi kilidi bırakır (bayat kilit kendiliğinden geçer).
+//! oraya isteğini (göster / `--play` / `--join`) gönderip çıkar. Süreç ölünce işletim sistemi kilidi bırakır
+//! (bayat kilit kendiliğinden geçer).
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::Path;
 use std::time::Duration;
@@ -17,9 +18,63 @@ pub enum Instance {
     Second,
 }
 
-/// Kilit alınamazsa (ikinci kopya) çalışana "show" gönderilir. Kilit dosyası açılamazsa (disk hatası) tek kopya
+/// Kısayolun ya da komut satırının istediği iş.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Show,
+    /// `--play <instance klasörü>`
+    Play(String),
+    /// `--join <adres> [--pack <id>] [--mc <sürüm>]`
+    Join { address: String, pack: Option<String>, mc: Option<String> },
+}
+
+impl Action {
+    pub fn from_args(args: &[String]) -> Action {
+        let val = |flag: &str| {
+            args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).filter(|v| !v.starts_with("--") && !v.trim().is_empty()).cloned()
+        };
+        if let Some(f) = val("--play") {
+            return Action::Play(f);
+        }
+        if let Some(address) = val("--join") {
+            return Action::Join { address, pack: val("--pack"), mc: val("--mc") };
+        }
+        Action::Show
+    }
+
+    /// Tek satır: alanlar sekmeyle ayrılır (sekme ve satır sonu atılır).
+    fn encode(&self) -> String {
+        let clean = |s: &str| s.replace(['\t', '\n', '\r'], "");
+        match self {
+            Action::Show => "show".into(),
+            Action::Play(f) => format!("play\t{}", clean(f)),
+            Action::Join { address, pack, mc } => format!(
+                "join\t{}\t{}\t{}",
+                clean(address),
+                clean(pack.as_deref().unwrap_or("")),
+                clean(mc.as_deref().unwrap_or(""))
+            ),
+        }
+    }
+
+    fn decode(line: &str) -> Option<Action> {
+        let mut p = line.trim_end_matches(['\r', '\n']).split('\t');
+        let opt = |s: Option<&str>| s.filter(|v| !v.is_empty()).map(str::to_string);
+        match p.next()? {
+            "show" => Some(Action::Show),
+            "play" => opt(p.next()).map(Action::Play),
+            "join" => {
+                let address = opt(p.next())?;
+                Some(Action::Join { address, pack: opt(p.next()), mc: opt(p.next()) })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Kilit alınamazsa (ikinci kopya) çalışana `ask` gönderilir. Kilit dosyası açılamazsa (disk hatası) tek kopya
 /// denetimi olmadan sürülür: launcher'ın açılmaması daha kötü.
-pub fn acquire(data: &Path, on_show: impl Fn() + Send + 'static) -> Instance {
+pub fn acquire(data: &Path, ask: &Action, on_msg: impl Fn(Action) + Send + 'static) -> Instance {
     let _ = std::fs::create_dir_all(data);
     let port_file = data.join("vulu.port");
     let lock = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(data.join("vulu.lock")) {
@@ -30,7 +85,7 @@ pub fn acquire(data: &Path, on_show: impl Fn() + Send + 'static) -> Instance {
         }
     };
     if lock.try_lock().is_err() {
-        signal(&port_file);
+        signal(&port_file, ask);
         return Instance::Second;
     }
     match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) {
@@ -44,8 +99,11 @@ pub fn acquire(data: &Path, on_show: impl Fn() + Send + 'static) -> Instance {
                     for conn in listener.incoming().flatten() {
                         let _ = conn.set_read_timeout(Some(Duration::from_secs(2)));
                         let mut line = String::new();
-                        if BufReader::new(conn).read_line(&mut line).is_ok() && line.trim() == "show" {
-                            on_show();
+                        // en çok 4 KB okunur
+                        if BufReader::new(conn).take(4096).read_line(&mut line).is_ok()
+                            && let Some(a) = Action::decode(&line)
+                        {
+                            on_msg(a);
                         }
                     }
                 })
@@ -65,10 +123,10 @@ pub fn another_running(data: &Path) -> bool {
     f.try_lock().is_err()
 }
 
-fn signal(port_file: &Path) {
+fn signal(port_file: &Path, ask: &Action) {
     let Some(port) = std::fs::read_to_string(port_file).ok().and_then(|s| s.trim().parse::<u16>().ok()) else { return };
     if let Ok(mut s) = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(2)) {
-        let _ = s.write_all(b"show\n");
+        let _ = s.write_all(format!("{}\n", ask.encode()).as_bytes());
     }
 }
 
@@ -89,11 +147,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let shown = Arc::new(AtomicUsize::new(0));
         let s = shown.clone();
-        let first = acquire(dir.path(), move || {
+        let first = acquire(dir.path(), &Action::Show, move |a| {
+            assert_eq!(a, Action::Join { address: "oyun.vulu:25565".into(), pack: Some("p1".into()), mc: None });
             s.fetch_add(1, Ordering::SeqCst);
         });
         assert!(matches!(first, Instance::First(_)));
-        let second = acquire(dir.path(), || panic!("ikinci kopya dinlememeli"));
+        let ask = Action::Join { address: "oyun.vulu:25565".into(), pack: Some("p1".into()), mc: None };
+        let second = acquire(dir.path(), &ask, |_| panic!("ikinci kopya dinlememeli"));
         assert!(matches!(second, Instance::Second));
         for _ in 0..50 {
             if shown.load(Ordering::SeqCst) == 1 {
@@ -104,7 +164,22 @@ mod tests {
         assert_eq!(shown.load(Ordering::SeqCst), 1);
         drop(first);
         // birincisi kapandı: yeni kopya yine birinci olur
-        assert!(matches!(acquire(dir.path(), || {}), Instance::First(_)));
+        assert!(matches!(acquire(dir.path(), &Action::Show, |_| {}), Instance::First(_)));
+    }
+
+    #[test]
+    fn actions_parse_and_roundtrip() {
+        let a = |v: &[&str]| Action::from_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&[]), Action::Show);
+        assert_eq!(a(&["--play", "Benim paket"]), Action::Play("Benim paket".into()));
+        assert_eq!(a(&["--play", "--join"]), Action::Show, "değer bayrak olamaz");
+        let j = a(&["--join", "oyun.vulu", "--mc", "1.21.1"]);
+        assert_eq!(j, Action::Join { address: "oyun.vulu".into(), pack: None, mc: Some("1.21.1".into()) });
+        for x in [Action::Show, Action::Play("a b".into()), j] {
+            assert_eq!(Action::decode(&x.encode()), Some(x));
+        }
+        assert_eq!(Action::decode("play\tx\ty"), Some(Action::Play("x".into())));
+        assert_eq!(Action::decode("rm -rf"), None);
     }
 
     #[test]
@@ -113,14 +188,14 @@ mod tests {
         // ölmüş bir kopyadan kalan dosyalar (kilit tutan yok)
         std::fs::write(dir.path().join("vulu.lock"), "").unwrap();
         std::fs::write(dir.path().join("vulu.port"), "1").unwrap();
-        assert!(matches!(acquire(dir.path(), || {}), Instance::First(_)));
+        assert!(matches!(acquire(dir.path(), &Action::Show, |_| {}), Instance::First(_)));
     }
 
     #[test]
     fn another_running_sees_held_lock() {
         let dir = tempfile::tempdir().unwrap();
         assert!(!another_running(dir.path()), "kilit yok");
-        let first = acquire(dir.path(), || {});
+        let first = acquire(dir.path(), &Action::Show, |_| {});
         assert!(another_running(dir.path()), "kilit tutuluyor");
         drop(first);
         assert!(!another_running(dir.path()), "bırakılınca yok");

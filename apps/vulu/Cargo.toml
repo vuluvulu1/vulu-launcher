@@ -26,6 +26,7 @@ slint = { version = "1.19", default-features = false, features = ["std", "compat
 tokio.workspace = true
 png = "0.18"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+discord-rich-presence = "1.1.0"
 
 [dev-dependencies]
 tempfile.workspace = true

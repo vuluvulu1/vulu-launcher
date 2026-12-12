@@ -25,8 +25,6 @@ msgstr "This section is coming soon."
 msgid "Bu paketin yeni bir sürümü var. Şimdi güncellemek ister misin?"
 msgstr "A new version of this pack is available. Update now?"
 
-msgid "CurseForge bu dosyaların launcher'dan indirilmesine izin vermiyor. Her birini tarayıcıda indirip belirtilen klasöre koy, sonra denetle."
-msgstr "CurseForge does not allow the launcher to download these files. Download each one in your browser, put it in the folder shown, then check."
 
 msgid "Değiştir"
 msgstr "Change"
@@ -190,8 +188,6 @@ msgstr "New password"
 msgid "Yeni şifre (tekrar)"
 msgstr "New password (again)"
 
-msgid "Yerine koydum, denetle"
-msgstr "I placed them, check"
 
 msgid "Yükseklik"
 msgstr "Height"
@@ -552,3 +548,12 @@ msgstr "Copied to clipboard ✓"
 
 msgid "Günlüğü paylaş"
 msgstr "Share log"
+
+msgid "Masaüstüne kısayol"
+msgstr "Desktop shortcut"
+
+msgid "CurseForge bu dosyaların launcher'dan indirilmesine izin vermiyor. Her birini tarayıcıda indir; launcher İndirilenler klasöründen alıp yerine koyar."
+msgstr "CurseForge doesn't allow these files to be downloaded by the launcher. Download each in your browser; the launcher picks them up from your Downloads folder and puts them in place."
+
+msgid "Şimdi denetle"
+msgstr "Check now"

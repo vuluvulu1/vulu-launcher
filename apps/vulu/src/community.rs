@@ -206,43 +206,61 @@ impl Home {
         Some(Cmd::SendChat { id, text: text.to_string() })
     }
 
-    /// Katıl: sunucunun paketiyle (kuruluysa); paketsiz sunucuda sunucunun Minecraft sürümüne uyan instance'la
-    /// (seçili uyuyorsa o), sürüm bilinmiyorsa seçiliyle oyunu sunucuya bağlanarak açar.
+    /// Katıl düğmesi.
     pub fn on_join(&mut self, i: usize) -> Option<Cmd> {
         let s = self.community.servers.get(i)?.clone();
         self.community.rev += 1;
         self.community.join_msg = None;
-        let (host, _) = vulu_net::ping::split_address(s.address.trim());
-        if !vulu_net::ping::valid_host(&host) {
-            self.community.join_msg = Some(t(Msg::JoinBadAddress).into());
-            return None;
-        }
-        let found = match &s.pack_id {
-            Some(pack) => self.instances.iter().position(|v| v.pack_id.as_deref() == Some(pack.as_str())).ok_or(Msg::JoinNeedPack),
-            None if self.instances.is_empty() => Err(Msg::JoinNoInstance),
-            None if s.mc_version.is_empty() || self.instances.get(self.selected).is_some_and(|v| v.mc == s.mc_version) => Ok(self.selected),
-            None => self.instances.iter().position(|v| v.mc == s.mc_version).ok_or(Msg::JoinNoVersion),
-        };
-        let idx = match found {
-            Ok(idx) => idx,
+        match self.join_with(&s.address, s.pack_id.as_deref(), &s.mc_version) {
+            Ok(cmd) => cmd,
             Err(m) => {
-                self.community.join_msg = Some(t(m).replace("{}", &s.mc_version));
-                return None;
+                self.community.join_msg = Some(m);
+                None
             }
+        }
+    }
+
+    /// Sunucuya katıl: paketi varsa o paketin instance'ıyla (kuruluysa); paketsiz sunucuda Minecraft sürümüne uyan
+    /// instance'la (seçili uyuyorsa o), sürüm bilinmiyorsa seçiliyle oyunu sunucuya bağlanarak açar.
+    /// Hata metni kullanıcıya gösterilir.
+    pub(crate) fn join_with(&mut self, address: &str, pack: Option<&str>, mc: &str) -> Result<Option<Cmd>, String> {
+        let address = address.trim();
+        let (host, _) = vulu_net::ping::split_address(address);
+        if !vulu_net::ping::valid_host(&host) {
+            return Err(t(Msg::JoinBadAddress).into());
+        }
+        let found = match pack {
+            Some(pack) => self.instances.iter().position(|v| v.pack_id.as_deref() == Some(pack)).ok_or(Msg::JoinNeedPack),
+            None if self.instances.is_empty() => Err(Msg::JoinNoInstance),
+            None if mc.is_empty() || self.instances.get(self.selected).is_some_and(|v| v.mc == mc) => Ok(self.selected),
+            None => self.instances.iter().position(|v| v.mc == mc).ok_or(Msg::JoinNoVersion),
         };
+        let idx = found.map_err(|m| t(m).replace("{}", mc))?;
         if self.play_locked() {
-            self.community.join_msg = Some(t(Msg::JoinBusy).into());
-            return None;
+            return Err(t(Msg::JoinBusy).into());
         }
         let before = self.selected;
         self.select(idx);
-        self.join_server = Some(s.address.trim().to_string());
+        self.join_server = Some(address.to_string());
         let cmd = self.play_flow();
         if cmd.is_none() && !matches!(self.modal, Modal::UpdatePrompt | Modal::Manual) {
             self.join_server = None;
             self.select(before);
         }
-        cmd
+        Ok(cmd)
+    }
+
+    /// Sunucu kısayolu (masaüstüne, `--join`).
+    pub fn on_server_shortcut(&mut self, i: usize) -> Option<Cmd> {
+        let s = self.community.servers.get(i)?;
+        let mut args = vec!["--join".to_string(), s.address.trim().to_string()];
+        if let Some(p) = &s.pack_id {
+            args.extend(["--pack".to_string(), p.clone()]);
+        }
+        if !s.mc_version.is_empty() {
+            args.extend(["--mc".to_string(), s.mc_version.clone()]);
+        }
+        Some(Cmd::Shortcut { name: s.name.clone(), args, icon_of: None })
     }
 
     pub(crate) fn apply_community(&mut self, u: CommunityUpdate) {
@@ -647,5 +665,25 @@ mod tests {
         h.apply_community(CommunityUpdate::People(Ok((vec![Presence::default()], Friends::default()))));
         h.apply(Update::NeedLogin(None));
         assert!(h.community.people.is_empty());
+    }
+
+    #[test]
+    fn shortcut_actions_wait_for_login_then_run() {
+        use crate::single::Action;
+        let mut h = Home { pending_action: Some(Action::Join { address: "oyun.vulu".into(), pack: Some("p1".into()), mc: None }), ..Default::default() };
+        assert!(h.take_action().is_none() && h.pending_action.is_some(), "giriş ve liste beklenir");
+        h.apply(Update::LoggedIn { user: "ben".into(), online: true, can_offline: false });
+        h.apply(Update::Instances(vec![
+            InstanceView { folder: "kendi".into(), name: "Kendi".into(), ..Default::default() },
+            InstanceView { folder: "smp".into(), name: "vulu SMP".into(), pack_id: Some("p1".into()), shared_pack: true, ..Default::default() },
+        ]));
+        assert!(matches!(h.take_action(), Some(Cmd::Play { ref folder, server: Some(ref s), .. }) if folder == "smp" && s == "oyun.vulu"));
+        let mut h = home();
+        h.pending_action = Some(Action::Play("yok".into()));
+        assert!(h.take_action().is_none());
+        assert!(h.notice.as_deref().unwrap().contains("yok"));
+        h.pending_action = Some(Action::Play("kendi".into()));
+        assert!(matches!(h.take_action(), Some(Cmd::Play { ref folder, server: None, .. }) if folder == "kendi"));
+        assert!(matches!(h.on_instance_shortcut(), Some(Cmd::Shortcut { ref args, .. }) if args == &["--play", "kendi"]));
     }
 }

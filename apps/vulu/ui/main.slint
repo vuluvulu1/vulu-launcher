@@ -127,6 +127,7 @@ export component MainWindow inherits Window {
     in property <bool> s-tray;
     in property <bool> s-beta;
     in property <string> s-presence: "full";
+    in property <bool> s-discord: true;
     // güncelleme şeridi (tür: 0 yok, 1 hazır, 2 oyun kapanınca, 3 iniyor, 4 başarısız, 5 bildirim)
     in property <int> banner-kind;
     in property <string> banner-text;
@@ -141,6 +142,7 @@ export component MainWindow inherits Window {
     callback dismiss-banner();
     callback set-beta(bool);
     callback set-presence(string);
+    callback set-discord(bool);
     callback set-default-ram(int);
     callback set-java-custom(bool);
     callback pick-java();
@@ -178,6 +180,10 @@ export component MainWindow inherits Window {
     in property <int> share-state;
     in property <string> share-text;
     callback share-log-ask();
+    in property <bool> care-can-share;
+    callback care-share();
+    callback instance-shortcut();
+    callback server-shortcut(int);
     callback share-log(bool);
     in property <string> verify-msg;
     in property <bool> verify-ok;
@@ -312,6 +318,7 @@ export component MainWindow inherits Window {
             open-versions => { root.open-modal(10); }
             update-now => { root.update-choice(true); }
             open-folder => { root.open-folder(); }
+            shortcut => { root.instance-shortcut(); }
             open-backups => { root.open-modal(9); }
             set-ram(gb) => { root.set-ram(gb); }
             delete => { root.delete-instance(); }
@@ -322,7 +329,7 @@ export component MainWindow inherits Window {
     Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 600px; card-height: 420px; close => { root.close-modal(); }
         SettingsBody {
             ram: root.s-ram; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
-            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; beta: root.s-beta; presence: root.s-presence;
+            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord;
             version: root.version; check-text: root.check-text; check-error: root.check-error;
             check-update => { root.check-update(); }
             set-ram(gb) => { root.set-default-ram(gb); }
@@ -334,6 +341,7 @@ export component MainWindow inherits Window {
             set-tray(t) => { root.set-tray(t); }
             set-beta(b) => { root.set-beta(b); }
             set-presence(p) => { root.set-presence(p); }
+            set-discord(d) => { root.set-discord(d); }
             open-url(u) => { root.open-url(u); }
         } }
     Modal { open: root.modal == 4; title: @tr("Hesap"); card-width: 600px; card-height: 372px; close => { root.close-modal(); }
@@ -359,7 +367,8 @@ export component MainWindow inherits Window {
         CareBody {
             vertical-stretch: 1;
             heading: root.care-heading; rows: root.care-rows; msg: root.care-msg; msg-ok: root.care-msg-ok; busy: root.care-busy;
-            primary-text: root.care-primary;
+            primary-text: root.care-primary; can-share: root.care-can-share;
+            share => { root.care-share(); }
             install(i) => { root.care-install(i); }
             primary => { root.care-primary-clicked(); }
             close => { root.close-modal(); }
@@ -375,6 +384,7 @@ export component MainWindow inherits Window {
             v: root.servers; draft <=> root.chat-draft;
             select(i) => { root.select-server(i); }
             join(i) => { root.join-server(i); }
+            shortcut(i) => { root.server-shortcut(i); }
             refresh => { root.servers-refresh(); }
             send(t) => { root.chat-send(t); }
             older => { root.chat-older(); }

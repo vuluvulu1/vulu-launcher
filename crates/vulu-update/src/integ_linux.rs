@@ -58,7 +58,7 @@ impl LinuxIntegration {
 }
 
 /// `xdg-user-dir DESKTOP` çıktısı, klasör varsa.
-fn xdg_desktop_dir() -> Option<PathBuf> {
+pub fn xdg_desktop_dir() -> Option<PathBuf> {
     let out = std::process::Command::new("xdg-user-dir").arg("DESKTOP").output().ok()?;
     if !out.status.success() {
         return None;

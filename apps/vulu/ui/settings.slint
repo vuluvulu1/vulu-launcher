@@ -22,6 +22,7 @@ export component SettingsBody inherits VerticalLayout {
     in property <bool> beta;
     /// "full", "online", "hidden"
     in property <string> presence: "full";
+    in property <bool> discord: true;
     in property <string> version;
     in property <string> check-text;
     in property <bool> check-error;
@@ -35,6 +36,7 @@ export component SettingsBody inherits VerticalLayout {
     callback set-tray(bool);
     callback set-beta(bool);
     callback set-presence(string);
+    callback set-discord(bool);
     callback open-url(string);
     spacing: 2px;
 
@@ -80,6 +82,7 @@ export component SettingsBody inherits VerticalLayout {
         Chip { text: @tr("Ne oynadığım görünsün"); on: root.presence == "full"; clicked => { root.set-presence("full"); } }
         Chip { text: @tr("Yalnız çevrimiçi"); on: root.presence == "online"; clicked => { root.set-presence("online"); } }
         Chip { text: @tr("Gizli"); on: root.presence == "hidden"; clicked => { root.set-presence("hidden"); } }
+        Chip { text: "Discord"; on: root.discord; clicked => { root.set-discord(!root.discord); } }
         Rectangle { }
     }
     Row {

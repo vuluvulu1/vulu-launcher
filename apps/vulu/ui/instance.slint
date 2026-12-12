@@ -5,6 +5,8 @@ export struct ManualRow {
     title: string,
     url: string,
     file: string,
+    /// İndirilenler taramasının durumu
+    status: string,
 }
 
 component Row inherits HorizontalLayout {
@@ -26,6 +28,7 @@ export component InstanceBody inherits VerticalLayout {
     callback open-versions();
     callback update-now();
     callback open-folder();
+    callback shortcut();
     callback open-backups();
     callback set-ram(int);
     callback delete();
@@ -53,7 +56,12 @@ export component InstanceBody inherits VerticalLayout {
         if !root.job-active: Rectangle { }
     }
     if root.verify-msg != "": Text { text: root.verify-msg; color: root.verify-ok ? Theme.ok : Theme.danger; font-size: 11px; wrap: word-wrap; }
-    Row { label: @tr("Klasör"); GhostButton { text: @tr("Klasörü aç"); clicked => { root.open-folder(); } } Rectangle { } }
+    Row {
+        label: @tr("Klasör");
+        GhostButton { text: @tr("Klasörü aç"); clicked => { root.open-folder(); } }
+        GhostButton { text: @tr("Masaüstüne kısayol"); clicked => { root.shortcut(); } }
+        Rectangle { }
+    }
     Row {
         label: "RAM";
         Chip { text: @tr("Ayarlardaki"); on: root.ram == 0; clicked => { root.set-ram(0); } }
@@ -77,7 +85,7 @@ export component ManualBody inherits VerticalLayout {
     callback recheck();
     spacing: 8px;
     Text {
-        text: @tr("CurseForge bu dosyaların launcher'dan indirilmesine izin vermiyor. Her birini tarayıcıda indirip belirtilen klasöre koy, sonra denetle.");
+        text: @tr("CurseForge bu dosyaların launcher'dan indirilmesine izin vermiyor. Her birini tarayıcıda indir; launcher İndirilenler klasöründen alıp yerine koyar.");
         color: Theme.muted; font-size: 12px; wrap: word-wrap;
     }
     Flickable {
@@ -85,11 +93,12 @@ export component ManualBody inherits VerticalLayout {
         rows := VerticalLayout {
             spacing: 4px;
             for f in root.files: HorizontalLayout {
-                height: 34px; spacing: 8px;
+                height: 46px; spacing: 8px;
                 VerticalLayout {
                     alignment: center;
                     Text { text: f.title; color: Theme.ink; font-size: 13px; overflow: elide; }
                     Text { text: f.file; color: Theme.muted; font-size: 10px; overflow: elide; }
+                    Text { text: f.status; color: Theme.muted; font-size: 10px; overflow: elide; }
                 }
                 GhostButton { text: @tr("Tarayıcıda aç"); clicked => { root.open-url(f.url); } }
             }
@@ -98,7 +107,7 @@ export component ManualBody inherits VerticalLayout {
     HorizontalLayout {
         spacing: 8px; alignment: end;
         GhostButton { text: @tr("Klasörü aç"); clicked => { root.open-folder(); } }
-        PrimaryButton { width: 190px; text: @tr("Yerine koydum, denetle"); clicked => { root.recheck(); } }
+        PrimaryButton { width: 190px; text: @tr("Şimdi denetle"); clicked => { root.recheck(); } }
     }
 }
 

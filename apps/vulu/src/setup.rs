@@ -239,7 +239,7 @@ pub fn run_uninstall(exe: &Path, paths: &Paths) -> anyhow::Result<()> {
             if guard.borrow().is_some() {
                 return;
             }
-            if let single::Instance::First(g) = single::acquire(&data, || {}) {
+            if let single::Instance::First(g) = single::acquire(&data, &single::Action::Show, |_| {}) {
                 *guard.borrow_mut() = Some(g);
             }
             if let Some(ui) = w.upgrade() {

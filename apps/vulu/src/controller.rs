@@ -106,6 +106,8 @@ pub enum Cmd {
     SendChat { id: String, text: String },
     /// Instance'ın latest.log'unu mclo.gs'ye yükle (kullanıcı onayladı).
     ShareLog(String),
+    /// Masaüstüne kısayol; `icon_of`: simgesi alınacak instance.
+    Shortcut { name: String, args: Vec<String>, icon_of: Option<String> },
 }
 
 /// Kendini güncelleme bağlamı; yalnız kurulu (Portable olmayan) çalışmada vardır.
@@ -217,12 +219,14 @@ struct Worker {
     presence_lock: tokio::sync::Mutex<()>,
     /// Launcher kapanıyor: artık durum bildirilmez.
     closing: std::sync::atomic::AtomicBool,
+    /// Elle indirilen CurseForge dosyalarının arandığı İndirilenler klasörü.
+    downloads: Option<std::path::PathBuf>,
 }
 
 /// Durum bildirimi aralığı (sunucu 2 dk ses gelmeyeni çevrimdışı sayar).
 const PRESENCE_EVERY: std::time::Duration = std::time::Duration::from_secs(45);
 /// Tek bir durum isteğinin süresi (kilit uzun tutulmasın).
-const PRESENCE_REQ: std::time::Duration = std::time::Duration::from_secs(8);
+const PRESENCE_REQ: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// İşçiyi başlatır; açılışta kayıtlı oturumla şifresiz giriş dener.
 pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink, updater: Option<Updater>) -> anyhow::Result<(mpsc::UnboundedSender<Cmd>, Shutdown)> {
@@ -306,6 +310,8 @@ impl Worker {
             presence_wake: tokio::sync::Notify::new(),
             presence_lock: tokio::sync::Mutex::new(()),
             closing: std::sync::atomic::AtomicBool::new(false),
+            // testler gerçek İndirilenler'e dokunmaz
+            downloads: if cfg!(test) { None } else { vulu_core::manual::downloads_dir() },
         })
     }
 
@@ -482,16 +488,34 @@ impl Worker {
             Cmd::OpenFolder(folder) => open_url(&self.store().path_of(&folder).display().to_string()),
             Cmd::OpenUrl(url) => open_url(&url),
             Cmd::RecheckManual(folder) => {
+                // İndirilenler'de bulunan doğru dosyalar yerine konur; instance'a elle konanlar da sayılır
                 let store = self.store();
-                if let Ok(mut meta) = store.get(&folder) {
-                    let dir = store.path_of(&folder);
-                    let before = meta.pending_manual.len();
-                    meta.pending_manual.retain(|m| !pack_apply::manual_in_place(&dir, m));
-                    if meta.pending_manual.len() != before {
-                        let _ = store.save(&meta);
+                let sources: Vec<std::path::PathBuf> = self.downloads.clone().into_iter().collect();
+                let r = tokio::task::spawn_blocking(move || vulu_core::manual::place(&store, &folder, &sources)).await;
+                let rows = match r {
+                    Ok(Ok(rows)) => rows,
+                    Ok(Err(e)) => {
+                        tracing::warn!("elle indirilen dosyalar: {e}");
+                        Vec::new()
                     }
+                    Err(_) => Vec::new(),
+                };
+                let placed = rows.iter().any(|(_, s)| *s == vulu_core::manual::ManualStatus::Placed);
+                let status = rows
+                    .into_iter()
+                    .map(|(m, s)| {
+                        let text = match s {
+                            vulu_core::manual::ManualStatus::Waiting => t(Msg::ManualWaiting).to_string(),
+                            vulu_core::manual::ManualStatus::Placed => t(Msg::ManualPlaced).to_string(),
+                            vulu_core::manual::ManualStatus::Problem(p) => p,
+                        };
+                        (format!("{}/{}", m.folder, m.file_name), text)
+                    })
+                    .collect();
+                self.send(Update::ManualStatus(status));
+                if placed {
+                    self.refresh_instances().await;
                 }
-                self.refresh_instances().await;
             }
             Cmd::SaveSettings(form) => {
                 let _f = self.files.lock().unwrap();
@@ -512,6 +536,7 @@ impl Worker {
                     tracing::error!("ayarlar kaydedilemedi: {e}");
                 }
                 self.presence_wake.notify_one();
+                crate::discord::send(crate::discord::DMsg::Enabled(s.discord_enabled()));
                 if channel_changed {
                     // yenisi arka planda aranır; kayıttan sonra, yoksa eski kanal okunurdu
                     let w = self.clone();
@@ -577,6 +602,13 @@ impl Worker {
                 }
             }
             Cmd::OpenLogs => open_url(&self.paths.logs().display().to_string()),
+            Cmd::Shortcut { name, args, icon_of } => {
+                let text = match self.make_shortcut(&name, &args, icon_of.as_deref()).await {
+                    Ok(p) => t(Msg::ShortcutMade).replace("{}", &p.display().to_string()),
+                    Err(e) => t(Msg::ShortcutFailed).replace("{}", &e),
+                };
+                self.send(Update::Notice(text));
+            }
             Cmd::ShareLog(folder) => {
                 let log = self.store().path_of(&folder).join("logs").join("latest.log");
                 let user = vulu_play::logshare::os_user();
@@ -1402,6 +1434,12 @@ impl Worker {
     }
 
     fn set_playing(&self, body: Option<PresenceBody>) {
+        crate::discord::send(crate::discord::DMsg::Playing(body.as_ref().map(|b| crate::discord::Playing {
+            instance: b.instance.clone().unwrap_or_default(),
+            mc: b.mc_version.clone().unwrap_or_default(),
+            loader: b.loader.clone().unwrap_or_default(),
+            on_server: b.server.is_some(),
+        })));
         *self.playing_now.lock().unwrap() = body;
         self.presence_wake.notify_one();
     }
@@ -1449,6 +1487,26 @@ impl Worker {
                 _ = tokio::time::sleep(PRESENCE_EVERY) => {}
             }
         }
+    }
+
+    /// Kısayolu masaüstüne yazar; simge paket görselinden (indirilebilir ve uygunsa).
+    async fn make_shortcut(&self, name: &str, args: &[String], icon_of: Option<&str>) -> Result<std::path::PathBuf, String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let dir = vulu_update::shortcut::desktop_dir().ok_or_else(|| "masaüstü klasörü bulunamadı".to_string())?;
+        let url = icon_of.and_then(|f| self.store().try_load(f)).and_then(|m| m.icon_url);
+        let icon = match url {
+            Some(u) if u.starts_with("https://") => {
+                match tokio::time::timeout(std::time::Duration::from_secs(10), self.net.send(vulu_net::Request::get(&u))).await {
+                    Ok(Ok(r)) if r.status().is_success() => r.bytes().await.ok().filter(|b| b.len() <= 2 * 1024 * 1024),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let icons = self.paths.data.join("shortcuts");
+        let sc = vulu_update::shortcut::Shortcut { name, args, icon_png: icon.as_deref() };
+        // birkaç küçük dosya: doğrudan yazılır
+        vulu_update::shortcut::create(&dir, &icons, &exe, &sc).map_err(|e| e.to_string())
     }
 
     /// Çıkış: kullanıcı önce düşer (döngü artık bildirmez), sonra silme gider; token logout'a kadar geçerli.

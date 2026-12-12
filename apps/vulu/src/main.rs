@@ -3,6 +3,7 @@
 
 mod community;
 mod controller;
+mod discord;
 mod logging;
 mod messages;
 mod modes;
@@ -43,9 +44,14 @@ thread_local! {
     /// Ana pencere gösterildi ve sağlık işareti bekliyor (temiz çıkışta da işaretlenir).
     static HEALTH_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DEV_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// İkinci kopyadan gelen işi (kısayol) çalışan kopyaya veren işlev.
+    static ACTION_SINK: RefCell<Option<ActionSink>> = const { RefCell::new(None) };
     static DEV_MODAL: std::cell::Cell<Option<i32>> =
         std::cell::Cell::new(std::env::var("VULU_DEV_MODAL").ok().and_then(|v| v.parse().ok()));
 }
+
+/// İkinci kopyadan gelen işi çalışan kopyaya veren işlev.
+type ActionSink = Box<dyn Fn(single::Action)>;
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -146,11 +152,19 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     // Tek kopya: ikinci kopya çalışana "göster" der ve çıkar
     let shown = Arc::new(std::sync::Mutex::new(None::<slint::Weak<MainWindow>>));
     let s2 = shown.clone();
-    let guard = match single::acquire(&paths.data, move || {
+    let first_action = single::Action::from_args(&std::env::args().skip(1).collect::<Vec<_>>());
+    let guard = match single::acquire(&paths.data, &first_action, move |a| {
         if let Some(w) = s2.lock().unwrap().clone() {
-            let _ = w.upgrade_in_event_loop(|ui| {
+            discord::send(discord::DMsg::Hidden(false));
+            let _ = w.upgrade_in_event_loop(move |ui| {
                 let _ = ui.show();
                 ui.window().request_redraw();
+                // kısayoldan gelen iş: çalışan kopyada yapılır
+                ACTION_SINK.with(|s| {
+                    if let Some(f) = s.borrow().as_ref() {
+                        f(a);
+                    }
+                });
             });
         }
     }) {
@@ -214,9 +228,11 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         let st = UiState::load(&paths.ui_state());
         let mut h = h.borrow_mut();
         h.saved = st.selected;
+        h.pending_action = Some(first_action.clone());
         h.seen_announcement = st.seen_announcement;
         h.settings = SettingsForm::from_settings(&Settings::load_or_default(&paths.settings()));
         apply_language(&h.settings.language);
+        discord::start(h.settings.discord);
         if let Some(v) = &updated_from {
             tracing::info!("güncellendi: önceki sürüm {v}");
             h.apply(Update::Updated(vulu_core::VERSION.into()));
@@ -271,6 +287,11 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 // bekleyen güncelleme: oyun ya da kurulum bitti
                 let deferred = h.borrow_mut().take_followup();
                 if let (Some(c), Some(tx)) = (deferred, tx.get()) {
+                    let _ = tx.send(c);
+                }
+                // kısayoldan gelen iş: giriş yapılıp liste gelince
+                let action = h.borrow_mut().take_action();
+                if let (Some(c), Some(tx)) = (action, tx.get()) {
                     let _ = tx.send(c);
                 }
                 // Geliştirme: VULU_DEV_MODAL=<n> → liste gelince o katmanı aç (görsel denetim)
@@ -626,6 +647,29 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ACTION_SINK.with(|s| {
+            *s.borrow_mut() = Some(Box::new(move |a| {
+                act(&|h| {
+                    h.pending_action = Some(a.clone());
+                    h.take_action()
+                })
+            }))
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_instance_shortcut(move || act(&|h| h.on_instance_shortcut()));
+    }
+    {
+        let act = act.clone();
+        ui.on_care_share(move || act(&|h| h.on_care_share()));
+    }
+    {
+        let act = act.clone();
+        ui.on_server_shortcut(move |i| act(&|h| h.on_server_shortcut(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
         ui.on_share_log_ask(move || {
             act(&|h| {
                 h.on_share_log_ask();
@@ -676,6 +720,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             if HOME.with(|h| matches!(h.borrow().modal, Modal::Community | Modal::Servers)) {
                 act(&|h| h.on_tick());
             }
+            // elle indirilecek dosyalar açıkken İndirilenler taranır
+            if HOME.with(|h| h.borrow().modal == Modal::Manual) {
+                act(&|h| h.on_manual_tick());
+            }
         });
     }
     // Ayarlar: her değişiklik bütün formu kaydeder
@@ -717,6 +765,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     {
         let act = act.clone();
         ui.on_set_presence(move |p| act(&|h| h.on_settings(|f| f.presence = p.to_string())));
+    }
+    {
+        let act = act.clone();
+        ui.on_set_discord(move |d| act(&|h| h.on_settings(|f| f.discord = d)));
     }
     {
         let act = act.clone();
@@ -790,6 +842,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                     if t.is_none() {
                         let w = weak.clone();
                         let on_show: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(move || {
+                            discord::send(discord::DMsg::Hidden(false));
                             let _ = w.upgrade_in_event_loop(|ui| {
                                 let _ = ui.show();
                             });
@@ -805,6 +858,9 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 });
             if tray::close_action(want, ok) == tray::CloseAction::Quit {
                 let _ = slint::quit_event_loop();
+            } else {
+                // tepside Discord'da görünmesin (oyun açıksa "oynuyor" kalır)
+                discord::send(discord::DMsg::Hidden(true));
             }
             slint::CloseRequestResponse::HideWindow
         });

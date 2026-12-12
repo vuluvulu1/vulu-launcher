@@ -15,6 +15,12 @@ pub fn display_icon(exe: &Path) -> String {
 #[cfg(windows)]
 pub use imp::WindowsIntegration;
 
+/// Masaüstü klasörü (bilinen klasör, olmazsa `%USERPROFILE%\Desktop`).
+#[cfg(windows)]
+pub fn desktop_dir() -> Option<std::path::PathBuf> {
+    imp::known_desktop().or_else(|| std::env::var_os("USERPROFILE").map(|u| std::path::PathBuf::from(u).join("Desktop")))
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{display_icon, uninstall_string};
@@ -52,7 +58,7 @@ mod imp {
     }
 
     /// `FOLDERID_Desktop` (OneDrive'a taşınmış masaüstünü de bulur).
-    fn known_desktop() -> Option<PathBuf> {
+    pub(super) fn known_desktop() -> Option<PathBuf> {
         use std::os::windows::ffi::OsStringExt;
         use windows_sys::Win32::System::Com::CoTaskMemFree;
         use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath};

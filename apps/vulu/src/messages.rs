@@ -145,6 +145,14 @@ pub enum Msg {
     ShareOffline,
     JoinBadAddress,
     JoinNoVersion,
+    DiscordMenu,
+    DiscordOnServer,
+    DiscordDownload,
+    ShortcutMade,
+    ShortcutFailed,
+    ShortcutNoInstance,
+    ManualWaiting,
+    ManualPlaced,
 }
 
 #[cfg(test)]
@@ -260,6 +268,14 @@ pub const ALL: &[Msg] = &[
     Msg::ShareOffline,
     Msg::JoinBadAddress,
     Msg::JoinNoVersion,
+    Msg::DiscordMenu,
+    Msg::DiscordOnServer,
+    Msg::DiscordDownload,
+    Msg::ShortcutMade,
+    Msg::ShortcutFailed,
+    Msg::ShortcutNoInstance,
+    Msg::ManualWaiting,
+    Msg::ManualPlaced,
 ];
 
 pub fn text(key: Msg, lang: Lang) -> &'static str {
@@ -420,6 +436,14 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         Msg::ChatLeft => ("{} oyundan çıktı", "{} left the game"),
         Msg::JoinBadAddress => ("Sunucu adresi geçersiz.", "The server address is invalid."),
         Msg::JoinNoVersion => ("Bu sunucu Minecraft {} istiyor; bu sürümde bir instance yok.", "This server needs Minecraft {}; you have no instance on that version."),
+        Msg::DiscordMenu => ("Menüde", "In the menu"),
+        Msg::DiscordOnServer => ("Bir sunucuda", "On a server"),
+        Msg::DiscordDownload => ("vulu Launcher'ı indir", "Download vulu Launcher"),
+        Msg::ShortcutMade => ("Kısayol masaüstüne kondu: {}", "Shortcut placed on the desktop: {}"),
+        Msg::ShortcutFailed => ("Kısayol oluşturulamadı: {}", "Couldn't create the shortcut: {}"),
+        Msg::ShortcutNoInstance => ("Kısayoldaki instance bulunamadı: {}", "The shortcut's instance wasn't found: {}"),
+        Msg::ManualWaiting => ("İndirilenler klasöründe bekleniyor…", "Waiting in the Downloads folder…"),
+        Msg::ManualPlaced => ("Yerine kondu ✓", "Placed ✓"),
         Msg::ShareOffline => ("Çevrimdışıyken günlük paylaşılamaz.", "Logs can't be shared while offline."),
         Msg::PickModpack => ("CurseForge modpack zip'i seç", "Choose a CurseForge modpack zip"),
         Msg::IssueNotAbsolute => ("Tam bir klasör yolu yaz (ör. /home/ali/vulu)", "Enter a full folder path (e.g. /home/ali/vulu)"),

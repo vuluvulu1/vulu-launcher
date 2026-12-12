@@ -269,7 +269,12 @@ pub fn render(ui: &MainWindow, h: &Home) {
         .map(|c| {
             c.pending_manual
                 .iter()
-                .map(|m| ManualRow { title: m.title.clone().into(), url: m.url.clone().into(), file: m.file.clone().into() })
+                .map(|m| ManualRow {
+                    title: m.title.clone().into(),
+                    url: m.url.clone().into(),
+                    file: m.file.clone().into(),
+                    status: h.manual_status_of(&m.file).into(),
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -282,6 +287,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
         crate::state::CareMode::Missing => (t(Msg::MissingHeading), t(Msg::MissingPlayAnyway)),
     };
     ui.set_care_busy(h.care.busy);
+    ui.set_care_can_share(h.care.mode == crate::state::CareMode::Crash);
     let (verify_ok, verify_msg) = h.verify_msg.clone().unwrap_or_default();
     ui.set_verify_msg(verify_msg.into());
     ui.set_verify_ok(verify_ok);
@@ -329,6 +335,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_s_tray(f.tray);
     ui.set_s_beta(f.beta);
     ui.set_s_presence(f.presence.clone().into());
+    ui.set_s_discord(f.discord);
     let (bk, bt, bp) = banner_view(h);
     ui.set_banner_kind(bk);
     ui.set_banner_text(bt.into());

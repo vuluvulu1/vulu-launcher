@@ -18,6 +18,9 @@ export component CareBody inherits VerticalLayout {
     in property <bool> busy;
     in property <string> primary-text;
     in property <bool> primary-enabled: true;
+    /// çökmede "Günlüğü paylaş"
+    in property <bool> can-share;
+    callback share();
     callback install(int);
     callback primary();
     callback close();
@@ -46,6 +49,7 @@ export component CareBody inherits VerticalLayout {
     if root.msg != "": Text { text: root.msg; color: root.msg-ok ? Theme.ok : Theme.danger; font-size: 12px; wrap: word-wrap; }
     HorizontalLayout {
         spacing: 8px; alignment: end;
+        if root.can-share: GhostButton { text: @tr("Günlüğü paylaş"); clicked => { root.share(); } }
         GhostButton { text: @tr("Kapat"); clicked => { root.close(); } }
         PrimaryButton { width: 160px; text: root.primary-text; enabled: root.primary-enabled && !root.busy; clicked => { root.primary(); } }
     }

@@ -578,6 +578,10 @@ pub enum Update {
     Community(crate::community::CommunityUpdate),
     /// Günlük paylaşımı: bağlantı ya da hata metni.
     LogShared(Result<String, String>),
+    /// Bildirim şeridinde gösterilecek metin.
+    Notice(String),
+    /// İndirilenler taraması bitti: satır başına durum ("mods/x.jar", metin).
+    ManualStatus(Vec<(String, String)>),
 }
 
 /// Oyun çıktısının son satırları.
@@ -666,6 +670,13 @@ pub struct Home {
     /// Katıl'dan gelen oyna akışı: oyun açılınca bağlanılacak sunucu (güncelleme sorusu arada kalabilir).
     pub join_server: Option<String>,
     pub log_share: LogShare,
+    /// Kısayoldan / ikinci kopyadan gelen iş (giriş yapılıp liste gelince yapılır).
+    pub pending_action: Option<crate::single::Action>,
+    /// Instance listesi en az bir kez geldi.
+    pub instances_loaded: bool,
+    /// Elle indirilecek dosyaların son tarama durumu: ("mods/x.jar", metin).
+    pub manual_status: Vec<(String, String)>,
+    pub manual_scanning: bool,
 }
 
 /// Konsoldaki "Günlüğü paylaş" akışı.
@@ -730,6 +741,10 @@ impl Default for Home {
             community: Default::default(),
             join_server: None,
             log_share: LogShare::Idle,
+            pending_action: None,
+            instances_loaded: false,
+            manual_status: Vec::new(),
+            manual_scanning: false,
         }
     }
 }
@@ -891,9 +906,27 @@ impl Home {
         Some(Cmd::DeleteInstance(folder))
     }
 
-    /// "Yerine koydum, denetle".
+    /// "Yerine koydum, denetle" (ve liste açıkken 3 sn'de bir): İndirilenler'de ve instance'ta aranır.
     pub fn on_recheck(&mut self) -> Option<Cmd> {
-        self.current().map(|c| Cmd::RecheckManual(c.folder.clone()))
+        if self.manual_scanning {
+            return None;
+        }
+        let folder = self.current()?.folder.clone();
+        self.manual_scanning = true;
+        Some(Cmd::RecheckManual(folder))
+    }
+
+    /// Liste açıkken tarama turu.
+    pub fn on_manual_tick(&mut self) -> Option<Cmd> {
+        if self.modal != Modal::Manual {
+            return None;
+        }
+        self.on_recheck()
+    }
+
+    /// Satırın durumu ("mods/x.jar" için).
+    pub fn manual_status_of(&self, file: &str) -> &str {
+        self.manual_status.iter().find(|(f, _)| f == file).map_or("", |(_, s)| s.as_str())
     }
 
     /// Yedekle / geri yükle yapılabilir mi: oyun hazırlanırken ya da açıkken (yazılan dünyadan bozuk zip çıkar)
@@ -964,6 +997,47 @@ impl Home {
 
     pub fn on_open_backups_folder(&self) -> Option<Cmd> {
         self.current().map(|c| Cmd::OpenBackups { folder: c.folder.clone() })
+    }
+
+    /// Kısayoldan gelen iş: giriş yapılmış ve liste gelmişse şimdi, değilse sonra yapılır.
+    pub fn take_action(&mut self) -> Option<Cmd> {
+        if self.screen != Screen::Home || !self.instances_loaded {
+            return None;
+        }
+        let r = match self.pending_action.take()? {
+            crate::single::Action::Show => return None,
+            crate::single::Action::Play(folder) => match self.instances.iter().position(|v| v.folder == folder) {
+                None => Err(t(Msg::ShortcutNoInstance).replace("{}", &folder)),
+                Some(_) if self.play_locked() => Err(t(Msg::JoinBusy).into()),
+                Some(i) => {
+                    self.select(i);
+                    self.join_server = None;
+                    Ok(self.play_flow())
+                }
+            },
+            crate::single::Action::Join { address, pack, mc } => self.join_with(&address, pack.as_deref(), mc.as_deref().unwrap_or("")),
+        };
+        r.unwrap_or_else(|m| {
+            self.notice = Some(m);
+            None
+        })
+    }
+
+    /// Seçili instance'a masaüstü kısayolu (`--play`).
+    pub fn on_instance_shortcut(&mut self) -> Option<Cmd> {
+        let c = self.current()?;
+        Some(Cmd::Shortcut { name: c.name.clone(), args: vec!["--play".into(), c.folder.clone()], icon_of: Some(c.folder.clone()) })
+    }
+
+    /// Çökme kartında "Günlüğü paylaş": konsol açılır, onay orada sorulur.
+    pub fn on_care_share(&mut self) -> Option<Cmd> {
+        let folder = self.care.folder.clone();
+        if let Some(i) = self.instances.iter().position(|v| v.folder == folder) {
+            self.select(i);
+        }
+        let cmd = self.on_modal(Modal::Console);
+        self.on_share_log_ask();
+        cmd
     }
 
     /// "Günlüğü paylaş": önce onay.
@@ -1571,6 +1645,11 @@ impl Home {
     pub fn apply(&mut self, u: Update) {
         match u {
             Update::Community(c) => self.apply_community(c),
+            Update::Notice(n) => self.notice = Some(n),
+            Update::ManualStatus(rows) => {
+                self.manual_scanning = false;
+                self.manual_status = rows;
+            }
             Update::LogShared(r) => {
                 self.log_share = match r {
                     Ok(url) => LogShare::Done(url),
@@ -1635,6 +1714,7 @@ impl Home {
                 // seçili silindiyse komşusu
                 self.selected = found.unwrap_or_else(|| self.selected.min(list.len().saturating_sub(1)));
                 self.instances = list;
+                self.instances_loaded = true;
                 if self.modal == Modal::Manual && self.current().is_none_or(|c| c.pending_manual.is_empty()) {
                     self.modal = Modal::None;
                 }
@@ -2122,11 +2202,25 @@ mod tests {
     }
 
     #[test]
+    fn crash_card_share_opens_console_with_confirm() {
+        let mut h = home(&["a", "b"]);
+        h.care = CareState { mode: CareMode::Crash, folder: "b".into(), ..Default::default() };
+        h.modal = Modal::Care;
+        h.on_care_share();
+        assert_eq!((h.modal, h.log_share.clone(), h.current().unwrap().folder.as_str()), (Modal::Console, LogShare::Confirm, "b"));
+        assert!(matches!(h.on_share_log(true), Some(Cmd::ShareLog(ref f)) if f == "b"));
+    }
+
+    #[test]
     fn recheck_removes_found_files() {
         let mut h = home(&[]);
         h.apply(Update::Instances(vec![InstanceView { pending_manual: vec![manual("a"), manual("b")], ..inst("x") }]));
         h.on_play();
         assert!(matches!(h.on_recheck(), Some(Cmd::RecheckManual(ref f)) if f == "x"));
+        assert!(h.on_manual_tick().is_none(), "tarama sürerken yenisi başlamaz");
+        h.apply(Update::ManualStatus(vec![("mods/a.jar".into(), "Yerine kondu ✓".into()), ("mods/b.jar".into(), "boş".into())]));
+        assert_eq!(h.manual_status_of("mods/b.jar"), "boş");
+        assert!(matches!(h.on_manual_tick(), Some(Cmd::RecheckManual(_))), "liste açıkken tarama sürer");
         h.apply(Update::Instances(vec![InstanceView { pending_manual: vec![manual("b")], ..inst("x") }]));
         assert_eq!(h.modal, Modal::Manual, "biri eksik: katman açık kalır");
         h.apply(Update::Instances(vec![inst("x")]));

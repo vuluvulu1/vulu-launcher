@@ -110,6 +110,7 @@ export component ServersBody inherits VerticalLayout {
     in-out property <string> draft;
     callback select(int);
     callback join(int);
+    callback shortcut(int);
     callback refresh();
     callback send(string);
     callback older();
@@ -156,6 +157,10 @@ export component ServersBody inherits VerticalLayout {
                     vertical-alignment: center; overflow: elide;
                 }
                 PrimaryButton { text: @tr("Katıl"); enabled: root.v.can-join; width: 96px; clicked => { root.join(root.v.sel); } }
+            }
+            HorizontalLayout {
+                Link { text: @tr("Masaüstüne kısayol"); font-size: 11px; clicked => { root.shortcut(root.v.sel); } }
+                Rectangle { }
             }
             Text { text: root.v.detail; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
             if root.v.msg != "": Text { text: root.v.msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }

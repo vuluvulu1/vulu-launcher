@@ -8,6 +8,7 @@ pub mod integ_linux;
 pub mod integ_windows;
 pub mod place;
 pub mod selftest;
+pub mod shortcut;
 pub mod swap;
 pub mod verify;
 pub mod version;

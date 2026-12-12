@@ -7,6 +7,7 @@ pub mod crash;
 pub mod curseforge;
 pub mod fsutil;
 pub mod instances;
+pub mod manual;
 pub mod migrate;
 pub mod modscan;
 pub mod pack_apply;
