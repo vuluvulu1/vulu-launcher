@@ -129,7 +129,7 @@ impl Home {
         self.radio.run += 1;
         self.radio.playing = false;
         self.radio.starting = false;
-        Some(Cmd::RadioStop)
+        Some(Cmd::RadioStop(self.radio.run))
     }
 
     /// Sonraki (+1) / önceki (-1); liste başa/sona sarar.
@@ -145,10 +145,10 @@ impl Home {
         self.radio_play_at(i)
     }
 
-    /// Ses düzeyi (0–100); `save`: bırakınca ayarlara yazılır.
-    pub fn on_radio_volume(&mut self, v: f32, save: bool) -> Option<Cmd> {
+    /// Ses düzeyi (0–100); kısa bir beklemeden sonra ayarlara yazılır.
+    pub fn on_radio_volume(&mut self, v: f32) -> Option<Cmd> {
         self.radio.volume = v.round().clamp(0.0, 100.0) as u8;
-        Some(Cmd::RadioVolume { volume: self.radio.volume, save })
+        Some(Cmd::RadioVolume(self.radio.volume))
     }
 
     pub(crate) fn apply_radio(&mut self, u: RadioUpdate) -> Option<Cmd> {
@@ -267,8 +267,18 @@ pub fn render(ui: &MainWindow, h: &Home) {
     if h.modal == Modal::Radio {
         let r = &h.radio;
         let key = format!(
-            "{}|{}|{}|{:?}|{}|{}|{}|{:?}|{}|{}",
-            r.genre, r.stations.len(), r.loading, r.msg, r.search, r.playing, r.starting, r.current, r.volume, r.run
+            "{}|{}|{}|{:?}|{}|{}|{}|{:?}|{}|{}|{:?}",
+            r.genre,
+            r.stations.len(),
+            r.loading,
+            r.msg,
+            r.search,
+            r.playing,
+            r.starting,
+            r.current,
+            r.volume,
+            r.run,
+            crate::messages::lang()
         );
         if DRAWN.with(|d| d.borrow().as_deref() != Some(key.as_str())) {
             ui.set_radio(view(h));
@@ -308,7 +318,7 @@ mod tests {
         // eski çalışın olayı yok sayılır
         h.apply_radio(RadioUpdate::Player(Event::Failed(1, "eski".into())));
         assert!(h.radio.msg.is_none() && h.radio.starting);
-        assert!(matches!(h.on_radio_toggle(), Some(Cmd::RadioStop)));
+        assert!(matches!(h.on_radio_toggle(), Some(Cmd::RadioStop(3))));
         assert!(!h.radio.playing && !h.radio.starting);
         assert!(matches!(h.on_radio_step(-1), Some(Cmd::RadioPlay { ref station, .. }) if station.id == "b"));
     }

@@ -111,9 +111,10 @@ pub enum Cmd {
     RadioStations(String),
     /// Çal; tür ve istasyon hatırlanır.
     RadioPlay { run: u64, station: vulu_radio::stations::Station, genre: String },
-    RadioStop,
-    /// Ses düzeyi 0–100; `save`: ayarlara yazılır.
-    RadioVolume { volume: u8, save: bool },
+    /// Durdur; bu çalış numarasından eski çalma istekleri artık çalmaz.
+    RadioStop(u64),
+    /// Ses düzeyi 0–100 (hemen uygulanır, kısa beklemeyle kaydedilir).
+    RadioVolume(u8),
     /// Masaüstüne kısayol; `icon_of`: simgesi alınacak instance.
     Shortcut { name: String, args: Vec<String>, icon_of: Option<String> },
 }
@@ -233,6 +234,10 @@ struct Worker {
     radio: std::sync::OnceLock<vulu_radio::player::Player>,
     radio_dir: vulu_radio::stations::Directory,
     radio_songs: vulu_radio::songs::SongCache,
+    /// En son çal/durdur isteğinin numarası (eski indirmeler çalmasın).
+    radio_run: std::sync::atomic::AtomicU64,
+    /// Ses düzeyi kaydının sırası (yalnız sonuncusu yazılır).
+    volume_gen: std::sync::atomic::AtomicU64,
 }
 
 /// Durum bildirimi aralığı (sunucu 2 dk ses gelmeyeni çevrimdışı sayar).
@@ -328,6 +333,8 @@ impl Worker {
             radio: std::sync::OnceLock::new(),
             radio_dir: Default::default(),
             radio_songs: vulu_radio::songs::SongCache::new(radio_cache),
+            radio_run: Default::default(),
+            volume_gen: Default::default(),
         })
     }
 
@@ -472,6 +479,7 @@ impl Worker {
                 self.send(Update::Radio(RadioUpdate::Stations { genre, result }));
             }
             Cmd::RadioPlay { run, station, genre } => {
+                self.radio_run.fetch_max(run, std::sync::atomic::Ordering::SeqCst);
                 {
                     let _f = self.files.lock().unwrap();
                     let mut st = self.ui_state();
@@ -483,21 +491,31 @@ impl Worker {
                     Some(u) => Ok(vulu_radio::player::Source::Url(u.clone())),
                     None => self.radio_songs.file(&self.net, &station.id, &station.content_type).await.map(vulu_radio::player::Source::File),
                 };
+                // indirme sürerken durdurulduysa ya da başka istasyon seçildiyse çalınmaz
+                if self.radio_run.load(std::sync::atomic::Ordering::SeqCst) != run {
+                    return;
+                }
                 match src {
                     Ok(src) => self.player().play(run, src),
                     Err(e) => self.send(Update::Radio(RadioUpdate::Player(vulu_radio::player::Event::Failed(run, e)))),
                 }
             }
-            Cmd::RadioStop => {
+            Cmd::RadioStop(run) => {
+                self.radio_run.fetch_max(run, std::sync::atomic::Ordering::SeqCst);
                 if let Some(p) = self.radio.get() {
-                    p.stop();
+                    p.stop(run);
                 }
             }
-            Cmd::RadioVolume { volume, save } => {
+            Cmd::RadioVolume(volume) => {
                 if let Some(p) = self.radio.get() {
                     p.set_volume(volume as f32 / 100.0);
                 }
-                if save {
+                // kaydırırken her adımda yazılmaz: 1 sn içinde yenisi gelmediyse son değer kaydedilir
+                let seq = self.volume_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                if !cfg!(test) {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+                if self.volume_gen.load(std::sync::atomic::Ordering::SeqCst) == seq {
                     let _f = self.files.lock().unwrap();
                     let path = self.paths.settings();
                     let mut s = Settings::load_or_default(&path);
@@ -3003,6 +3021,12 @@ mod tests {
         w.clone().handle(Cmd::RadioPlay { run: 7, station: list[0].clone(), genre: "vulu".into() }).await;
         assert!(ups.lock().unwrap().iter().any(|u| matches!(u, Update::Radio(RadioUpdate::Player(vulu_radio::player::Event::Failed(7, _))))));
         assert!(w.radio.get().is_none(), "ses aygıtı açılmadı");
+        // durdurulduktan sonra biten eski istek ne çalar ne hata gösterir
+        w.clone().handle(Cmd::RadioStop(9)).await;
+        ups.lock().unwrap().clear();
+        w.clone().handle(Cmd::RadioPlay { run: 8, station: list[0].clone(), genre: "vulu".into() }).await;
+        assert!(!ups.lock().unwrap().iter().any(|u| matches!(u, Update::Radio(_))));
+        assert!(w.radio.get().is_none());
         let st = UiState::load(&w.paths.ui_state());
         assert_eq!((st.radio_genre.as_deref(), st.radio_station.as_deref()), (Some("vulu"), Some("65a1b2c3d4e5f60718293a4b")));
     }

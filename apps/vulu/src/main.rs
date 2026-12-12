@@ -692,7 +692,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
-        ui.on_radio_volume(move |v, save| act(&|h| h.on_radio_volume(v, save)));
+        ui.on_radio_volume(move |v| act(&|h| h.on_radio_volume(v)));
     }
     {
         let act = act.clone();

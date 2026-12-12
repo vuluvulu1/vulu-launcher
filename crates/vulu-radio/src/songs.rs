@@ -67,14 +67,23 @@ impl SongCache {
     /// Önbellek sınırı aşıldıysa en eski çalınanlar silinir (`keep` hariç).
     fn prune(&self, keep: &Path) {
         let Ok(rd) = std::fs::read_dir(&self.dir) else { return };
-        let mut files: Vec<(SystemTime, u64, PathBuf)> = rd
-            .flatten()
-            .filter_map(|e| {
-                let p = e.path();
-                let m = e.metadata().ok()?;
-                (m.is_file() && p.extension().is_some_and(|x| x != "part")).then(|| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len(), p))
-            })
-            .collect();
+        let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(m) = e.metadata() else { continue };
+            let modified = m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            if !m.is_file() {
+                continue;
+            }
+            if p.extension().is_some_and(|x| x == "part") {
+                // çökmeden kalan yarım indirme (bir saatten eski) silinir
+                if modified.elapsed().is_ok_and(|d| d > std::time::Duration::from_secs(3600)) {
+                    let _ = std::fs::remove_file(&p);
+                }
+                continue;
+            }
+            files.push((modified, m.len(), p));
+        }
         files.sort_by_key(|f| f.0);
         let mut total: u64 = files.iter().map(|f| f.1).sum();
         for (_, len, p) in files {
@@ -176,7 +185,13 @@ mod tests {
             let f = std::fs::File::options().append(true).open(p).unwrap();
             f.set_modified(SystemTime::now() - std::time::Duration::from_secs(age)).unwrap();
         }
+        let stale = dir.path().join("d.part");
+        std::fs::write(&stale, [0u8; 1]).unwrap();
+        std::fs::File::options().append(true).open(&stale).unwrap().set_modified(SystemTime::now() - std::time::Duration::from_secs(7200)).unwrap();
+        let fresh = dir.path().join("e.part");
+        std::fs::write(&fresh, [0u8; 1]).unwrap();
         c.prune(&old);
+        assert!(!stale.exists() && fresh.exists(), "yalnız eski yarım indirme silinir");
         assert!(old.exists(), "çalınan silinmez");
         assert!(!mid.exists() && new.exists());
     }

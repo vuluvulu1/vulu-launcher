@@ -86,7 +86,7 @@ fn same_name(a: &str, b: &str) -> bool {
 
 fn usable(s: &RbStation) -> Option<String> {
     let url = s.url_resolved.as_deref()?.trim();
-    let codec_ok = matches!(s.codec.as_deref(), Some("MP3" | "AAC" | "AAC+" | "OGG"));
+    let codec_ok = matches!(s.codec.as_deref(), Some("MP3" | "AAC" | "OGG"));
     let scheme_ok = url.starts_with("https://") || url.starts_with("http://");
     // HLS yok
     let hls = url.to_ascii_lowercase().contains(".m3u8");

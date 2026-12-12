@@ -29,7 +29,7 @@ export component RadioBody inherits VerticalLayout {
     callback toggle();
     callback step(int);
     callback search(string);
-    callback volume(float, bool);
+    callback volume(float);
     property <string> query;
     spacing: 8px;
     vertical-stretch: 1;
@@ -72,8 +72,7 @@ export component RadioBody inherits VerticalLayout {
         Slider {
             width: 120px; minimum: 0; maximum: 100; value: root.v.volume;
             accessible-label: @tr("Ses düzeyi");
-            changed(x) => { root.volume(x, false); }
-            released(x) => { root.volume(x, true); }
+            changed(x) => { root.volume(x); }
         }
     }
 }

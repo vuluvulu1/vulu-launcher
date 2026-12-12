@@ -6836,6 +6836,7 @@ dependencies = [
  "symphonia",
  "tempfile",
  "tokio",
+ "tracing",
  "vulu-net",
 ]
 

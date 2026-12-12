@@ -37,11 +37,15 @@ pub type Events = Arc<dyn Fn(Event) + Send + Sync>;
 
 enum Ctl {
     Play(u64, Source),
-    Stop,
+    Stop(u64),
+    /// Çözücü bitti (sona erdi ya da hata); hâlâ son çalışsa ses aygıtı bırakılır.
+    Done(u64),
 }
 
 /// Ses aygıtında en çok bu kadar ses bekletilir.
 const BUFFER_SECS: usize = 2;
+/// Yayından bu kadar süre veri gelmezse kesilmiş sayılır.
+const STALL: Duration = Duration::from_secs(20);
 
 pub struct Player {
     tx: mpsc::Sender<Ctl>,
@@ -54,16 +58,19 @@ impl Player {
         let (tx, rx) = mpsc::channel();
         let vol = Arc::new(AtomicU32::new(volume.clamp(0.0, 1.0).to_bits()));
         let v2 = vol.clone();
-        let _ = std::thread::Builder::new().name("radyo".into()).spawn(move || control(rx, rt, net, events, v2));
+        let done = tx.clone();
+        let _ = std::thread::Builder::new().name("radyo".into()).spawn(move || control(rx, done, rt, net, events, v2));
         Self { tx, volume: vol }
     }
 
+    /// Çal; daha yeni bir `run` ile çal/durdur gelmişse yok sayılır.
     pub fn play(&self, run: u64, src: Source) {
         let _ = self.tx.send(Ctl::Play(run, src));
     }
 
-    pub fn stop(&self) {
-        let _ = self.tx.send(Ctl::Stop);
+    /// Durdur; `run`dan eski çalma istekleri artık çalmaz.
+    pub fn stop(&self, run: u64) {
+        let _ = self.tx.send(Ctl::Stop(run));
     }
 
     /// 0.0–1.0; hemen uygulanır.
@@ -78,21 +85,47 @@ struct Output {
     rate: u32,
     channels: usize,
     buf: Arc<Mutex<VecDeque<f32>>>,
+    /// Aygıt hata verdi (çıkarıldı, değişti): bu çıkış bir daha kullanılmaz.
+    dead: Arc<AtomicBool>,
 }
 
-fn control(rx: mpsc::Receiver<Ctl>, rt: tokio::runtime::Handle, net: Net, events: Events, volume: Arc<AtomicU32>) {
+fn control(rx: mpsc::Receiver<Ctl>, done: mpsc::Sender<Ctl>, rt: tokio::runtime::Handle, net: Net, events: Events, volume: Arc<AtomicU32>) {
     let mut out: Option<Output> = None;
     let mut stop: Option<Arc<AtomicBool>> = None;
+    // en son görülen çal/durdur numarası ve çalan çalış
+    let mut latest: u64 = 0;
+    let mut current: Option<u64> = None;
     while let Ok(c) = rx.recv() {
+        match &c {
+            Ctl::Done(run) => {
+                if current == Some(*run) {
+                    current = None;
+                    stop = None;
+                    out = None;
+                }
+                continue;
+            }
+            Ctl::Play(run, _) | Ctl::Stop(run) => {
+                if *run < latest {
+                    continue;
+                }
+                latest = *run;
+            }
+        }
         if let Some(s) = stop.take() {
             s.store(true, Ordering::SeqCst);
         }
+        current = None;
         if let Some(o) = &out {
             o.buf.lock().unwrap().clear();
         }
         match c {
-            Ctl::Stop => out = None,
+            Ctl::Done(_) => {}
+            Ctl::Stop(_) => out = None,
             Ctl::Play(run, src) => {
+                if out.as_ref().is_some_and(|o| o.dead.load(Ordering::SeqCst)) {
+                    out = None;
+                }
                 if out.is_none() {
                     match open_output(volume.clone()) {
                         Ok(o) => out = Some(o),
@@ -105,26 +138,20 @@ fn control(rx: mpsc::Receiver<Ctl>, rt: tokio::runtime::Handle, net: Net, events
                 let o = out.as_ref().expect("açık");
                 let flag = Arc::new(AtomicBool::new(false));
                 stop = Some(flag.clone());
-                let sink = Sink { buf: o.buf.clone(), rate: o.rate, channels: o.channels, stop: flag };
-                let (rt, net, events) = (rt.clone(), net.clone(), events.clone());
+                current = Some(run);
+                let sink = Sink { buf: o.buf.clone(), rate: o.rate, channels: o.channels, stop: flag, dead: o.dead.clone() };
+                let (rt, net, events, done) = (rt.clone(), net.clone(), events.clone(), done.clone());
                 let _ = std::thread::Builder::new().name("radyo-çöz".into()).spawn(move || {
                     let stopped = sink.stop.clone();
-                    let r = decode(src, &rt, &net, &sink, &|| events(Event::Playing(run)));
+                    let r = decode(src, &rt, &net, &sink, &|| events(Event::Playing(run))).and_then(|()| sink.drain());
                     if stopped.load(Ordering::SeqCst) {
                         return;
                     }
                     match r {
-                        Ok(()) => {
-                            // kalan ses çalınsın
-                            while !stopped.load(Ordering::SeqCst) && !sink.buf.lock().unwrap().is_empty() {
-                                std::thread::sleep(Duration::from_millis(50));
-                            }
-                            if !stopped.load(Ordering::SeqCst) {
-                                events(Event::Ended(run));
-                            }
-                        }
+                        Ok(()) => events(Event::Ended(run)),
                         Err(e) => events(Event::Failed(run, e)),
                     }
+                    let _ = done.send(Ctl::Done(run));
                 });
             }
         }
@@ -143,18 +170,26 @@ fn open_output(volume: Arc<AtomicU32>) -> Result<Output, String> {
     let config: cpal::StreamConfig = cfg.into();
     let (rate, channels) = (config.sample_rate, config.channels as usize);
     let buf = Arc::new(Mutex::new(VecDeque::with_capacity(rate as usize * channels * BUFFER_SECS)));
+    let dead = Arc::new(AtomicBool::new(false));
+    let d = dead.clone();
     let stream = match format {
-        cpal::SampleFormat::F32 => build::<f32>(&device, config, buf.clone(), volume),
-        cpal::SampleFormat::I16 => build::<i16>(&device, config, buf.clone(), volume),
-        cpal::SampleFormat::U16 => build::<u16>(&device, config, buf.clone(), volume),
-        cpal::SampleFormat::I32 => build::<i32>(&device, config, buf.clone(), volume),
+        cpal::SampleFormat::F32 => build::<f32>(&device, config, buf.clone(), volume, d),
+        cpal::SampleFormat::I16 => build::<i16>(&device, config, buf.clone(), volume, d),
+        cpal::SampleFormat::U16 => build::<u16>(&device, config, buf.clone(), volume, d),
+        cpal::SampleFormat::I32 => build::<i32>(&device, config, buf.clone(), volume, d),
         other => return Err(format!("Ses biçimi desteklenmiyor: {other}")),
     }?;
     stream.play().map_err(|e| format!("Ses çıkışı başlatılamadı: {e}"))?;
-    Ok(Output { _stream: stream, rate, channels, buf })
+    Ok(Output { _stream: stream, rate, channels, buf, dead })
 }
 
-fn build<T>(device: &cpal::Device, config: cpal::StreamConfig, buf: Arc<Mutex<VecDeque<f32>>>, volume: Arc<AtomicU32>) -> Result<cpal::Stream, String>
+fn build<T>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    buf: Arc<Mutex<VecDeque<f32>>>,
+    volume: Arc<AtomicU32>,
+    dead: Arc<AtomicBool>,
+) -> Result<cpal::Stream, String>
 where
     T: cpal::SizedSample + cpal::FromSample<f32>,
 {
@@ -171,7 +206,10 @@ where
                     *s = T::from_sample(x * v);
                 }
             },
-            |e| eprintln!("radyo ses akışı: {e}"),
+            move |e| {
+                tracing::warn!("radyo ses akışı: {e}");
+                dead.store(true, Ordering::SeqCst);
+            },
             None,
         )
         .map_err(|e| format!("Ses çıkışı açılamadı: {e}"))
@@ -183,29 +221,49 @@ struct Sink {
     rate: u32,
     channels: usize,
     stop: Arc<AtomicBool>,
+    dead: Arc<AtomicBool>,
 }
 
+const DEVICE_LOST: &str = "Ses çıkışı kesildi.";
+
 impl Sink {
-    /// Arabellek doluysa bekler; durdurulduysa `false`.
-    fn push(&self, samples: &[f32]) -> bool {
+    /// Arabellek doluysa bekler; durdurulduysa `Ok(false)`, aygıt gittiyse hata.
+    fn push(&self, samples: &[f32]) -> Result<bool, String> {
         let max = self.rate as usize * self.channels * BUFFER_SECS;
         loop {
-            if self.stop.load(Ordering::SeqCst) {
-                return false;
+            if self.dead.load(Ordering::SeqCst) {
+                return Err(DEVICE_LOST.into());
             }
-            if self.buf.lock().unwrap().len() < max {
-                break;
+            {
+                // durdurma denetimi ekleme ile aynı kilitte: denetim aygıtı temizledikten sonra eski ses eklenmez
+                let mut q = self.buf.lock().unwrap();
+                if self.stop.load(Ordering::SeqCst) {
+                    return Ok(false);
+                }
+                if q.len() < max {
+                    q.extend(samples);
+                    return Ok(true);
+                }
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        self.buf.lock().unwrap().extend(samples);
-        true
+    }
+
+    /// Kalan ses çalınana (ya da durdurulana) kadar bekler.
+    fn drain(&self) -> Result<(), String> {
+        while !self.stop.load(Ordering::SeqCst) && !self.buf.lock().unwrap().is_empty() {
+            if self.dead.load(Ordering::SeqCst) {
+                return Err(DEVICE_LOST.into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
     }
 }
 
 /// Ağdan gelen parçaları okuyan kaynak.
 struct NetReader {
-    rx: Mutex<tokio::sync::mpsc::Receiver<bytes::Bytes>>,
+    rx: Mutex<tokio::sync::mpsc::Receiver<Result<bytes::Bytes, String>>>,
     cur: bytes::Bytes,
 }
 
@@ -213,7 +271,8 @@ impl Read for NetReader {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         while self.cur.is_empty() {
             match self.rx.get_mut().unwrap().blocking_recv() {
-                Some(b) => self.cur = b,
+                Some(Ok(b)) => self.cur = b,
+                Some(Err(e)) => return Err(std::io::Error::other(e)),
                 None => return Ok(0),
             }
         }
@@ -226,7 +285,7 @@ impl Read for NetReader {
 
 /// Yayını açar: içerik türü ve okuyucu. İndiren görev, okuyucu düşünce (durdurma) kendiliğinden biter.
 fn open_url(rt: &tokio::runtime::Handle, net: &Net, url: &str) -> Result<(String, NetReader), String> {
-    let (tx, rx) = tokio::sync::mpsc::channel::<bytes::Bytes>(64);
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, String>>(64);
     let (head_tx, head_rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
     let (net, url) = (net.clone(), url.to_string());
     rt.spawn(async move {
@@ -249,9 +308,27 @@ fn open_url(rt: &tokio::runtime::Handle, net: &Net, url: &str) -> Result<(String
         let ct = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
         let _ = head_tx.send(Ok(ct));
         let mut body = resp.bytes_stream();
-        while let Some(Ok(chunk)) = body.next().await {
-            if tx.send(chunk).await.is_err() {
-                break;
+        loop {
+            let item = tokio::select! {
+                r = tokio::time::timeout(STALL, body.next()) => r,
+                // çözücü durdu (okuyucu düştü): veri beklenmez
+                _ = tx.closed() => break,
+            };
+            match item {
+                Ok(Some(Ok(chunk))) => {
+                    if tx.send(Ok(chunk)).await.is_err() {
+                        break;
+                    }
+                }
+                Ok(Some(Err(e))) => {
+                    let _ = tx.send(Err(format!("Yayın kesildi: {e}"))).await;
+                    break;
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    let _ = tx.send(Err("Yayın kesildi: veri gelmiyor.".into())).await;
+                    break;
+                }
             }
         }
     });
@@ -294,12 +371,7 @@ fn decode(src: Source, rt: &tokio::runtime::Handle, net: &Net, sink: &Sink, star
     let mut format = symphonia::default::get_probe()
         .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
         .map_err(|e| format!("Ses biçimi tanınmadı: {e}"))?;
-    let track = format.default_track(TrackType::Audio).ok_or_else(|| "Ses bulunamadı.".to_string())?;
-    let id = track.id;
-    let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(|| "Ses bulunamadı.".to_string())?.clone();
-    let mut dec = symphonia::default::get_codecs()
-        .make_audio_decoder(&params, &AudioDecoderOptions::default())
-        .map_err(|e| format!("Ses çözülemiyor: {e}"))?;
+    let (mut id, mut dec) = open_track(format.as_ref())?;
     let mut raw: Vec<f32> = Vec::new();
     let mut out: Vec<f32> = Vec::new();
     let mut rs: Option<Resampler> = None;
@@ -314,7 +386,8 @@ fn decode(src: Source, rt: &tokio::runtime::Handle, net: &Net, sink: &Sink, star
             Ok(None) => return Ok(()),
             Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(SymError::ResetRequired) => {
-                dec.reset();
+                // zincirli Ogg: yeni akış, yeni iz ve çözücü
+                (id, dec) = open_track(format.as_ref())?;
                 continue;
             }
             Err(e) => return Err(format!("Yayın okunamadı: {e}")),
@@ -327,7 +400,8 @@ fn decode(src: Source, rt: &tokio::runtime::Handle, net: &Net, sink: &Sink, star
                 b.copy_to_vec_interleaved(&mut raw);
                 (b.spec().rate(), b.spec().channels().count().max(1))
             }
-            Err(SymError::DecodeError(_)) => {
+            // bozuk/eksik parça (çözücü okurken dosya sonu da dahil)
+            Err(SymError::DecodeError(_) | SymError::IoError(_)) => {
                 // bozuk parça atlanır; art arda çok olursa vazgeçilir
                 bad += 1;
                 if bad > 50 {
@@ -345,7 +419,7 @@ fn decode(src: Source, rt: &tokio::runtime::Handle, net: &Net, sink: &Sink, star
         let mapped = map_channels(&raw, ch, sink.channels);
         out.clear();
         r.process(&mapped, &mut out);
-        if !sink.push(&out) {
+        if !sink.push(&out)? {
             return Ok(());
         }
         if !started_sent && !out.is_empty() {
@@ -353,6 +427,16 @@ fn decode(src: Source, rt: &tokio::runtime::Handle, net: &Net, sink: &Sink, star
             started();
         }
     }
+}
+
+/// Varsayılan ses izi ve çözücüsü.
+fn open_track(format: &dyn symphonia::core::formats::FormatReader) -> Result<(u32, Box<dyn symphonia::core::codecs::audio::AudioDecoder>), String> {
+    let track = format.default_track(TrackType::Audio).ok_or_else(|| "Ses bulunamadı.".to_string())?;
+    let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(|| "Ses bulunamadı.".to_string())?;
+    let dec = symphonia::default::get_codecs()
+        .make_audio_decoder(params, &AudioDecoderOptions::default())
+        .map_err(|e| format!("Ses çözülemiyor: {e}"))?;
+    Ok((track.id, dec))
 }
 
 /// Kanal sayısını aygıta uydurur: tek kanal çoğaltılır, aygıt tek kanalsa ortalama alınır, fazlası atılır / sessiz.
@@ -458,8 +542,8 @@ mod tests {
     #[test]
     fn net_reader_reads_chunks_then_eof() {
         let (tx, rx) = tokio::sync::mpsc::channel(4);
-        tx.try_send(bytes::Bytes::from_static(b"abc")).unwrap();
-        tx.try_send(bytes::Bytes::from_static(b"de")).unwrap();
+        tx.try_send(Ok(bytes::Bytes::from_static(b"abc"))).unwrap();
+        tx.try_send(Ok(bytes::Bytes::from_static(b"de"))).unwrap();
         drop(tx);
         let mut r = NetReader { rx: Mutex::new(rx), cur: bytes::Bytes::new() };
         let mut s = String::new();
@@ -469,14 +553,42 @@ mod tests {
 
     #[test]
     fn sink_stops_waiting_when_stopped() {
-        let sink = Sink { buf: Arc::new(Mutex::new(VecDeque::new())), rate: 1, channels: 1, stop: Arc::new(AtomicBool::new(false)) };
-        assert!(sink.push(&[0.0; 4]));
+        let sink = Sink { rate: 1, channels: 1, ..sink() };
+        assert_eq!(sink.push(&[0.0; 4]), Ok(true));
         sink.stop.store(true, Ordering::SeqCst);
-        assert!(!sink.push(&[0.0]), "dolu ve durdurulmuş: beklemeden döner");
+        assert_eq!(sink.push(&[0.0]), Ok(false), "dolu ve durdurulmuş: beklemeden döner");
+        assert_eq!(sink.push(&[0.0; 4]), Ok(false), "durdurulmuşa ses eklenmez");
+        assert_eq!(sink.buf.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn lost_device_fails_push_and_drain() {
+        let s = Sink { rate: 1, channels: 1, ..sink() };
+        s.push(&[0.0; 4]).unwrap();
+        s.dead.store(true, Ordering::SeqCst);
+        assert!(s.push(&[0.0]).is_err(), "dolu arabellekte sonsuza dek beklenmez");
+        assert!(s.drain().is_err());
+    }
+
+    #[test]
+    fn reader_reports_stream_error() {
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        tx.try_send(Ok(bytes::Bytes::from_static(b"ab"))).unwrap();
+        tx.try_send(Err("Yayın kesildi: veri gelmiyor.".into())).unwrap();
+        let mut r = NetReader { rx: Mutex::new(rx), cur: bytes::Bytes::new() };
+        let mut s = Vec::new();
+        let e = r.read_to_end(&mut s).unwrap_err();
+        assert_eq!(e.to_string(), "Yayın kesildi: veri gelmiyor.");
     }
 
     fn sink() -> Sink {
-        Sink { buf: Arc::new(Mutex::new(VecDeque::new())), rate: 48_000, channels: 2, stop: Arc::new(AtomicBool::new(false)) }
+        Sink {
+            buf: Arc::new(Mutex::new(VecDeque::new())),
+            rate: 48_000,
+            channels: 2,
+            stop: Arc::new(AtomicBool::new(false)),
+            dead: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     fn asset(name: &str) -> PathBuf {
@@ -514,6 +626,22 @@ mod tests {
         assert!(s.buf.lock().unwrap().len() / 2 > 20_000);
         let e = decode(Source::Url("http://127.0.0.1:1/yok".into()), rt.handle(), &net, &sink(), &|| {}).unwrap_err();
         assert!(e.starts_with("Yayın açılamadı"), "{e}");
+    }
+
+    /// Icecast Ogg yayınları her şarkıda yeni akış (zincir) başlatır: ikinci akış da çalınmalı.
+    #[test]
+    fn chained_ogg_stream_keeps_playing() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let body = std::fs::read(asset("zincir.ogg")).unwrap();
+        let srv = rt.block_on(vulu_net::testsrv::serve(move |_, _| vulu_net::testsrv::Reply {
+            status: 200,
+            content_type: "application/ogg",
+            body: body.clone(),
+        }));
+        let s = sink();
+        decode(Source::Url(format!("http://127.0.0.1:{}/zincir", srv.port)), rt.handle(), &Net::new().unwrap(), &s, &|| {}).unwrap();
+        let frames = s.buf.lock().unwrap().len() / 2;
+        assert!((40_000..60_000).contains(&frames), "iki akış da çözülür: {frames}");
     }
 
     /// Gerçek ses aygıtını açar (yalnız sessizlik verir); elle: `cargo test -p vulu-radio -- --ignored`.

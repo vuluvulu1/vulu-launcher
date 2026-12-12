@@ -137,7 +137,7 @@ export component MainWindow inherits Window {
     callback radio-pick(int);
     callback radio-step(int);
     callback radio-search(string);
-    callback radio-volume(float, bool);
+    callback radio-volume(float);
     // güncelleme şeridi (tür: 0 yok, 1 hazır, 2 oyun kapanınca, 3 iniyor, 4 başarısız, 5 bildirim)
     in property <int> banner-kind;
     in property <string> banner-text;
@@ -399,7 +399,7 @@ export component MainWindow inherits Window {
             toggle => { root.radio-toggle(); }
             step(d) => { root.radio-step(d); }
             search(q) => { root.radio-search(q); }
-            volume(x, s) => { root.radio-volume(x, s); }
+            volume(x) => { root.radio-volume(x); }
         } }
     Modal { open: root.modal == 14; title: @tr("Sunucular"); card-width: 660px; card-height: 410px; close => { root.close-modal(); }
         ServersBody {

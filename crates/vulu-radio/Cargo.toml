@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+tracing = "0.1"
 vulu-net.workspace = true
 tokio.workspace = true
 futures-util.workspace = true

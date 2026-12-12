@@ -1652,7 +1652,11 @@ impl Home {
     pub fn apply(&mut self, u: Update) {
         match u {
             Update::Community(c) => self.apply_community(c),
-            Update::Radio(r) => self.radio.followup = self.apply_radio(r),
+            Update::Radio(r) => {
+                if let Some(c) = self.apply_radio(r) {
+                    self.radio.followup = Some(c);
+                }
+            }
             Update::Notice(n) => self.notice = Some(n),
             Update::ManualStatus(rows) => {
                 self.manual_scanning = false;
