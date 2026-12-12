@@ -1,0 +1,30 @@
+[package]
+name = "vulu-admin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "vulu Admin: vulu Packs paketlerini yayınlama ve güncelleme (yalnız admin)"
+
+[[bin]]
+name = "vulu-admin"
+path = "src/main.rs"
+
+[dependencies]
+vulu-core.workspace = true
+vulu-net.workspace = true
+vulu-auth.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+i-slint-backend-testing = "=1.19.1"
+
+[build-dependencies]
+slint-build = "1.19"
+winresource = "0.1"

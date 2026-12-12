@@ -1,0 +1,322 @@
+// vulu Admin: paketleri yayınlama ve güncelleme. Sade ve işlevsel; görünüş F9'da. Renkler launcher'ın loş temasından.
+import { Theme } from "../../vulu/ui/theme.slint";
+import { Field, PrimaryButton, GhostButton, Chip, Check, Link } from "../../vulu/ui/widgets.slint";
+import { Modal } from "../../vulu/ui/modal.slint";
+
+export { Theme }
+
+/// Sol listedeki satır. kind: 0 sunucuda + yerelde bağlı, 1 yalnız sunucuda, 2 yalnız yerelde.
+export struct Row { title: string, sub: string, kind: int }
+export struct EntryRow { path: string, info: string, on: bool }
+export struct RoleRow { name: string, on: bool }
+export struct IssueRow { title: string, detail: string }
+
+component MultiField inherits Rectangle {
+    in property <string> label;
+    in-out property <string> text;
+    in property <length> box-height: 64px;
+    height: self.box-height + 22px;
+    VerticalLayout {
+        spacing: 4px;
+        Text { text: root.label; color: Theme.muted; font-size: 12px; }
+        Rectangle {
+            height: root.box-height;
+            border-width: 1px; border-radius: Theme.radius; background: Theme.card;
+            border-color: input.has-focus ? Theme.accent : Theme.rule;
+            input := TextInput {
+                x: 8px; y: 6px; width: parent.width - 16px; height: parent.height - 12px;
+                text <=> root.text;
+                single-line: false; wrap: word-wrap;
+                color: Theme.ink; font-size: 13px;
+                accessible-label: root.label;
+            }
+        }
+    }
+}
+
+component Section inherits Text {
+    color: Theme.muted; font-size: 11px; font-weight: 600;
+}
+
+export component AdminWindow inherits Window {
+    title: "vulu Admin";
+    preferred-width: 820px; preferred-height: 540px;
+    min-width: 720px; min-height: 480px;
+    background: Theme.paper;
+    default-font-size: 13px;
+
+    // 0 yükleniyor, 1 giriş, 2 ana ekran
+    in property <int> screen: 0;
+    in property <string> loading-text: "Açılıyor…";
+
+    in-out property <string> login-user;
+    in-out property <string> login-pass;
+    in property <string> login-msg;
+    callback login();
+
+    in property <string> user;
+    in property <string> root-dir;
+    in property <[Row]> rows;
+    in-out property <int> selected: -1;
+    callback select(int);
+    callback refresh();
+    callback change-root();
+
+    // Seçilenin ayrıntısı
+    in property <string> detail-title;
+    in property <string> detail-text;
+    in property <int> detail-kind: -1;
+    in-out property <string> note;
+    callback update-now();
+    callback open-form();
+    callback open-roles();
+    callback delete-pack();
+
+    in property <bool> busy;
+    in property <string> status;
+    in property <bool> status-error;
+
+    // Yayın formu
+    in property <bool> form-open;
+    in property <string> form-title;
+    in property <bool> form-is-new;
+    in-out property <string> form-name;
+    in-out property <string> form-desc;
+    in-out property <string> form-note;
+    in property <int> form-ram;
+    in property <[int]> ram-options: [4, 8, 12, 16];
+    in property <[EntryRow]> entries;
+    in property <[RoleRow]> roles;
+    in property <bool> everyone;
+    in property <string> cover-name;
+    in property <string> logo-name;
+    in property <string> icon-name;
+    in property <string> form-msg;
+    callback form-close();
+    callback form-submit();
+    callback form-ram-set(int);
+    callback toggle-entry(int);
+    callback toggle-role(int);
+    callback set-everyone(bool);
+    callback pick-image(string);
+
+    // Kimler görebilir (yalnız roller)
+    in property <bool> roles-open;
+    callback roles-close();
+    callback roles-save();
+
+    // Onay (denetim bulguları ya da kaldırma)
+    in property <bool> confirm-open;
+    in property <string> confirm-title;
+    in property <string> confirm-text;
+    in property <string> confirm-yes-text: "Evet";
+    in property <bool> confirm-danger;
+    in property <[IssueRow]> issues;
+    callback confirm-yes();
+    callback confirm-no();
+
+    // ── Yükleniyor ──
+    if root.screen == 0: Text {
+        text: root.loading-text; color: Theme.muted; font-size: 14px;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+
+    // ── Giriş ──
+    if root.screen == 1: Rectangle {
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                VerticalLayout {
+                    width: 300px; spacing: 10px;
+                    Text { text: "vulu Admin"; font-family: Theme.serif; font-size: 24px; color: Theme.ink; }
+                    Text { text: "Giriş launcher'la ortaktır; admin hesabı gerekir."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                    Field { label: "Kullanıcı adı"; text <=> root.login-user; }
+                    Field { label: "Şifre"; secret: true; text <=> root.login-pass; accepted => { root.login(); } }
+                    PrimaryButton { text: root.busy ? "Giriş yapılıyor…" : "Giriş yap"; enabled: !root.busy; clicked => { root.login(); } }
+                    if root.login-msg != "": Text { text: root.login-msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+                }
+            }
+        }
+    }
+
+    // ── Ana ekran ──
+    if root.screen == 2: VerticalLayout {
+        padding: 14px; spacing: 10px;
+        HorizontalLayout {
+            spacing: 10px;
+            Text { text: "vulu Admin"; font-family: Theme.serif; font-size: 20px; color: Theme.ink; vertical-alignment: center; }
+            Text { text: root.user; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: root.root-dir; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 320px; }
+            GhostButton { text: "Klasörü değiştir"; enabled: !root.busy; clicked => { root.change-root(); } }
+            GhostButton { text: "Yenile"; enabled: !root.busy; clicked => { root.refresh(); } }
+        }
+        HorizontalLayout {
+            spacing: 12px; vertical-stretch: 1;
+            // Liste
+            Rectangle {
+                width: 290px; background: Theme.paper-deep; border-radius: Theme.radius;
+                Flickable {
+                    content-height: list.preferred-height;
+                    list := VerticalLayout {
+                        padding: 6px; spacing: 3px; alignment: start;
+                        if root.rows.length == 0: Text { text: "Paket ya da instance yok."; color: Theme.muted; font-size: 12px; }
+                        for r[i] in root.rows: Rectangle {
+                            height: 42px; border-radius: 3px;
+                            background: i == root.selected ? Theme.accent-soft : touch.has-hover ? Theme.card : transparent;
+                            accessible-role: list-item; accessible-label: r.title;
+                            accessible-action-default => { root.select(i); }
+                            HorizontalLayout {
+                                padding-left: 10px; padding-right: 8px; spacing: 8px;
+                                Rectangle {
+                                    width: 6px; height: 6px; y: (parent.height - self.height) / 2; border-radius: 3px;
+                                    background: r.kind == 0 ? Theme.ok : r.kind == 1 ? Theme.muted : Theme.accent;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text { text: r.title; color: Theme.ink; font-size: 13px; overflow: elide; }
+                                    Text { text: r.sub; color: Theme.muted; font-size: 10px; overflow: elide; }
+                                }
+                            }
+                            touch := TouchArea { clicked => { root.select(i); } mouse-cursor: pointer; }
+                        }
+                    }
+                }
+            }
+            // Ayrıntı
+            VerticalLayout {
+                spacing: 10px; horizontal-stretch: 1;
+                if root.detail-kind < 0: Text { text: "Soldan bir paket ya da instance seç."; color: Theme.muted; }
+                if root.detail-kind >= 0: VerticalLayout {
+                    spacing: 8px;
+                    Text { text: root.detail-title; font-family: Theme.serif; font-size: 18px; color: Theme.ink; overflow: elide; }
+                    Text { text: root.detail-text; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                }
+                if root.detail-kind == 0: VerticalLayout {
+                    spacing: 8px;
+                    Field { label: "Güncelleme notu (isteğe bağlı)"; text <=> root.note; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        PrimaryButton { text: "Güncelle"; width: 140px; enabled: !root.busy; clicked => { root.update-now(); } }
+                        GhostButton { text: "Ayrıntılı yayın…"; enabled: !root.busy; clicked => { root.open-form(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+                if root.detail-kind == 2: HorizontalLayout {
+                    PrimaryButton { text: "Yeni paket olarak yayınla…"; width: 240px; enabled: !root.busy; clicked => { root.open-form(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                if root.detail-kind == 0 || root.detail-kind == 1: HorizontalLayout {
+                    spacing: 8px;
+                    GhostButton { text: "Kimler görebilir…"; enabled: !root.busy; clicked => { root.open-roles(); } }
+                    GhostButton { text: "Kaldır"; tint: Theme.danger; enabled: !root.busy; clicked => { root.delete-pack(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Rectangle { vertical-stretch: 1; }
+                Rectangle {
+                    height: 44px; background: Theme.card; border-radius: Theme.radius;
+                    Text {
+                        x: 10px; width: parent.width - 20px;
+                        text: root.status; color: root.status-error ? Theme.danger : root.busy ? Theme.accent : Theme.muted;
+                        font-size: 12px; wrap: word-wrap; vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Yayın formu ──
+    Modal {
+        open: root.form-open; title: root.form-title; card-width: 640px; card-height: min(root.height - 30px, 500px);
+        close => { root.form-close(); }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: form.preferred-height;
+            form := VerticalLayout {
+                spacing: 8px; alignment: start;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Field { label: "Paket adı (1–40)"; text <=> root.form-name; }
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: "Önerilen RAM"; color: Theme.muted; font-size: 12px; }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            for g in root.ram-options: Chip { text: g + " GB"; on: g == root.form-ram; clicked => { root.form-ram-set(g); } }
+                        }
+                    }
+                }
+                MultiField { label: "Açıklama (en çok 600)"; text <=> root.form-desc; }
+                if !root.form-is-new: MultiField { label: "Güncelleme notu (isteğe bağlı)"; text <=> root.form-note; box-height: 40px; }
+                Section { text: "PAKETE GİRECEKLER"; }
+                for e[i] in root.entries: HorizontalLayout {
+                    spacing: 8px;
+                    Check { text: e.path; checked: e.on; toggled => { root.toggle-entry(i); } }
+                    Text { text: e.info; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                }
+                Section { text: "KİMLER GÖREBİLİR"; }
+                Check { text: "Herkes"; checked: root.everyone; toggled(v) => { root.set-everyone(v); } }
+                for r[i] in root.roles: Check { text: r.name; checked: r.on; enabled: !root.everyone; toggled => { root.toggle-role(i); } }
+                Section { text: "GÖRSELLER (seçilmezse sunucudaki kalır)"; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    GhostButton { text: root.cover-name != "" ? "Kapak: " + root.cover-name : "Kapak seç"; clicked => { root.pick-image("cover"); } }
+                    GhostButton { text: root.logo-name != "" ? "Logo: " + root.logo-name : "Logo seç"; clicked => { root.pick-image("logo"); } }
+                    GhostButton { text: root.icon-name != "" ? "Simge: " + root.icon-name : "Simge seç"; clicked => { root.pick-image("icon"); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: root.form-msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+            GhostButton { text: "Vazgeç"; clicked => { root.form-close(); } }
+            PrimaryButton { text: "Yayınla"; width: 120px; enabled: !root.busy; clicked => { root.form-submit(); } }
+        }
+    }
+
+    // ── Kimler görebilir ──
+    Modal {
+        open: root.roles-open; title: "Kimler görebilir"; card-width: 380px; card-height: min(root.height - 30px, 380px);
+        close => { root.roles-close(); }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: rl.preferred-height;
+            rl := VerticalLayout {
+                spacing: 4px; alignment: start;
+                Check { text: "Herkes"; checked: root.everyone; toggled(v) => { root.set-everyone(v); } }
+                for r[i] in root.roles: Check { text: r.name; checked: r.on; enabled: !root.everyone; toggled => { root.toggle-role(i); } }
+            }
+        }
+        if root.form-msg != "": Text { text: root.form-msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 8px; alignment: end;
+            GhostButton { text: "Vazgeç"; clicked => { root.roles-close(); } }
+            PrimaryButton { text: "Kaydet"; width: 110px; enabled: !root.busy; clicked => { root.roles-save(); } }
+        }
+    }
+
+    // ── Onay ──
+    Modal {
+        open: root.confirm-open; title: root.confirm-title; card-width: 520px; card-height: min(root.height - 30px, 400px);
+        close => { root.confirm-no(); }
+        Text { text: root.confirm-text; color: Theme.ink; wrap: word-wrap; }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: il.preferred-height;
+            il := VerticalLayout {
+                spacing: 6px; alignment: start;
+                for it in root.issues: VerticalLayout {
+                    Text { text: it.title; color: Theme.accent; font-size: 13px; wrap: word-wrap; }
+                    Text { text: it.detail; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px; alignment: end;
+            GhostButton { text: "Vazgeç"; clicked => { root.confirm-no(); } }
+            GhostButton { text: root.confirm-yes-text; tint: root.confirm-danger ? Theme.danger : Theme.accent; clicked => { root.confirm-yes(); } }
+        }
+    }
+}

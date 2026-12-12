@@ -6720,6 +6720,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "vulu-admin"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "i-slint-backend-testing",
+ "rfd",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "tempfile",
+ "tokio",
+ "vulu-auth",
+ "vulu-core",
+ "vulu-net",
+ "winresource",
+]
+
+[[package]]
 name = "vulu-auth"
 version = "0.0.1"
 dependencies = [
