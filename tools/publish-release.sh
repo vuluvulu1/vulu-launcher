@@ -12,7 +12,7 @@
 # --linux-only: Windows derlemesini ve .exe/besleme çıktısını atlar (yalnız yerel deneme; --publish ile kullanılamaz).
 # --skip-tests: `cargo test --workspace` atlanır (yalnız --local).
 # --publish: VDS `releases/rs/` (scp; hedef klasör VULU_RS_DIR, sunucu VULU_RELEASE_HOST) + GitHub release.
-#            F8'e kadar VULU_ALLOW_PUBLISH=1 olmadan reddedilir.
+#            Yanlışlıkla çalıştırmaya karşı VULU_ALLOW_PUBLISH=1 olmadan reddedilir.
 #
 # Derleme VULU_VERSION=<sürüm> ile yapılır (çalışan sürümün tek kaynağı: vulu-core::VERSION).
 set -euo pipefail
@@ -45,9 +45,9 @@ case "$VERSION" in
     *) [ $BETA -eq 0 ] || { echo "--beta ile sürüm adı -beta.N içermeli" >&2; exit 2; } ;;
 esac
 if [ $PUBLISH -eq 1 ]; then
-    # F8'e kadar canlıya hiçbir şey gitmez; yanlışlıkla çalıştırmaya karşı en başta, hiçbir iş yapmadan reddedilir.
+    # Yanlışlıkla çalıştırmaya karşı en başta, hiçbir iş yapılmadan reddedilir.
     if [ "${VULU_ALLOW_PUBLISH:-}" != "1" ]; then
-        echo "--publish reddedildi: canlı yayın F8'e kadar kapalı (VULU_ALLOW_PUBLISH=1 gerekir)." >&2
+        echo "--publish reddedildi: canlı yayın için VULU_ALLOW_PUBLISH=1 gerekir." >&2
         exit 3
     fi
     [ $LINUX_ONLY -eq 0 ] || { echo "--linux-only ile --publish olmaz" >&2; exit 2; }
@@ -133,14 +133,16 @@ if [ $LOCAL -eq 1 ]; then
 fi
 
 echo "==> VDS'e yükleniyor ($SERVER:$VULU_RS_DIR)"
-# Önce varlıklar, besleme en son (yarım yüklenmiş sürümü kimse görmesin); beslemeden önce .sig yüklenir.
-for f in $assets; do scp "$OUT/$f" "$SERVER:$VULU_RS_DIR/$f"; done
-[ $BETA -eq 1 ] || scp "$ROOT/tools/install.sh" "$SERVER:$VULU_RS_DIR/install.sh"
+# Her dosya geçici adla yüklenir, sonra tek hamlede yerine adlandırılır (yarım dosya hiç görünmez). Önce varlıklar,
+# besleme en son; beslemeden önce .sig.
+up() { scp -q "$1" "$SERVER:$VULU_RS_DIR/.$2.part" && ssh "$SERVER" "chmod 644 '$VULU_RS_DIR/.$2.part' && mv -f '$VULU_RS_DIR/.$2.part' '$VULU_RS_DIR/$2'"; }
+for f in $assets; do up "$OUT/$f" "$f"; done
+[ $BETA -eq 1 ] || up "$ROOT/tools/install.sh" install.sh
 for f in $feeds; do
-    case "$f" in *.sig) scp "$OUT/$f" "$SERVER:$VULU_RS_DIR/$f" ;; esac
+    case "$f" in *.sig) up "$OUT/$f" "$f" ;; esac
 done
 for f in $feeds; do
-    case "$f" in *.sig) ;; *) scp "$OUT/$f" "$SERVER:$VULU_RS_DIR/$f" ;; esac
+    case "$f" in *.sig) ;; *) up "$OUT/$f" "$f" ;; esac
 done
 pre=""; [ $BETA -eq 0 ] || pre="--prerelease"
 # shellcheck disable=SC2086
