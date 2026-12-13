@@ -127,13 +127,23 @@ pub fn create_view(h: &Home) -> CreateView {
     }
 }
 
+/// Yer tutucu için baş harf.
+pub fn initial(name: &str) -> String {
+    name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default()
+}
+
 /// İçerik katmanı.
 pub fn content_view(h: &Home) -> ContentView {
     let c = &h.content;
     let rows: Vec<ContentRowView> = h
         .content_rows()
         .iter()
-        .map(|r| ContentRowView {
+        .map(|r| {
+            let icon = crate::art::icon(&r.icon);
+            ContentRowView {
+            has_icon: icon.is_some(),
+            icon: icon.unwrap_or_default(),
+            initial: initial(&r.title).into(),
             update: h.update_for(r).map(|u| format!("{} → {}{}", u.from, u.to, if u.stable { "" } else { " (beta)" })).unwrap_or_default().into(),
             can_rollback: r.can_rollback,
             title: r.title.clone().into(),
@@ -141,7 +151,7 @@ pub fn content_view(h: &Home) -> ContentView {
             enabled: r.enabled,
             locked: r.locked,
             confirm: c.confirm.as_deref() == Some(r.file.as_str()),
-        })
+        }})
         .collect();
     let status = if let Some(e) = &c.error {
         e.clone()
@@ -184,7 +194,17 @@ pub fn cf_view_for(c: &CfState, can_install: bool) -> CfView {
     let rows: Vec<CfRow> = c
         .rows
         .iter()
-        .map(|r| CfRow { name: r.name.clone().into(), meta: r.meta.clone().into(), summary: r.summary.clone().into() })
+        .map(|r| {
+            let icon = crate::art::icon(&r.icon);
+            CfRow {
+                name: r.name.clone().into(),
+                meta: r.meta.clone().into(),
+                summary: r.summary.clone().into(),
+                has_icon: icon.is_some(),
+                icon: icon.unwrap_or_default(),
+                initial: initial(&r.name).into(),
+            }
+        })
         .collect();
     let detail_open = c.detail.is_some() || c.detail_loading || c.detail_error.is_some();
     let d = c.detail.as_ref();
@@ -265,7 +285,20 @@ pub fn render(ui: &MainWindow, h: &Home) {
     let packs: Vec<PackRow> = h
         .packs
         .iter()
-        .map(|p| PackRow { id: p.id.clone().into(), name: p.name.clone().into(), meta: p.meta.clone().into(), installed: p.installed })
+        .map(|p| {
+            let (icon, cover) = (crate::art::icon(&p.icon), crate::art::icon(&p.cover));
+            PackRow {
+                id: p.id.clone().into(),
+                name: p.name.clone().into(),
+                meta: p.meta.clone().into(),
+                installed: p.installed,
+                has_icon: icon.is_some(),
+                icon: icon.unwrap_or_default(),
+                has_cover: cover.is_some(),
+                cover: cover.unwrap_or_default(),
+                initial: initial(&p.name).into(),
+            }
+        })
         .collect();
     ui.set_packs(ModelRc::from(Rc::new(VecModel::from(packs))));
     ui.set_job_active(h.job.is_some());
@@ -541,7 +574,7 @@ mod tests {
         ui.on_cf_search(move |q, m| o3.borrow_mut().push(format!("search {q}|{m}")));
         el(&ui, "CurseForge").invoke_accessible_default_action();
         let view = CfView {
-            rows: slint::ModelRc::new(slint::VecModel::from(vec![CfRow { name: "Büyük Paket".into(), meta: "ali".into(), summary: "".into() }])),
+            rows: slint::ModelRc::new(slint::VecModel::from(vec![CfRow { name: "Büyük Paket".into(), meta: "ali".into(), ..Default::default() }])),
             status: "1 sonuç".into(),
             ..Default::default()
         };
@@ -563,8 +596,8 @@ mod tests {
         ui.on_join_server(move |i| g3.borrow_mut().push(format!("join {i}")));
         el(&ui, "Sunucular").invoke_accessible_default_action();
         let rows = vec![
-            ServerRow { name: "vulu SMP".into(), status: "3/20 · 40 ms".into(), online: true, chat: true },
-            ServerRow { name: "Yaratıcı".into(), status: "Kapalı".into(), online: false, chat: false },
+            ServerRow { name: "vulu SMP".into(), status: "3/20 · 40 ms".into(), online: true, chat: true, ..Default::default() },
+            ServerRow { name: "Yaratıcı".into(), status: "Kapalı".into(), online: false, chat: false, ..Default::default() },
         ];
         ui.set_servers(ServersView { rows: slint::ModelRc::new(slint::VecModel::from(rows)), can_join: true, ..Default::default() });
         i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(500));
@@ -578,7 +611,7 @@ mod tests {
         let ui = window();
         ui.set_screen(2);
         ui.invoke_open_modal(11);
-        let row = |locked| ContentRowView { title: "Sodium".into(), meta: "".into(), enabled: false, locked, confirm: false, update: "".into(), can_rollback: false };
+        let row = |locked| ContentRowView { title: "Sodium".into(), enabled: false, locked, confirm: false, can_rollback: false, ..Default::default() };
         let view = |editable, locked| ContentView {
             rows: slint::ModelRc::new(slint::VecModel::from(vec![row(locked)])),
             editable,

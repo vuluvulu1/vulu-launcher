@@ -152,6 +152,70 @@ pub const UPDATE_CHECK_EVERY: std::time::Duration = std::time::Duration::from_se
 
 pub type Sink = Arc<dyn Fn(Update) + Send + Sync>;
 
+/// Küçük görselleri (mod simgeleri, paket kartları, CurseForge logoları) önbellekten gönderir, eksikleri indirir ya da
+/// jar'dan çıkarır (aynı anda en çok 6; her biri en çok 10 sn, 4 MB). Alınamayan görsel boş kalır, arayüz yer tutucu gösterir.
+async fn fetch_icons(net: Net, sink: Sink, dir: std::path::PathBuf, reqs: Vec<crate::art::IconReq>) {
+    use futures_util::StreamExt;
+    let mut seen = std::collections::HashSet::new();
+    let (have, need): (Vec<_>, Vec<_>) = reqs
+        .into_iter()
+        .filter(|r| !r.key.is_empty() && seen.insert(r.key.clone()) && !crate::art::no_icon_file(&dir, &r.key).exists())
+        .map(|r| {
+            let f = crate::art::icon_file(&dir, &r.key);
+            (r, f)
+        })
+        .partition(|(_, f)| f.is_file());
+    if !have.is_empty() {
+        sink(Update::Icons(have.into_iter().map(|(r, f)| (r.key, f)).collect()));
+    }
+    let got: Vec<(String, std::path::PathBuf)> = futures_util::stream::iter(need)
+        .map(|(r, f)| {
+            let (net, none) = (net.clone(), crate::art::no_icon_file(&dir, &r.key));
+            // görseli olmadığı kesinleşenler işaretlenir (ağ hatası işaretlenmez: sonra yeniden denenir)
+            let mark = move || {
+                let _ = std::fs::write(&none, b"");
+            };
+            async move {
+                let bytes = if r.key.starts_with("jar:") {
+                    let k = r.key.clone();
+                    let b = tokio::task::spawn_blocking(move || crate::art::jar_icon(&k)).await.ok().flatten();
+                    if b.is_none() {
+                        mark();
+                    }
+                    b
+                } else {
+                    let url = if r.key.starts_with("https://") {
+                        r.key.clone()
+                    } else if r.key.starts_with('/') {
+                        net.api_url(&r.key)
+                    } else {
+                        return None;
+                    };
+                    match tokio::time::timeout(std::time::Duration::from_secs(10), net.get_bytes(&url)).await {
+                        Ok(Ok(b)) if b.len() <= 4 * 1024 * 1024 => Some(b.to_vec()),
+                        _ => None,
+                    }
+                }?;
+                let (file, bounds) = (f.clone(), r.bounds);
+                match tokio::task::spawn_blocking(move || crate::art::store_sized(&bytes, bounds, &file)).await.ok()? {
+                    Ok(()) => Some((r.key, f)),
+                    // çözülemeyen biçim (webp, gif…)
+                    Err(_) => {
+                        mark();
+                        None
+                    }
+                }
+            }
+        })
+        .buffer_unordered(6)
+        .filter_map(|x| async move { x })
+        .collect()
+        .await;
+    if !got.is_empty() {
+        sink(Update::Icons(got));
+    }
+}
+
 /// Aynı anda tek görsel indirme turu; sürerken gelen istek bir tur daha ister.
 static ART_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ART_AGAIN: Mutex<Option<ArtJob>> = Mutex::new(None);
@@ -1025,15 +1089,30 @@ impl Worker {
                             meta.push(p.loader.clone());
                         }
                         meta.push(format!("{} {}", p.mods.len(), t(Msg::ContentCount)));
+                        let art = |flag: &str, kind: &str| {
+                            if p.extra.get(flag).and_then(|v| v.as_bool()) == Some(true) {
+                                format!("/packs/{}/{kind}?v={}", crate::art::escape(&p.id), p.revision)
+                            } else {
+                                String::new()
+                            }
+                        };
                         PackRow {
                             id: p.id.clone(),
                             name: p.name.clone(),
                             meta: meta.join(" · "),
                             installed: installed.iter().any(|m| m.shared_pack_id.as_deref() == Some(p.id.as_str())),
+                            icon: art("hasIcon", "icon"),
+                            cover: art("hasCover", "cover"),
                         }
                     })
-                    .collect();
+                    .collect::<Vec<PackRow>>();
+                let mut reqs = Vec::new();
+                for r in &rows {
+                    reqs.push(crate::art::IconReq::new(r.icon.clone(), 96, 96));
+                    reqs.push(crate::art::IconReq::new(r.cover.clone(), 520, 220));
+                }
                 self.send(Update::Packs(rows));
+                self.icons(reqs);
             }
             Err(e) => self.send(Update::Job(JobUpdate::Failed(format!("{}: {e}", t(Msg::PacksFailed))))),
         }
@@ -1066,7 +1145,9 @@ impl Worker {
                 .map(|(hits, total)| (hits.iter().map(cf_row).collect(), total))
                 .map_err(|e| Self::cf_error(&e))
         };
+        let reqs = cf_icon_reqs(&result);
         self.send(Update::CfResults { key, result });
+        self.icons(reqs);
     }
 
     async fn cf_details(&self, id: u32) {
@@ -1239,15 +1320,27 @@ impl Worker {
         }
     }
 
+    /// Küçük görselleri arka planda getirir.
+    fn icons(&self, reqs: Vec<crate::art::IconReq>) {
+        if reqs.is_empty() {
+            return;
+        }
+        let (net, sink, dir) = (self.net.clone(), self.sink.clone(), crate::art::dir(&self.paths.data));
+        tokio::spawn(fetch_icons(net, sink, dir, reqs));
+    }
+
     async fn load_content(&self, folder: &str) {
         let (store, f) = (self.store(), folder.to_string());
+        let base = store.path_of(folder);
         let r = tokio::task::spawn_blocking(move || content::list(&store, &f)).await;
-        let result = match r {
-            Ok(Ok(items)) => Ok(items.iter().map(content_row).collect()),
+        let result: Result<Vec<ContentRow>, String> = match r {
+            Ok(Ok(items)) => Ok(items.iter().map(|i| content_row(i, &base)).collect()),
             Ok(Err(e)) => Err(e.to_string()),
             Err(e) => Err(e.to_string()),
         };
+        let reqs = result.as_ref().map(|rows| rows.iter().map(|r| crate::art::IconReq::new(r.icon.clone(), 64, 64)).collect()).unwrap_or_default();
         self.send(Update::Content { folder: folder.to_string(), result });
+        self.icons(reqs);
     }
 
     /// Aç-kapat / sil: oyun o instance'ta açıkken ve başka iş sürerken reddedilir.
@@ -1312,7 +1405,9 @@ impl Worker {
             .await
             .map_err(|e| Self::cf_error(&e))
         };
+        let reqs = cf_icon_reqs(&result);
         self.send(Update::CfContentResults { key, result });
+        self.icons(reqs);
     }
 
     async fn cf_install_content(&self, folder: String, id: u32, file: Option<u32>) {
@@ -1881,7 +1976,7 @@ impl Worker {
     }
 }
 
-fn content_row(i: &content::ContentItem) -> ContentRow {
+fn content_row(i: &content::ContentItem, base: &std::path::Path) -> ContentRow {
     let mut meta = Vec::new();
     if let Some(s) = &i.source {
         meta.push(s.clone());
@@ -1903,7 +1998,17 @@ fn content_row(i: &content::ContentItem) -> ContentRow {
         locked: i.locked,
         project_id: i.project_id.as_deref().and_then(|p| p.parse().ok()).filter(|_| i.source.as_deref() == Some("curseforge")).unwrap_or(0),
         can_rollback: i.can_rollback,
+        // adres varsa oradan; yoksa mod ya da kaynak paketi dosyasının içindeki simge (shader'da yok)
+        icon: match &i.icon_url {
+            Some(u) if u.starts_with("https://") => u.clone(),
+            _ if i.kind != ContentKind::Shader => crate::art::jar_key(&base.join(&i.file), i.size),
+            _ => String::new(),
+        },
     }
+}
+
+fn cf_icon_reqs(result: &Result<(Vec<CfRow>, u32), String>) -> Vec<crate::art::IconReq> {
+    result.as_ref().map(|(rows, _)| rows.iter().map(|r| crate::art::IconReq::new(r.icon.clone(), 64, 64)).collect()).unwrap_or_default()
 }
 
 /// Arama sonucu satırı.
@@ -1915,6 +2020,7 @@ fn cf_row(m: &CfMod) -> CfRow {
         name: m.name.clone(),
         meta: author.map_or(downloads.clone(), |a| format!("{a} · {downloads}")),
         summary: m.summary.clone(),
+        icon: m.icon().filter(|u| u.starts_with("https://")).unwrap_or_default(),
     }
 }
 

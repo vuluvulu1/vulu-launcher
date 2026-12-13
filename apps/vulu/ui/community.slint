@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip, Link, Field, Icon, RowCard, Caption } from "widgets.slint";
+import { PrimaryButton, GhostButton, Chip, Link, Field, Icon, RowCard, Caption, Thumb } from "widgets.slint";
 
 export struct PersonRow {
     name: string,
@@ -27,6 +27,8 @@ export struct ServerRow {
     status: string,
     online: bool,
     chat: bool,
+    icon: image,
+    has-icon: bool,
 }
 
 export struct ChatRow {
@@ -145,11 +147,7 @@ export component ServersBody inherits VerticalLayout {
                         accessible-action-default => { root.select(i); }
                         HorizontalLayout {
                             padding-left: 10px; padding-right: 8px; spacing: 10px;
-                            Rectangle {
-                                width: 30px; height: 30px; y: (parent.height - self.height) / 2; border-radius: 8px;
-                                background: Theme.accent-soft;
-                                Icon { name: "server"; tint: Theme.accent-edge; size: 15px; }
-                            }
+                            Thumb { y: (parent.height - self.height) / 2; size: 34px; image: s.icon; has-image: s.has-icon; glyph: "server"; }
                             VerticalLayout {
                                 alignment: center; spacing: 1px;
                                 Text { text: s.name; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }

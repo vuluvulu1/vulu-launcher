@@ -411,8 +411,15 @@ pub fn servers_view(h: &Home) -> ServersView {
         .servers
         .iter()
         .map(|s| {
-            let (status, online) = status_text(c.status.get(&s.id));
-            ServerRow { name: s.name.clone().into(), status: status.into(), online, chat: s.chat }
+            let st = c.status.get(&s.id);
+            let (status, online) = status_text(st);
+            // sunucunun kendi simgesi; yoksa bağlı paketin simgesi
+            let icon = st.and_then(|r| r.as_ref().ok()).and_then(|r| crate::art::favicon(&r.favicon)).or_else(|| {
+                let pid = s.pack_id.as_deref()?;
+                let folders: Vec<String> = h.instances.iter().filter(|i| i.pack_id.as_deref() == Some(pid)).map(|i| i.folder.clone()).collect();
+                crate::art::pack_icon_of(&folders)
+            });
+            ServerRow { name: s.name.clone().into(), status: status.into(), online, chat: s.chat, has_icon: icon.is_some(), icon: icon.unwrap_or_default() }
         })
         .collect();
     let cur = c.servers.get(c.sel);

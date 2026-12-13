@@ -5,7 +5,7 @@ import { Modal } from "modal.slint";
 import { SplashWindow } from "splash.slint";
 import { AddPackBody, PackRow } from "add_pack.slint";
 import { CfView, CfVerView, CfRow, CfFileRow, CfVersionsBody } from "curseforge.slint";
-import { InstanceBody, ManualBody, UpdateBody, ManualRow } from "instance.slint";
+import { PackPanel, VerifyBody, ManualBody, UpdateBody, ManualRow } from "instance.slint";
 import { CreateView } from "create_instance.slint";
 import { ContentBody, ContentView, ContentRowView } from "content.slint";
 import { BackupsBody, WorldRow, BackupRow } from "backups.slint";
@@ -324,28 +324,67 @@ export component MainWindow inherits Window {
             install(id) => { root.install(id); }
             cancel-job => { root.cancel-job(); }
         } }
-    Modal {
-        open: root.modal == 2; card-width: 600px; card-height: root.inst-update ? 470px : 410px; close => { root.close-modal(); }
-        title: root.instances.length > 0 ? root.instances[root.selected].name : "Instance";
-        subtitle: root.instances.length > 0 ? root.instances[root.selected].meta : "";
-        // logolu paketlerin kapağında ad zaten yazılı: başlıkla çakışmasın
-        has-cover: root.instances.length > 0 && root.instances[root.selected].has-cover && !root.instances[root.selected].has-logo;
-        cover: root.instances.length > 0 ? root.instances[root.selected].cover : @image-url("");
-        InstanceBody {
-            update: root.inst-update; ram: root.inst-ram; busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
-            cf: root.inst-cf; modpack-version: root.inst-modpack-version;
-            open-content => { root.open-modal(11); }
-            open-versions => { root.open-modal(10); }
-            update-now => { root.update-choice(true); }
-            open-folder => { root.open-folder(); }
-            shortcut => { root.instance-shortcut(); }
-            open-backups => { root.open-modal(9); }
-            set-ram(gb) => { root.set-ram(gb); }
-            delete => { root.delete-instance(); }
+    // paket paneli: içerik (11), yedekler (9), doğrula (2) ve modpack sürümü (10) aynı panelin sekmeleri
+    PackPanel {
+        open: root.modal == 2 || root.modal == 9 || root.modal == 10 || root.modal == 11;
+        tab: root.modal;
+        item: root.instances.length > 0 ? root.instances[root.selected] : { name: "" };
+        cf: root.inst-cf; ram: root.inst-ram; update: root.inst-update;
+        busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
+        close => { root.close-modal(); }
+        select-tab(m) => { if (root.modal != m) { root.open-modal(m); } }
+        set-ram(gb) => { root.set-ram(gb); }
+        update-now => { root.update-choice(true); }
+        open-folder => { root.open-folder(); }
+        shortcut => { root.instance-shortcut(); }
+        delete => { root.delete-instance(); }
+        if root.modal == 2: VerifyBody {
+            busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
+            job-active: root.job-active; job-text: root.job-text; verify-msg: root.verify-msg; verify-ok: root.verify-ok;
+            modpack-version: root.inst-cf ? root.inst-modpack-version : "";
             verify => { root.verify-instance(); }
             cancel-job => { root.cancel-job(); }
-            job-active: root.job-active; job-text: root.job-text; verify-msg: root.verify-msg; verify-ok: root.verify-ok;
-        } }
+        }
+        if root.modal == 11: ContentBody {
+            vertical-stretch: 1;
+            v: root.content; cf: root.content-cf; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
+            tab(i) => { root.content-tab(i); }
+            toggle(i) => { root.content-toggle(i); }
+            remove(i) => { root.content-remove(i); }
+            check-updates => { root.content-check-updates(); }
+            update(i) => { root.content-update(i); }
+            update-all => { root.content-update-all(); }
+            rollback(i) => { root.content-rollback(i); }
+            cancel-confirm => { root.content-cancel-confirm(); }
+            add-local => { root.content-add-local(); }
+            cf-open => { root.content-cf-open(); }
+            cf-back => { root.content-cf-back(); }
+            cf-search(q) => { root.content-cf-search(q); }
+            cf-set-sort(i) => { root.content-cf-set-sort(i); }
+            cf-page(d) => { root.content-cf-page(d); }
+            cf-install(i) => { root.content-cf-install(i); }
+            cancel-job => { root.cancel-job(); }
+        }
+        if root.modal == 9: BackupsBody {
+            vertical-stretch: 1;
+            worlds: root.worlds; selected: root.world-sel; backups: root.backup-rows; enabled: root.bk-enabled;
+            busy: root.bk-busy; job-text: root.bk-job-text; confirm-kind: root.bk-confirm-kind; confirm-file: root.bk-confirm-file;
+            msg: root.bk-msg; msg-ok: root.bk-msg-ok;
+            select-world(i) => { root.select-world(i); }
+            backup-world(w) => { root.backup-world(w); }
+            restore(f) => { root.restore-backup(f); }
+            delete-backup(f) => { root.delete-backup(f); }
+            cancel-confirm => { root.cancel-backup-confirm(); }
+            cancel-job => { root.cancel-job(); }
+            open-folder => { root.open-backups-folder(); }
+        }
+        if root.modal == 10: CfVersionsBody {
+            vertical-stretch: 1;
+            v: root.cf-ver; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
+            choose(i) => { root.cf-switch(i); }
+            cancel-job => { root.cancel-job(); }
+        }
+    }
     Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 700px; card-height: 510px; close => { root.close-modal(); }
         SettingsBody {
             ram: root.s-ram; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
@@ -428,46 +467,4 @@ export component MainWindow inherits Window {
         } }
     Modal { open: root.modal == 8; title: @tr("Güncelleme var"); card-height: 200px; close => { root.close-modal(); }
         UpdateBody { choose(u) => { root.update-choice(u); } } }
-    Modal { open: root.modal == 9; title: @tr("Yedekler"); card-width: 700px; card-height: 470px; close => { root.close-modal(); }
-        BackupsBody {
-            vertical-stretch: 1;
-            worlds: root.worlds; selected: root.world-sel; backups: root.backup-rows; enabled: root.bk-enabled;
-            busy: root.bk-busy; job-text: root.bk-job-text; confirm-kind: root.bk-confirm-kind; confirm-file: root.bk-confirm-file;
-            msg: root.bk-msg; msg-ok: root.bk-msg-ok;
-            select-world(i) => { root.select-world(i); }
-            backup-world(w) => { root.backup-world(w); }
-            restore(f) => { root.restore-backup(f); }
-            delete-backup(f) => { root.delete-backup(f); }
-            cancel-confirm => { root.cancel-backup-confirm(); }
-            cancel-job => { root.cancel-job(); }
-            open-folder => { root.open-backups-folder(); }
-        } }
-    Modal { open: root.modal == 10; title: @tr("Modpack sürümü"); card-width: 700px; card-height: 470px; close => { root.close-modal(); }
-        CfVersionsBody {
-            vertical-stretch: 1;
-            v: root.cf-ver; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
-            choose(i) => { root.cf-switch(i); }
-            cancel-job => { root.cancel-job(); }
-        } }
-    Modal { open: root.modal == 11; title: @tr("İçerik"); card-width: 760px; card-height: 500px; close => { root.close-modal(); }
-        ContentBody {
-            vertical-stretch: 1;
-            v: root.content; cf: root.content-cf; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
-            tab(i) => { root.content-tab(i); }
-            toggle(i) => { root.content-toggle(i); }
-            remove(i) => { root.content-remove(i); }
-            check-updates => { root.content-check-updates(); }
-            update(i) => { root.content-update(i); }
-            update-all => { root.content-update-all(); }
-            rollback(i) => { root.content-rollback(i); }
-            cancel-confirm => { root.content-cancel-confirm(); }
-            add-local => { root.content-add-local(); }
-            cf-open => { root.content-cf-open(); }
-            cf-back => { root.content-cf-back(); }
-            cf-search(q) => { root.content-cf-search(q); }
-            cf-set-sort(i) => { root.content-cf-set-sort(i); }
-            cf-page(d) => { root.content-cf-page(d); }
-            cf-install(i) => { root.content-cf-install(i); }
-            cancel-job => { root.cancel-job(); }
-        } }
 }

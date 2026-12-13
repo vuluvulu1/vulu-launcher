@@ -1,10 +1,13 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip, Field, Icon } from "widgets.slint";
+import { PrimaryButton, GhostButton, Chip, Field, Icon, Thumb } from "widgets.slint";
 
 export struct CfRow {
     name: string,
     meta: string,
     summary: string,
+    icon: image,
+    has-icon: bool,
+    initial: string,
 }
 
 /// kind: 0 release, 1 beta, 2 alpha
@@ -104,13 +107,16 @@ export component CfBody inherits VerticalLayout {
         list := VerticalLayout {
             spacing: 4px;
             for r[i] in root.v.rows: Rectangle {
-                height: 50px; border-radius: Theme.radius;
+                height: 54px; border-radius: Theme.radius;
                 background: row-touch.has-hover && !root.content-mode ? Theme.card.brighter(6%) : Theme.card;
                 border-width: 1px; border-color: row-touch.has-hover && !root.content-mode ? Theme.faint : Theme.line;
                 accessible-role: button; accessible-label: r.name;
                 accessible-action-default => { if (!root.content-mode) { root.open(i); } }
+                HorizontalLayout {
+                    padding-left: 7px; spacing: 10px;
+                    Thumb { y: 7px; size: 40px; image: r.icon; has-image: r.has-icon; letter: r.initial; }
                 VerticalLayout {
-                    padding-left: 12px; padding-right: 10px; padding-top: 6px; padding-bottom: 6px; spacing: 2px;
+                    padding-left: 0px; padding-right: 10px; padding-top: 6px; padding-bottom: 6px; spacing: 2px;
                     HorizontalLayout {
                         spacing: 8px;
                         Text { text: r.name; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
@@ -120,6 +126,7 @@ export component CfBody inherits VerticalLayout {
                         }
                     }
                     Text { text: r.summary; color: Theme.muted; font-size: 11px; overflow: elide; }
+                }
                 }
                 row-touch := TouchArea { enabled: !root.content-mode; clicked => { root.open(i); } mouse-cursor: pointer; }
             }

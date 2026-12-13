@@ -266,6 +266,14 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 quit_if_restart_due();
                 return;
             }
+            if let Update::Icons(list) = u {
+                if art::set_icons(list)
+                    && let Some(ui) = w.upgrade()
+                {
+                    HOME.with(|h| ui::render(&ui, &h.borrow()));
+                }
+                return;
+            }
             if let Update::Art { folder, paths } = u {
                 if art::set(&folder, paths)
                     && let Some(ui) = w.upgrade()

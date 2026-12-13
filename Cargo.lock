@@ -6690,6 +6690,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "discord-rich-presence",
+ "futures-util",
  "hex",
  "i-slint-backend-testing",
  "image",

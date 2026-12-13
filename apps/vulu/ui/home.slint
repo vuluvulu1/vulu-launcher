@@ -60,47 +60,84 @@ component PackCard inherits Rectangle {
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
-/// Oyna düğmesi: basınca ilerleme çubuğuna biçim değiştirerek dönüşür.
-/// kind: 0 oyna, 1 hazırlanıyor, 2 oyunda, 3 hata, 4 çevrimdışı kapalı.
+/// Oyna düğmesi, "ex libris" plakası: çift çerçeveli koyu plaka, italik serif yazı, iki yanda süs çizgisi, üstte ve
+/// altta küçük elmas. Dolgu kehribar değil; çerçeve ve yazı ışır, üstüne gelince plaka içten ısınır. İş sürerken iç
+/// çerçeve soldan sağa mürekkeple dolar. kind: 0 oyna, 1 hazırlanıyor, 2 oyunda, 3 hata, 4 çevrimdışı kapalı.
 export component PlayButton inherits Rectangle {
     in property <int> kind;
     in property <string> text;
     in property <float> progress: -1;
     callback clicked();
     property <bool> active: root.kind == 0 || root.kind == 3;
-    width: root.kind == 1 ? 340px : 270px;
-    height: root.kind == 1 ? 12px : 56px;
-    border-radius: root.kind == 1 ? 6px : 12px;
-    animate width, height, border-radius { duration: Theme.slow; easing: cubic-bezier(0.3, 1.3, 0.5, 1); }
-    border-width: root.kind == 1 ? 0px : 1px;
-    border-color: root.active ? Theme.accent-edge.with-alpha(touch.has-hover ? 1 : 0.75) : Theme.rule;
-    background: root.kind == 1 ? Theme.paper-deep
-        : root.kind == 3 ? @linear-gradient(180deg, Theme.danger.brighter(10%) 0%, Theme.danger.darker(10%) 100%)
-        : root.kind == 2 || root.kind == 4 ? Theme.card
-        : touch.pressed ? @linear-gradient(180deg, Theme.accent-lo 0%, Theme.accent-lo.darker(15%) 100%)
-        : touch.has-hover ? @linear-gradient(180deg, Theme.accent-hi.brighter(10%) 0%, Theme.accent 100%)
-        : @linear-gradient(180deg, Theme.accent-hi 0%, Theme.accent-lo 100%);
-    drop-shadow-blur: root.active ? (touch.has-hover ? 26px : 18px) : 0px;
-    drop-shadow-offset-y: 6px;
-    drop-shadow-color: (root.kind == 3 ? Theme.danger : Theme.accent).with-alpha(0.3);
-    animate drop-shadow-blur { duration: Theme.quick; }
+    property <bool> hot: root.active && touch.has-hover;
+    property <color> edge: root.kind == 3 ? Theme.danger-soft : root.active || root.kind == 1 ? Theme.accent : Theme.faint;
+    width: 292px; height: 76px;
+    // dış halka: ince koyu kehribar çizgi, plakayla arasında boşluk
+    border-radius: 9px;
+    border-width: 1px; border-color: root.edge.with-alpha(root.active ? 0.55 : 0.3);
+    drop-shadow-blur: root.active ? (root.hot ? 34px : 24px) : 0px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: root.edge.with-alpha(root.hot ? 0.42 : 0.28);
+    animate drop-shadow-blur, drop-shadow-color { duration: Theme.slow; }
     accessible-role: button;
     accessible-label: @tr("Oyna");
+    // düğmenin o anki hali (Tekrar dene, Oyunda, Hazırlanıyor)
+    accessible-description: root.kind == 0 ? "" : label.text;
     accessible-enabled: root.active;
     accessible-action-default => { if (root.active) { root.clicked(); } }
-    // ilerleme dolgusu (belirsizse kayan parça)
-    if root.kind == 1: Rectangle {
-        x: 0; height: parent.height; border-radius: parent.border-radius;
-        width: root.progress >= 0 ? parent.width * root.progress : parent.width * 0.3;
-        background: @linear-gradient(90deg, Theme.accent-lo 0%, Theme.accent-hi 100%);
-        animate width { duration: 200ms; }
+
+    plate := Rectangle {
+        x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px;
+        border-radius: 6px;
+        border-width: 1px; border-color: root.edge.with-alpha(root.active ? (root.hot ? 1 : 0.85) : 0.5);
+        background: touch.pressed && root.active ? @linear-gradient(180deg, #1d150d 0%, #2a1e12 100%)
+            : root.hot ? @linear-gradient(180deg, #3d2a16 0%, #261a0f 100%)
+            : @linear-gradient(180deg, #2a1e12 0%, #1b140d 100%);
+        animate background { duration: Theme.quick; }
+        clip: true;
+        // iş sürerken mürekkep dolgusu (oranı belirsizse kayan parça)
+        if root.kind == 1: Rectangle {
+            property <float> t: Math.mod(animation-tick() / 1600ms, 1);
+            x: root.progress >= 0 ? 0px : (parent.width + self.width) * self.t - self.width;
+            width: root.progress >= 0 ? parent.width * root.progress : parent.width * 0.35;
+            background: @linear-gradient(90deg, #c08a4a10 0%, #c08a4a55 100%);
+            animate width { duration: 200ms; }
+        }
+        // iç ince çerçeve
+        Rectangle {
+            x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
+            border-radius: 3px; border-width: 1px; border-color: root.edge.with-alpha(0.3);
+        }
+        HorizontalLayout {
+            alignment: center; spacing: 14px;
+            if root.kind == 0: Rectangle {
+                width: 34px; height: 1px; y: (parent.height - 1px) / 2;
+                background: @linear-gradient(90deg, #c08a4a00 0%, root.edge 100%);
+            }
+            label := Text {
+                text: root.kind == 0 || root.kind == 4 ? @tr("Oyna") : root.kind == 1 ? @tr("Hazırlanıyor") : root.text;
+                font-family: Theme.serif; font-italic: true; font-weight: 600;
+                font-size: root.kind == 0 ? 30px : 20px;
+                letter-spacing: 0.5px;
+                vertical-alignment: center;
+                color: root.kind == 3 ? Theme.danger-soft
+                    : root.kind == 2 || root.kind == 4 ? Theme.muted
+                    : root.hot ? #f3c98c : #e8b878;
+                animate color { duration: Theme.quick; }
+            }
+            if root.kind == 0: Rectangle {
+                width: 34px; height: 1px; y: (parent.height - 1px) / 2;
+                background: @linear-gradient(90deg, root.edge 0%, #c08a4a00 100%);
+            }
+        }
     }
-    if root.kind != 1: Text {
-        text: root.text;
-        color: root.kind == 2 || root.kind == 4 ? Theme.muted : Theme.accent-ink;
-        font-size: root.kind == 0 ? 19px : 14px;
-        font-weight: 700;
-        letter-spacing: root.kind == 0 ? 4px : 0px;
+    // üst ve alt elmas (koyu halkalı)
+    for top in [true, false]: Path {
+        x: (parent.width - 11px) / 2; y: top ? 0.5px : parent.height - 11.5px; width: 11px; height: 11px;
+        viewbox-width: 11; viewbox-height: 11;
+        commands: "M5.5 0L11 5.5L5.5 11L0 5.5z";
+        fill: root.edge.with-alpha(root.active || root.kind == 1 ? 1 : 0.5);
+        stroke: #17130f; stroke-width: 2px;
     }
     touch := TouchArea { enabled: root.active; clicked => { root.clicked(); } mouse-cursor: root.active ? pointer : default; }
 }
@@ -258,7 +295,7 @@ export component HomeScreen inherits Rectangle {
             Rectangle { height: 28px; }
             // sabit yükseklik: düğme çubuğa dönüşürken yerleşim oynamasın
             Rectangle {
-                height: 56px;
+                height: 76px;
                 PlayButton {
                     x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
                     kind: root.play-kind; text: root.play-text; progress: root.play-progress;
@@ -273,7 +310,7 @@ export component HomeScreen inherits Rectangle {
             }
             HorizontalLayout {
                 alignment: center;
-                Pill { icon: "dots"; text: @tr("Paket ayarları"); clicked => { root.open-modal(2); } }
+                Pill { icon: "dots"; text: @tr("Paket ayarları"); clicked => { root.open-modal(11); } }
             }
         }
 

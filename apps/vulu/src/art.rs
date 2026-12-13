@@ -1,5 +1,9 @@
 //! Paket görselleri (kapak, logo, simge): sunucudan iner, küçültülüp `cache/art/`'a PNG olarak yazılır; ana ekran
 //! oradan okur. Çevrimdışıyken önbellektekiler gösterilir. Görsel alınamazsa kart baş harfle, sahne loş ışıkla kalır.
+//!
+//! Küçük görseller (mod simgeleri, paket kartları, CurseForge logoları) aynı klasörde `i-<anahtar özeti>.png` olarak
+//! durur. Anahtar kaynağı söyler: `https://…` adres, `/…` sunucu API yolu, `jar:<yol>` yerel mod/kaynak paketi dosyasının
+//! içindeki simge.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -100,7 +104,7 @@ pub fn wants(meta: &InstanceMeta, pack: Option<&SharedPack>, dir: &Path) -> Vec<
     }
 }
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     s.bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
         .collect()
@@ -154,6 +158,96 @@ pub fn prune(dir: &Path, pack_id: &str, keep_rev: u32) {
 
 /// İndirilen baytları çözer (PNG/JPEG), sınıra sığacak kadar küçültür ve PNG olarak yazar.
 pub fn store(bytes: &[u8], kind: Kind, file: &Path) -> anyhow::Result<()> {
+    store_sized(bytes, kind.bounds(), file)
+}
+
+/// İstenen küçük görsel: anahtar ve küçültme sınırı.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IconReq {
+    pub key: String,
+    pub bounds: (u32, u32),
+}
+
+impl IconReq {
+    pub fn new(key: impl Into<String>, w: u32, h: u32) -> Self {
+        IconReq { key: key.into(), bounds: (w, h) }
+    }
+}
+
+/// Anahtarın önbellek dosyası.
+pub fn icon_file(dir: &Path, key: &str) -> PathBuf {
+    dir.join(format!("i-{:016x}.png", fnv(key)))
+}
+
+/// "Bu anahtarın görseli yok" işareti (simgesiz jar, çözülemeyen biçim): her açılışta yeniden denenmesin.
+pub fn no_icon_file(dir: &Path, key: &str) -> PathBuf {
+    dir.join(format!("i-{:016x}.none", fnv(key)))
+}
+
+/// `jar:` anahtarı: yerel dosyanın yolu ve boyutu (dosya değişince anahtar da değişir).
+pub fn jar_key(path: &Path, size: u64) -> String {
+    format!("jar:{}#{size}", path.display())
+}
+
+/// Yerel mod/kaynak paketi dosyasının içindeki simge: fabric/quilt `icon`, (neo)forge `logoFile`, yoksa `pack.png`.
+/// Kapalı (`.disabled`) dosyaya da bakılır.
+pub fn jar_icon(key: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let path = key.strip_prefix("jar:")?.rsplit_once('#')?.0;
+    let path = Path::new(path);
+    let file = std::fs::File::open(path).or_else(|_| std::fs::File::open(format!("{}.disabled", path.display()))).ok()?;
+    let mut zip = zip::ZipArchive::new(file).ok()?;
+    // zip'in bildirdiği boyuta güvenilmez: okunan bayt da sınırlanır
+    fn read_capped(r: impl Read, cap: u64) -> Option<Vec<u8>> {
+        let mut b = Vec::new();
+        r.take(cap + 1).read_to_end(&mut b).ok()?;
+        (b.len() as u64 <= cap).then_some(b)
+    }
+    let mut text = |name: &str| -> Option<String> {
+        let e = zip.by_name(name).ok()?;
+        String::from_utf8(read_capped(e, 256 * 1024)?).ok()
+    };
+    let mut names = Vec::new();
+    for meta in ["fabric.mod.json", "quilt.mod.json"] {
+        if let Some(j) = text(meta).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+            let icon = if meta == "quilt.mod.json" { &j["quilt_loader"]["metadata"]["icon"] } else { &j["icon"] };
+            match icon {
+                serde_json::Value::String(s) => names.push(s.clone()),
+                // boyuta göre liste: en büyüğü
+                serde_json::Value::Object(m) => {
+                    if let Some((_, v)) = m.iter().max_by_key(|(k, _)| k.parse::<u32>().unwrap_or(0)) {
+                        names.extend(v.as_str().map(str::to_string));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for meta in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+        if let Some(t) = text(meta) {
+            for line in t.lines() {
+                let l = line.trim();
+                if let Some(v) = l.strip_prefix("logoFile").map(str::trim).and_then(|v| v.strip_prefix('=')) {
+                    names.push(v.trim().trim_matches('"').to_string());
+                }
+            }
+        }
+    }
+    names.push("pack.png".into());
+    for n in names {
+        let n = n.trim_start_matches('/');
+        if n.is_empty() || n.contains("..") {
+            continue;
+        }
+        if let Some(b) = zip.by_name(n).ok().and_then(|e| read_capped(e, 4 * 1024 * 1024)) {
+            return Some(b);
+        }
+    }
+    None
+}
+
+/// Baytları çözer, sınıra sığdırır ve PNG olarak yazar (geçici dosya + yeniden adlandırma).
+pub fn store_sized(bytes: &[u8], (mw, mh): (u32, u32), file: &Path) -> anyhow::Result<()> {
     // bozuk ya da kötü niyetli bir dosya belleği şişirmesin
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
@@ -162,12 +256,13 @@ pub fn store(bytes: &[u8], kind: Kind, file: &Path) -> anyhow::Result<()> {
     limits.max_alloc = Some(256 * 1024 * 1024);
     reader.limits(limits);
     let img = reader.decode()?;
-    let (mw, mh) = kind.bounds();
     let img = if img.width() > mw || img.height() > mh { img.resize(mw, mh, image::imageops::FilterType::Triangle) } else { img };
     if let Some(p) = file.parent() {
         std::fs::create_dir_all(p)?;
     }
-    let tmp = file.with_extension("tmp");
+    // eşzamanlı iki yazım aynı geçici dosyayı paylaşmasın
+    static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let tmp = file.with_extension(format!("tmp{}-{}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     img.to_rgba8().save_with_format(&tmp, image::ImageFormat::Png)?;
     std::fs::rename(&tmp, file)?;
     Ok(())
@@ -184,6 +279,79 @@ struct Loaded {
 
 thread_local! {
     static LOADED: RefCell<HashMap<String, (ArtPaths, Loaded)>> = RefCell::new(HashMap::new());
+    /// küçük görseller: anahtar → resim (okunamadıysa None, tekrar denenmez)
+    static ICONS: RefCell<HashMap<String, Option<slint::Image>>> = RefCell::new(HashMap::new());
+}
+
+/// Önbelleğe inmiş küçük görselleri yükler; yeni bir şey geldiyse true.
+pub fn set_icons(list: Vec<(String, PathBuf)>) -> bool {
+    ICONS.with(|m| {
+        let mut m = m.borrow_mut();
+        let mut changed = false;
+        for (k, p) in list {
+            if m.get(&k).is_some_and(Option::is_some) {
+                continue;
+            }
+            let img = slint::Image::load_from_path(&p).ok();
+            changed |= img.is_some();
+            m.insert(k, img);
+        }
+        changed
+    })
+}
+
+/// Anahtarın resmi (henüz inmediyse yok).
+pub fn icon(key: &str) -> Option<slint::Image> {
+    if key.is_empty() {
+        return None;
+    }
+    ICONS.with(|m| m.borrow().get(key).cloned().flatten())
+}
+
+/// Sunucunun ping cevabındaki simge (`data:image/png;base64,…`): bir kez çözülür, sonra hazır.
+pub fn favicon(data: &str) -> Option<slint::Image> {
+    use base64::Engine;
+    let b64 = data.strip_prefix("data:image/png;base64,")?;
+    let key = format!("fav:{:016x}", fnv(b64));
+    if let Some(i) = ICONS.with(|m| m.borrow().get(&key).cloned()) {
+        return i;
+    }
+    // satır sonlu base64 de olur; boyut başlıktan sınırlanır (çözmeden önce)
+    let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+    let img = base64::engine::general_purpose::STANDARD
+        .decode(clean)
+        .ok()
+        .and_then(|b| {
+            let mut r = image::ImageReader::with_format(std::io::Cursor::new(b), image::ImageFormat::Png);
+            let mut l = image::Limits::default();
+            l.max_image_width = Some(256);
+            l.max_image_height = Some(256);
+            l.max_alloc = Some(4 * 1024 * 1024);
+            r.limits(l);
+            r.decode().ok()
+        })
+        .map(|i| {
+            let i = i.to_rgba8();
+            let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(i.as_raw(), i.width(), i.height());
+            slint::Image::from_rgba8(buf)
+        });
+    ICONS.with(|m| {
+        let mut m = m.borrow_mut();
+        // simgesini sık değiştiren sunucu haritayı şişirmesin
+        if m.len() > 2000 {
+            m.retain(|k, _| !k.starts_with("fav:"));
+        }
+        m.insert(key, img.clone());
+    });
+    img
+}
+
+/// Bağlı paketin simgesi (sunucu satırları için): o pakete bağlı ilk instance'ınki.
+pub fn pack_icon_of(folders: &[String]) -> Option<slint::Image> {
+    LOADED.with(|m| {
+        let m = m.borrow();
+        folders.iter().find_map(|f| m.get(f).and_then(|(_, l)| l.icon.clone()))
+    })
 }
 
 fn load(p: &Option<PathBuf>) -> Option<slint::Image> {
@@ -284,6 +452,32 @@ mod tests {
         prune(d.path(), "x", 7);
         let left: Vec<_> = std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         assert_eq!(left, ["p-x-5-3-cover.png"]);
+    }
+
+    #[test]
+    fn jar_icon_follows_mod_metadata() {
+        use std::io::Write;
+        let d = tempfile::tempdir().unwrap();
+        let jar = |name: &str, files: &[(&str, &[u8])]| {
+            let p = d.path().join(name);
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&p).unwrap());
+            for (n, b) in files {
+                z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+                z.write_all(b).unwrap();
+            }
+            z.finish().unwrap();
+            p
+        };
+        let fabric = jar("a.jar", &[("fabric.mod.json", br#"{"icon":{"16":"s.png","128":"assets/a/big.png"}}"#), ("assets/a/big.png", b"BIG"), ("s.png", b"S")]);
+        assert_eq!(jar_icon(&jar_key(&fabric, 1)).as_deref(), Some(&b"BIG"[..]));
+        let forge = jar("b.jar", &[("META-INF/mods.toml", b"[[mods]]\nlogoFile = \"logo.png\"\n"), ("logo.png", b"L")]);
+        assert_eq!(jar_icon(&jar_key(&forge, 1)).as_deref(), Some(&b"L"[..]));
+        // kapalı dosya da okunur; kaynak paketi pack.png
+        let rp = jar("c.zip.disabled", &[("pack.png", b"P")]);
+        assert_eq!(jar_icon(&jar_key(&d.path().join("c.zip"), 1)).as_deref(), Some(&b"P"[..]));
+        let none = jar("d.jar", &[("fabric.mod.json", br#"{"icon":"../x.png"}"#)]);
+        assert_eq!(jar_icon(&jar_key(&none, 1)), None);
+        let _ = rp;
     }
 
     #[test]

@@ -343,17 +343,11 @@ msgstr "All"
 msgid "Modpack ara"
 msgstr "Search modpacks"
 
-msgid "Modpack sürümü"
-msgstr "Modpack version"
-
 msgid "Popüler"
 msgstr "Popular"
 
 msgid "Sürüm değişince paketin dosyaları yenisine eşitlenir; kendi eklediğin mod ve ayarlara dokunulmaz. Ayar dosyaları (config, options.txt...) yenisiyle değişir; eskisinin kopyası sürüm klasöründeki surum-yedekleri içine konur. Önce dünyaların yedeği alınır."
 msgstr "When the version changes, the pack's files are synced to the new one; mods you added yourself are left alone. Settings files (config, options.txt...) are replaced by the new ones; a copy of the old ones goes to surum-yedekleri in the instance folder. Your worlds are backed up first."
-
-msgid "Sürümü değiştir"
-msgstr "Change version"
 
 msgid "Sıralama"
 msgstr "Sort"
@@ -535,9 +529,6 @@ msgstr "Radio"
 msgid "Arkadaşları sitede yönet ↗"
 msgstr "Manage friends on the site ↗"
 
-msgid "Bu paketin yeni bir sürümü var."
-msgstr "A new version of this pack is available."
-
 msgid "Geri"
 msgstr "Back"
 
@@ -565,18 +556,6 @@ msgstr "Loading packs…"
 msgid "RADYO"
 msgstr "RADIO"
 
-msgid "dünya yedekleri"
-msgstr "world backups"
-
-msgid "eksik ve bozuk dosyalar"
-msgstr "missing and broken files"
-
-msgid "modlar, dokular, shader'lar"
-msgstr "mods, resource packs, shaders"
-
-msgid "modpack sürümleri"
-msgstr "modpack versions"
-
 msgid "paketten"
 msgstr "from pack"
 
@@ -597,3 +576,24 @@ msgstr "♪ Radio"
 
 msgid "♪ Şu an çalıyor"
 msgstr "♪ Now playing"
+
+msgid "Doğrula"
+msgstr "Verify"
+
+msgid "Eksik ya da bozuk dosyaları bulur ve yeniden indirir. Dünyalara ve ayarlara dokunmaz."
+msgstr "Finds missing or broken files and downloads them again. Worlds and settings are left alone."
+
+msgid "Hazırlanıyor"
+msgstr "Getting ready"
+
+msgid "Modpack sürümü: {}"
+msgstr "Modpack version: {}"
+
+msgid "Sürüm"
+msgstr "Version"
+
+msgid "Yedek klasörü"
+msgstr "Backup folder"
+
+msgid "Yeni sürüm var"
+msgstr "New version available"

@@ -105,19 +105,22 @@ export component IconButton inherits Rectangle {
     in property <bool> dot: false;
     in property <bool> solid: false;
     in property <color> tint: Theme.ink;
+    in property <bool> enabled: true;
     callback clicked();
     width: 32px; height: 32px;
     border-radius: self.height / 2;
-    background: root.solid ? (touch.has-hover ? #110e0be6 : #110e0bb3) : touch.has-hover ? Theme.card : transparent;
+    opacity: root.enabled ? 1 : 0.4;
+    background: root.solid ? (touch.has-hover ? #110e0be6 : #110e0bb3) : touch.has-hover && root.enabled ? Theme.card : transparent;
     animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
     Icon { name: root.icon; tint: root.tint; size: 16px; }
     if root.dot: Rectangle {
         x: parent.width - 12px; y: 6px; width: 7px; height: 7px; border-radius: 4px; background: Theme.accent;
     }
-    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
 /// Simge + yazı hap düğmesi (resmin üstündeki gezinme).
@@ -330,4 +333,28 @@ export component RowCard inherits Rectangle {
     animate background { duration: Theme.quick; }
     rt := TouchArea { enabled: root.hoverable; clicked => { root.clicked(); } mouse-cursor: root.hoverable ? pointer : default; }
     @children
+}
+
+/// Küçük resim (mod simgesi, logo, sunucu simgesi); resim yoksa baş harf ya da simge yer tutucusu.
+export component Thumb inherits Rectangle {
+    in property <image> image;
+    in property <bool> has-image;
+    /// yer tutucu: baş harf (boşsa `glyph` simgesi)
+    in property <string> letter;
+    in property <string> glyph: "box";
+    in property <length> size: 34px;
+    width: root.size; height: root.size;
+    border-radius: root.size * 0.24;
+    clip: true;
+    background: root.has-image ? Theme.well : Theme.accent-soft;
+    border-width: root.has-image ? 0px : 1px; border-color: Theme.accent.with-alpha(0.3);
+    accessible-role: none;
+    // küçük piksel simgeler (16–32 px) keskin büyür; büyük resimler yumuşak küçülür
+    if root.has-image && root.image.width <= 32: Image { width: parent.width; height: parent.height; source: root.image; image-fit: ImageFit.contain; image-rendering: pixelated; accessible-role: none; }
+    if root.has-image && root.image.width > 32: Image { width: parent.width; height: parent.height; source: root.image; image-fit: ImageFit.contain; accessible-role: none; }
+    if !root.has-image && root.letter != "": Text {
+        text: root.letter; font-family: Theme.serif; font-weight: 700; font-size: root.size * 0.46; color: Theme.accent-edge;
+        accessible-role: none;
+    }
+    if !root.has-image && root.letter == "": Icon { name: root.glyph; tint: Theme.accent-edge; size: root.size * 0.5; }
 }

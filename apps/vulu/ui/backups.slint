@@ -142,6 +142,6 @@ export component BackupsBody inherits VerticalLayout {
             text: root.enabled || root.busy ? "" : @tr("Oyun açıkken ya da başka iş sürerken yedekleme kapalı.");
             color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
         }
-        GhostButton { height: 30px; icon: "folder"; text: @tr("Klasörü aç"); clicked => { root.open-folder(); } }
+        GhostButton { height: 30px; icon: "folder"; text: @tr("Yedek klasörü"); clicked => { root.open-folder(); } }
     }
 }

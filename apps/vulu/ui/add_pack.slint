@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Icon, RowCard } from "widgets.slint";
+import { PrimaryButton, GhostButton, Icon, RowCard, Thumb } from "widgets.slint";
 import { CfBody, CfView } from "curseforge.slint";
 import { CreateBody, CreateView } from "create_instance.slint";
 
@@ -8,6 +8,59 @@ export struct PackRow {
     name: string,
     meta: string,
     installed: bool,
+    icon: image,
+    has-icon: bool,
+    cover: image,
+    has-cover: bool,
+    initial: string,
+}
+
+/// vulu Packs kartı: kapak (yoksa loş renkli zemin), üstüne binen simge, ad, sürüm satırı, kur düğmesi.
+component PackCardBig inherits Rectangle {
+    in property <PackRow> p;
+    in property <int> index;
+    in property <bool> job-active;
+    in property <string> job-pack;
+    in property <string> job-text;
+    callback install(string);
+    callback cancel-job();
+    property <bool> mine: root.job-active && root.job-pack == root.p.id;
+    border-radius: 11px; clip: true;
+    background: Theme.card; border-width: 1px; border-color: hover.has-hover ? Theme.faint : Theme.line;
+    animate border-color { duration: Theme.quick; }
+    accessible-role: list-item; accessible-label: root.p.name;
+    hover := TouchArea { }
+    // kapak
+    Rectangle {
+        y: 0; height: 96px;
+        background: Math.mod(root.index, 4) == 0 ? @linear-gradient(135deg, #4a3520 0%, #1f160e 100%)
+            : Math.mod(root.index, 4) == 1 ? @linear-gradient(135deg, #34402f 0%, #181d15 100%)
+            : Math.mod(root.index, 4) == 2 ? @linear-gradient(135deg, #3f3048 0%, #1c1620 100%)
+            : @linear-gradient(135deg, #2c3a44 0%, #141b20 100%);
+        if root.p.has-cover: Image { width: parent.width; height: parent.height; source: root.p.cover; image-fit: ImageFit.cover; accessible-role: none; }
+        Rectangle { background: @linear-gradient(180deg, #00000000 55%, #201a15cc 100%); }
+    }
+    Thumb { x: 12px; y: 96px - 22px; size: 44px; image: root.p.icon; has-image: root.p.has-icon; letter: root.p.initial; border-width: 2px; border-color: Theme.card; }
+    VerticalLayout {
+        y: 100px; height: parent.height - 100px;
+        padding-left: 12px; padding-right: 10px; padding-top: 22px; padding-bottom: 10px; spacing: 2px;
+        Text { text: root.p.name; color: Theme.ink-bright; font-size: 13.5px; font-weight: 700; overflow: elide; }
+        Text { text: root.mine ? root.job-text : root.p.meta; color: Theme.muted; font-size: 11px; overflow: elide; }
+        Rectangle { }
+        HorizontalLayout {
+            alignment: end; height: 32px;
+            if root.p.installed: HorizontalLayout {
+                spacing: 4px;
+                Icon { name: "check"; tint: Theme.ok; size: 14px; y: (parent.height - self.height) / 2; }
+                Text { text: @tr("Kurulu"); color: Theme.ok; font-size: 12px; vertical-alignment: center; }
+            }
+            if !root.p.installed && !root.mine: PrimaryButton {
+                width: 84px; height: 32px; icon: "download"; text: @tr("Kur"); enabled: !root.job-active;
+                clicked => { root.install(root.p.id); }
+            }
+            if root.mine: GhostButton { height: 32px; text: @tr("İptal"); tint: Theme.danger-soft; clicked => { root.cancel-job(); } }
+        }
+    }
 }
 
 component SourceCard inherits Rectangle {
@@ -98,41 +151,18 @@ export component AddPackBody inherits VerticalLayout {
     if root.source == 0 && root.packs.length == 0: Rectangle {
         Text { text: root.job-error != "" ? root.job-error : @tr("Paketler yükleniyor…"); color: root.job-error != "" ? Theme.danger : Theme.muted; font-size: 13px; wrap: word-wrap; }
     }
+    // üçlü kart ızgarası
     if root.source == 0 && root.packs.length > 0: Flickable {
-        content-height: list.preferred-height;
-        list := VerticalLayout {
-            spacing: 6px;
-            for p in root.packs: RowCard {
-                hoverable: false;
-                height: root.job-active && root.job-pack == p.id ? 74px : 54px;
-                animate height { duration: Theme.quick; }
-                VerticalLayout {
-                    padding-left: 14px; padding-right: 10px; padding-top: 9px; padding-bottom: 9px; spacing: 4px;
-                    HorizontalLayout {
-                        spacing: 10px;
-                        VerticalLayout {
-                            alignment: center;
-                            Text { text: p.name; color: Theme.ink; font-size: 14px; font-weight: 600; }
-                            Text { text: p.meta; color: Theme.muted; font-size: 11px; }
-                        }
-                        if p.installed: HorizontalLayout {
-                            spacing: 4px;
-                            Icon { name: "check"; tint: Theme.ok; size: 14px; y: (parent.height - self.height) / 2; }
-                            Text { text: @tr("Kurulu"); color: Theme.ok; font-size: 12px; vertical-alignment: center; }
-                        }
-                        if !p.installed && !(root.job-active && root.job-pack == p.id): PrimaryButton {
-                            width: 84px; height: 34px; icon: "download"; text: @tr("Kur"); enabled: !root.job-active;
-                            clicked => { root.install(p.id); }
-                        }
-                        if root.job-active && root.job-pack == p.id: GhostButton {
-                            text: @tr("İptal"); tint: Theme.danger-soft; clicked => { root.cancel-job(); }
-                        }
-                    }
-                    if root.job-active && root.job-pack == p.id: Text {
-                        text: root.job-text; color: Theme.muted; font-size: 11px; overflow: elide;
-                    }
-                }
-            }
+        vertical-stretch: 1;
+        property <length> cw: (self.width - 2 * 10px) / 3;
+        property <length> ch: 204px;
+        content-height: ceil(root.packs.length / 3) * (self.ch + 10px);
+        for p[i] in root.packs: PackCardBig {
+            x: Math.mod(i, 3) * (parent.cw + 10px); y: floor(i / 3) * (parent.ch + 10px);
+            width: parent.cw; height: parent.ch;
+            p: p; index: i; job-active: root.job-active; job-pack: root.job-pack; job-text: root.job-text;
+            install(id) => { root.install(id); }
+            cancel-job => { root.cancel-job(); }
         }
     }
     if root.source == 0 && root.job-error != "" && root.packs.length > 0: Text {

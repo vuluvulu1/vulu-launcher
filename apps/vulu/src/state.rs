@@ -55,6 +55,9 @@ pub struct PackRow {
     /// "26.3 · Fabric · 129 içerik"
     pub meta: String,
     pub installed: bool,
+    /// görsel anahtarları (`art::icon`); yoksa boş
+    pub icon: String,
+    pub cover: String,
 }
 
 /// CurseForge arama sonucu satırı.
@@ -65,6 +68,8 @@ pub struct CfRow {
     /// "yazar · 1.2M indirme"
     pub meta: String,
     pub summary: String,
+    /// logo adresi (`art::icon` anahtarı); yoksa boş
+    pub icon: String,
 }
 
 /// Modpack sürümü (dosyası). `kind`: 0 release, 1 beta, 2 alpha.
@@ -150,6 +155,8 @@ pub struct ContentRow {
     /// CurseForge proje kimliği (yoksa 0).
     pub project_id: u32,
     pub can_rollback: bool,
+    /// simge anahtarı (`art::icon`): adres ya da `jar:` yolu; yoksa boş
+    pub icon: String,
 }
 
 /// İçerik için CurseForge aramasının anahtarı (eski cevaplar atılsın).
@@ -521,6 +528,8 @@ pub struct UpdateOffer {
 pub enum Update {
     /// Paket görselleri önbellekte (arayüz yükler; durum değişmez).
     Art { folder: String, paths: crate::art::ArtPaths },
+    /// Önbelleğe inmiş küçük görseller (anahtar, dosya).
+    Icons(Vec<(String, std::path::PathBuf)>),
     /// Daha yeni bir sürüm var.
     UpdateAvailable { version: String, notes: String },
     UpdateProgress(f32),
@@ -1077,6 +1086,18 @@ impl Home {
     pub fn on_modal(&mut self, m: Modal) -> Option<Cmd> {
         if self.modal == Modal::Servers && m != Modal::Servers {
             self.on_community_closed();
+        }
+        // paket panelinin sekmeleri arasında gezinirken içerik listesi (arama, sekme, sonuçlar) yeniden kurulmaz
+        let pack_tab = |m: Modal| matches!(m, Modal::Instance | Modal::Backups | Modal::CfVersions | Modal::Content);
+        if m == Modal::Content
+            && pack_tab(self.modal)
+            && self.content.error.is_none()
+            && !self.content.loading
+            && self.current().is_some_and(|c| c.folder == self.content.folder)
+        {
+            self.modal = m;
+            self.backup_confirm = None;
+            return None;
         }
         self.modal = m;
         self.backup_confirm = None;
@@ -1653,7 +1674,7 @@ impl Home {
 
     pub fn apply(&mut self, u: Update) {
         match u {
-            Update::Art { .. } => {}
+            Update::Art { .. } | Update::Icons(_) => {}
             Update::Community(c) => self.apply_community(c),
             Update::Radio(r) => {
                 if let Some(c) = self.apply_radio(r) {
@@ -2789,7 +2810,7 @@ mod tests {
     // --- F5c: kendi instance ve içerik ---
 
     fn content_row(kind: u8, file: &str, locked: bool) -> ContentRow {
-        ContentRow { kind, file: file.into(), title: file.into(), meta: String::new(), enabled: true, locked, project_id: 0, can_rollback: false }
+        ContentRow { kind, file: file.into(), title: file.into(), meta: String::new(), enabled: true, locked, project_id: 0, can_rollback: false, icon: String::new() }
     }
 
     fn own_home() -> Home {
@@ -2810,6 +2831,19 @@ mod tests {
             folder: folder.into(),
             result: Ok(vec![content_row(0, "mods/a.jar", false), content_row(0, "mods/b.jar", true), content_row(1, "resourcepacks/r.zip", false)]),
         });
+    }
+
+    #[test]
+    fn pack_tabs_keep_the_loaded_content_list() {
+        let mut h = own_home();
+        h.on_modal(Modal::Content);
+        loaded(&mut h, "own");
+        h.content.tab = 1;
+        assert!(matches!(h.on_modal(Modal::Backups), Some(Cmd::LoadBackups(_))));
+        assert_eq!(h.on_modal(Modal::Content), None, "sekme dönüşünde yeniden yüklenmez");
+        assert_eq!(h.content.tab, 1);
+        h.on_modal(Modal::None);
+        assert_eq!(h.on_modal(Modal::Content), Some(Cmd::LoadContent("own".into())), "panel yeniden açılınca tazelenir");
     }
 
     #[test]

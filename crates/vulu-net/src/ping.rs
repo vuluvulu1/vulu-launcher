@@ -21,6 +21,8 @@ pub struct ServerStatus {
     /// Renk kodları atılmış düz metin.
     pub motd: String,
     pub ping_ms: u32,
+    /// Sunucunun simgesi (`data:image/png;base64,...`, 64×64); yoksa boş.
+    pub favicon: String,
 }
 
 /// `host:port` → (host, port); port yoksa ya da geçersizse 25565.
@@ -100,6 +102,7 @@ fn parse_status(j: &serde_json::Value, ping_ms: u32) -> ServerStatus {
         version: strip_codes(j["version"]["name"].as_str().unwrap_or("")).chars().take(60).collect(),
         motd: motd.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"),
         ping_ms,
+        favicon: j["favicon"].as_str().filter(|f| f.starts_with("data:image/png;base64,") && f.len() <= 64 * 1024).unwrap_or("").to_string(),
     }
 }
 
@@ -230,11 +233,20 @@ mod tests {
         assert_eq!(hs[15], 1);
     }
 
+    #[test]
+    fn favicon_only_png_data() {
+        let j = |f: &str| serde_json::json!({ "favicon": f });
+        assert_eq!(parse_status(&j("data:image/png;base64,AAAA"), 1).favicon, "data:image/png;base64,AAAA");
+        assert_eq!(parse_status(&j("https://x/y.png"), 1).favicon, "");
+        assert_eq!(parse_status(&j(&format!("data:image/png;base64,{}", "A".repeat(70_000))), 1).favicon, "", "çok büyük");
+    }
+
     #[tokio::test]
     async fn plain_string_description() {
         let (port, _h) = fake(r#"{"version":{"name":"1.20.1"},"players":{"max":5,"online":0},"description":"Merhaba"}"#).await;
         let st = ping(&format!("127.0.0.1:{port}"), Duration::from_secs(3)).await.unwrap();
         assert_eq!(st.motd, "Merhaba");
+        assert_eq!(st.favicon, "", "simgesiz sunucu");
     }
 
     #[tokio::test]
