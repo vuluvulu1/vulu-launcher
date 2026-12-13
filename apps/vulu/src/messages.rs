@@ -68,6 +68,9 @@ pub enum Msg {
     UninstallFailed,
     CloseLauncherFirst,
     GameAlreadyOpen,
+    TakeoverDone,
+    TakeoverWaiting,
+    TakeoverPartial,
     DeleteGameRunning,
     UpdateAvailable,
     UpdateWaiting,
@@ -218,6 +221,9 @@ pub const ALL: &[Msg] = &[
     Msg::UninstallFailed,
     Msg::CloseLauncherFirst,
     Msg::GameAlreadyOpen,
+    Msg::TakeoverDone,
+    Msg::TakeoverWaiting,
+    Msg::TakeoverPartial,
     Msg::DeleteGameRunning,
     Msg::UpdateAvailable,
     Msg::UpdateWaiting,
@@ -386,6 +392,18 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         Msg::InstallFailed => ("Kurulamadı", "Install failed"),
         Msg::UninstallFailed => ("Kaldırılamadı", "Uninstall failed"),
         Msg::DeleteGameRunning => ("Oyun açıkken paket silinemez; önce oyunu kapat.", "A pack cannot be deleted while its game is running; close the game first."),
+        Msg::TakeoverDone => (
+            "Eski launcher'daki paketlerin, dünyaların ve ayarların buraya taşındı.",
+            "Your packs, worlds and settings from the old launcher were moved here.",
+        ),
+        Msg::TakeoverWaiting => (
+            "Eski launcher (ya da onun açtığı oyun) açık. Kapatıp vulu'yu yeniden açınca paketlerin ve dünyaların buraya taşınacak.",
+            "The old launcher (or a game it started) is running. Close it and reopen vulu to move your packs and worlds here.",
+        ),
+        Msg::TakeoverPartial => (
+            "Eski launcher'ın verilerinin bir kısmı taşınamadı; vulu'yu yeniden açınca kalanı denenecek.",
+            "Some of the old launcher's data could not be moved; the rest will be tried when you reopen vulu.",
+        ),
         Msg::GameAlreadyOpen => ("Bu paketin oyunu zaten açık.", "This pack's game is already running."),
         Msg::CloseLauncherFirst => (
             "vulu şu an açık (tepside olabilir). Önce kapat, sonra yeniden dene.",

@@ -31,6 +31,21 @@ impl Paths {
         Some(Self::under(&data_home()?.join("vuluLauncher")))
     }
 
+    /// Yayın kökü: Linux `~/.local/share/vulu-data`, Windows `%LOCALAPPDATA%\vulu-data` (kurulum klasörü `vulu` ve eski
+    /// launcher'ın `vuluLauncher` klasöründen ayrı).
+    pub fn release() -> Option<Self> {
+        Some(Self::under(&data_home()?.join("vulu-data")))
+    }
+
+    /// Uygulamanın kökü: `VULU_DATA_ROOT` (mutlak) verilmişse o; geliştirme derlemesinde (`dev`) geliştirme kökü, değilse
+    /// yayın kökü. Geliştirme yapısı gerçek veriye hiç dokunmaz.
+    pub fn app(dev: bool) -> Option<Self> {
+        if let Some(r) = std::env::var_os("VULU_DATA_ROOT").map(PathBuf::from).filter(|p| p.is_absolute()) {
+            return Some(Self::under(&r));
+        }
+        if dev { Self::dev() } else { Self::release() }
+    }
+
     /// Rust launcher'ın geliştirme kökü (`~/.local/share/vulu-rs-dev`).
     pub fn dev() -> Option<Self> {
         Some(Self::under(&data_home()?.join("vulu-rs-dev")))

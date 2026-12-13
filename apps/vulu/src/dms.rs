@@ -443,11 +443,19 @@ pub fn render(ui: &MainWindow, h: &Home) {
 // ── işçi tarafı ────────────────────────────────────────────────────────
 
 /// Bir kişinin bu cihazda bilinen anahtarı: değişince haber verilir, eskiler eski mesajları açmak için tutulur.
+/// Biçim eski launcher'ın `dm-keys.json`'uyla aynı (devralınan dosya okunur, onun alanları korunur).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct Known {
+    #[serde(rename = "PublicKey")]
     public: String,
     #[serde(default)]
+    key_id: String,
+    #[serde(default)]
     previous: Vec<String>,
+    /// Eski launcher'ın diğer alanları (Verified, Changed…).
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// `dm-keys.json`: hesap → kişi → bilinen anahtar.
@@ -606,13 +614,17 @@ impl DmClient {
             Some(k) if k.public == public => return false,
             Some(k) => {
                 let old = std::mem::replace(&mut k.public, public.to_string());
+                k.key_id = dm::key_id(public).unwrap_or_default();
+                k.extra.insert("Changed".into(), true.into());
+                k.extra.insert("Verified".into(), false.into());
                 k.previous.retain(|p| p != public && p != &old);
                 k.previous.insert(0, old);
                 k.previous.truncate(PREVIOUS_KEYS);
                 true
             }
             None => {
-                mine.insert(peer.to_string(), Known { public: public.to_string(), previous: vec![] });
+                let key_id = dm::key_id(public).unwrap_or_default();
+                mine.insert(peer.to_string(), Known { public: public.to_string(), key_id, ..Default::default() });
                 false
             }
         };
@@ -906,6 +918,23 @@ mod tests {
         let k = c.known("ben", "ali").unwrap();
         assert_eq!((k.public.as_str(), k.previous.as_slice()), ("K2", &["K1".to_string()][..]));
         assert!(c.known("baska", "ali").is_none(), "hesap başına");
+    }
+
+    #[test]
+    fn reads_the_old_launchers_known_keys() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("dm-keys.json");
+        std::fs::write(&path, r#"{"ben":{"ali":{"KeyId":"ab","PublicKey":"K1","Verified":true,"Previous":["K0"],"Changed":false}}}"#).unwrap();
+        let sink: Sink = Arc::new(|_| {});
+        let c = DmClient::new(Net::new().unwrap(), sink, path.clone());
+        let k = c.known("ben", "ali").unwrap();
+        assert_eq!((k.public.as_str(), k.previous.as_slice()), ("K1", &["K0".to_string()][..]));
+        assert!(!c.remember("ben", "ali", "K1"));
+        assert!(c.remember("ben", "ali", "K2"));
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(v["ben"]["ali"]["PublicKey"], "K2");
+        assert_eq!(v["ben"]["ali"]["Previous"], serde_json::json!(["K1", "K0"]));
+        assert_eq!(v["ben"]["ali"]["Changed"], true);
     }
 
     /// Uçtan uca: iki kişi sahte sunucu üzerinden yazışır (anahtar kurulumu, gönderme, yoklama, okundu bilgisi).

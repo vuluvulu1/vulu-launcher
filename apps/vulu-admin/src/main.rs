@@ -68,8 +68,8 @@ fn fail(ui: &AdminWindow, f: Fail) {
 
 impl Ctx {
     fn new() -> anyhow::Result<Self> {
-        // F8'de launcher'ın gerçek kökü değişince burası da onunla değişir (launcher `Paths::dev()` kullanıyor)
-        let launcher = Paths::dev().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
+        // launcher'ın kökü: kurulu launcher varsa yayın kökü, yoksa geliştirme kökü
+        let launcher = Paths::release().filter(|p| p.data.is_dir()).or_else(Paths::dev).ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
         let test_api = std::env::var("VULU_ADMIN_API").ok().filter(|s| !s.is_empty());
         let test_root = match &test_api {
             Some(_) => {

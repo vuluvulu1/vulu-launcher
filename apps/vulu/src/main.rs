@@ -17,6 +17,7 @@ mod signature;
 mod signature_paths;
 mod splash;
 mod state;
+mod takeover;
 mod tray;
 mod ui;
 
@@ -67,7 +68,7 @@ fn main() -> anyhow::Result<()> {
     // Windows kaldırma artığı (yalnız Windows'ta var): pencere yok, klasörü siler
     #[cfg(windows)]
     if let Some(f) = modes::parse_finish_uninstall(&args) {
-        let paths = Paths::dev().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
+        let paths = app_paths().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
         return modes::run_finish_uninstall(&f, &paths);
     }
     let exe = std::env::current_exe()?;
@@ -76,14 +77,14 @@ fn main() -> anyhow::Result<()> {
             // Her şeyden önce (pencere ve tek kopya kilidinden önce): önceki güncelleme sağlıksız kaldıysa eski
             // sürüm yerine konur ve o başlatılır. Kurulu olmayan exe'ye dokunulmaz.
             // günlük en başta açılır: geri dönüş hataları da yazılsın
-            if let Some(p) = Paths::dev() {
+            if let Some(p) = app_paths() {
                 logging::init(&p.logs());
             }
             let installed = vulu_update::install::installed_dir(&exe).is_some();
             let mut pending_health = false;
             // İstisna: başka kopya çalışıyorsa (sağlık süresinde ikinci çift tık) geri dönüş yapılmaz; ikinci
             // kopya aşağıda "göster" deyip çıkar.
-            let other_running = Paths::dev().is_some_and(|p| single::another_running(&p.data));
+            let other_running = app_paths().is_some_and(|p| single::another_running(&p.data));
             if installed && !other_running {
                 let state = vulu_update::swap::on_start(&exe, vulu_core::VERSION);
                 // Deneme (yalnız VULU_DEV_CRASH_BUILD ile derlenen yapı): geri dönüş yolunu sınamak için açılır açılmaz çöker.
@@ -113,7 +114,7 @@ fn main() -> anyhow::Result<()> {
         modes::Mode::Install { quiet: true } => setup::run_quiet_install(&exe),
         modes::Mode::Install { quiet: false } => setup::run_setup(&exe),
         modes::Mode::Uninstall => {
-            let paths = Paths::dev().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
+            let paths = app_paths().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
             setup::run_uninstall(&exe, &paths)
         }
     }
@@ -146,9 +147,16 @@ fn restart_with(exe: &std::path::Path, flag: &str, value: &str) -> std::io::Resu
     Ok(())
 }
 
+/// Uygulamanın veri kökü: geliştirme yapısı (debug ya da `target/` içinden) geliştirme kökünü, kurulu yapı yayın kökünü
+/// kullanır (`VULU_DATA_ROOT` ikisini de geçer).
+pub fn app_paths() -> Option<Paths> {
+    let dev = cfg!(debug_assertions) || std::env::current_exe().is_ok_and(|e| modes::in_cargo_target(&e));
+    Paths::app(dev)
+}
+
 fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     let started = Instant::now();
-    let paths = Paths::dev().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
+    let paths = app_paths().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
     logging::init(&paths.logs());
     tracing::info!("vulu {} başlıyor", vulu_core::VERSION);
 
@@ -178,6 +186,9 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             return Ok(());
         }
     };
+    // Tek kopya kilidi alındıktan sonra, ayar ve paketler okunmadan önce: eski launcher'ın verisi devralınır.
+    // Geliştirme yapısı (geliştirme kökü) eski veriye dokunmaz.
+    let takeover = takeover::run(&paths);
 
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
 
@@ -233,6 +244,9 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         let mut h = h.borrow_mut();
         h.saved = st.selected;
         h.pending_action = Some(first_action.clone());
+        if let Some(n) = takeover.clone() {
+            h.notice = Some(n);
+        }
         h.seen_announcement = st.seen_announcement;
         h.radio.genre = st.radio_genre.clone().unwrap_or_default();
         h.radio.saved_station = st.radio_station.clone();

@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use crate::{Error, Paths, Result};
 
-/// Devralma anahtarı. 0.31 köprü sürümüyle (F8) açılır; o zamana dek uygulama gerçek veriye dokunmaz,
-/// yalnız `VULU_MIGRATE_FROM` + `VULU_DATA_ROOT` ile kopya üzerinde denenir.
-pub const MIGRATION_ENABLED: bool = false;
+/// Devralma anahtarı: ilk yayınla açıldı (2026-12-14, kullanıcı kararı). Uygulama yalnız yayın yapısında ve yayın
+/// köküne devralır; geliştirme yapısı gerçek veriye dokunmaz.
+pub const MIGRATION_ENABLED: bool = true;
 
 /// C# verisinin yeri. Linux'ta `data == game`; Windows'ta `game` C# kurulum klasörüdür.
 #[derive(Debug, Clone, PartialEq, Eq)]

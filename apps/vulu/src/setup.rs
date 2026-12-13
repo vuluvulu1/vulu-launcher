@@ -156,7 +156,7 @@ pub fn run_setup(exe: &Path) -> anyhow::Result<()> {
                 return;
             }
             // çalışan vulu.exe'nin üstüne yazılamaz (Windows): anlaşılmaz bir "erişim engellendi" yerine söylenir
-            if vulu_core::Paths::dev().is_some_and(|p| single::another_running(&p.data)) {
+            if crate::app_paths().is_some_and(|p| single::another_running(&p.data)) {
                 ui.set_error(t(Msg::CloseLauncherFirst).into());
                 return;
             }
