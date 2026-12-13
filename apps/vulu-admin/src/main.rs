@@ -6,7 +6,9 @@
 //! ayrı oturum iki uygulamayı birbirinden düşürürdü. Çıkış düğmesi yok (launcher'ı da çıkarırdı).
 //!
 //! Deneme: `VULU_ADMIN_API=http://127.0.0.1:<port>` yerel sahte sunucuya bağlanır; o zaman oturum ayrı bir keyring
-//! servisinde (`vulu-admin-test`) tutulur, gerçek oturuma dokunulmaz. `VULU_ADMIN_MODRINTH` Modrinth kökünü değiştirir.
+//! servisinde (`vulu-admin-test`) tutulur, gerçek oturuma dokunulmaz. Deneme modunda `VULU_ADMIN_ROOT` (deneme
+//! launcher kökü) zorunludur: gerçek instance'lar sahte paket kimliğiyle bağlanmasın; ayar dosyası da oraya yazılır.
+//! `VULU_ADMIN_MODRINTH` Modrinth kökünü değiştirir.
 
 mod state;
 
@@ -34,6 +36,34 @@ struct Ctx {
     modrinth: publish::modrinth::Modrinth,
     keyring: &'static str,
     lock: PathBuf,
+    /// Deneme modunun launcher kökü (`VULU_ADMIN_ROOT`).
+    test_root: Option<PathBuf>,
+}
+
+/// Yazan işin hatası; oturum düştüyse (ya da hesap artık admin değilse) giriş ekranına dönülür.
+struct Fail {
+    msg: String,
+    relogin: bool,
+}
+
+impl From<String> for Fail {
+    fn from(msg: String) -> Self {
+        Self { msg, relogin: false }
+    }
+}
+
+impl From<vulu_core::Error> for Fail {
+    fn from(e: vulu_core::Error) -> Self {
+        e.to_string().into()
+    }
+}
+
+fn fail(ui: &AdminWindow, f: Fail) {
+    if f.relogin {
+        ui.set_login_msg(f.msg.clone().into());
+        ui.set_screen(1);
+    }
+    set_status(ui, &f.msg, true);
 }
 
 impl Ctx {
@@ -41,6 +71,13 @@ impl Ctx {
         // F8'de launcher'ın gerçek kökü değişince burası da onunla değişir (launcher `Paths::dev()` kullanıyor)
         let launcher = Paths::dev().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
         let test_api = std::env::var("VULU_ADMIN_API").ok().filter(|s| !s.is_empty());
+        let test_root = match &test_api {
+            Some(_) => {
+                let r = std::env::var_os("VULU_ADMIN_ROOT").filter(|s| !s.is_empty()).map(PathBuf::from);
+                Some(r.ok_or_else(|| anyhow::anyhow!("Deneme modunda (VULU_ADMIN_API) VULU_ADMIN_ROOT deneme launcher kökü olarak verilmeli"))?)
+            }
+            None => None,
+        };
         let (net, keyring, lock) = match &test_api {
             Some(base) => {
                 let cfg = ServerConfig { base: base.trim_end_matches('/').into(), static_addrs: vec![], doh: vec![], relays: vec![], cache_path: None };
@@ -53,7 +90,7 @@ impl Ctx {
             Some(base) => publish::modrinth::Modrinth::with_base(mr_net, &base),
             None => publish::modrinth::Modrinth::new(mr_net),
         };
-        Ok(Self { launcher, net, modrinth, keyring, lock })
+        Ok(Self { launcher, net, modrinth, keyring, lock, test_root })
     }
 
     fn auth(&self) -> Auth<KeyringStore> {
@@ -61,22 +98,36 @@ impl Ctx {
     }
 
     fn settings_path(&self) -> PathBuf {
-        self.launcher.data.join("vulu-admin.json")
+        match &self.test_root {
+            Some(r) => r.join("vulu-admin.json"),
+            None => self.launcher.data.join("vulu-admin.json"),
+        }
+    }
+
+    /// Açılıştaki launcher kökü: deneme kökü, kayıtlı seçim ya da launcher'ın varsayılanı.
+    fn initial_root(&self) -> PathBuf {
+        if let Some(r) = &self.test_root {
+            return r.clone();
+        }
+        state::AdminSettings::load(&self.settings_path()).root.filter(|r| state::looks_like_root(r)).unwrap_or_else(|| self.launcher.base.clone())
     }
 
     /// Yazan her işten önce: oturumu tazeler (JWT süresi dolmuş olabilir) ve hesabın hâlâ admin olduğunu doğrular.
-    async fn ensure_admin(&self) -> Result<(), String> {
+    async fn ensure_admin(&self) -> Result<(), Fail> {
+        use vulu_auth::Error as E;
         match self.auth().resume().await {
             Ok(a) if a.is_admin => Ok(()),
-            Ok(_) => Err("Bu hesap admin değil.".into()),
-            Err(e) => Err(format!("Oturum yenilenemedi: {e}")),
+            Ok(a) => Err(Fail { msg: format!("{} hesabı artık admin değil.", a.username), relogin: true }),
+            Err(e @ (E::NotLoggedIn | E::SessionExpired | E::Disabled)) => Err(Fail { msg: format!("Oturum düştü: {e}"), relogin: true }),
+            Err(e) => Err(format!("Oturum yenilenemedi: {e}").into()),
         }
     }
 }
 
 /// Onay bekleyen iş.
 enum Pending {
-    Publish { folder: String, form: Box<Form> },
+    /// `checked`: denetim yapıldı (onay denetim bulgusu içindi); değilse onaydan sonra denetlenir.
+    Publish { folder: String, form: Box<Form>, checked: bool },
     Delete { pack: String },
 }
 
@@ -90,6 +141,8 @@ struct App {
     rows: Vec<state::Row>,
     selected: Option<usize>,
     form: Option<FormState>,
+    /// Kapatılan ya da gönderilen formun son hâli: vazgeçince ya da yayın hata verince girilenler kaybolmasın.
+    draft: Option<FormState>,
     roles_dlg: Option<RolesState>,
     pending: Option<Pending>,
     busy: bool,
@@ -192,6 +245,10 @@ where
     F: std::future::Future<Output = T> + Send + 'static,
     D: FnOnce(&AdminWindow, T) + Send + 'static,
 {
+    // Düğmeler busy iken kapalı; Enter gibi yollardan da ikinci iş başlamasın
+    if APP.with(|a| a.borrow().busy) {
+        return;
+    }
     set_busy(ui, true);
     let weak = ui.as_weak();
     rt.spawn(async move {
@@ -208,7 +265,6 @@ where
 fn load(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWindow, status: Option<String>) {
     let c = ctx.clone();
     let root = APP.with(|a| a.borrow().root.clone());
-    let keep = APP.with(|a| a.borrow().item().cloned());
     spawn(
         rt,
         ui,
@@ -222,6 +278,8 @@ fn load(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWindow, status: O
             let mut warn = None;
             APP.with(|a| {
                 let mut a = a.borrow_mut();
+                // Yükleme sürerken yapılan seçim de korunsun: seçili öğe şimdi okunur
+                let keep = a.item().cloned();
                 match packs {
                     Ok(p) => a.packs = p,
                     Err(e) => warn = Some(format!("Paketler alınamadı: {e}")),
@@ -273,11 +331,13 @@ fn check_then_publish(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWin
                 return;
             }
             ui.set_confirm_title("Denetimde bulgu var".into());
-            ui.set_confirm_text(format!("{} bulgu. Kuranların oyunu etkilenebilir; yine de yayınlansın mı?", issues.len()).into());
+            ui.set_confirm_text(
+                format!("{} ({folder}): {} bulgu. Kuranların oyunu etkilenebilir; yine de yayınlansın mı?", form.name, issues.len()).into(),
+            );
             ui.set_confirm_yes_text("Yine de yayınla".into());
             ui.set_confirm_danger(false);
             ui.set_issues(model(issues.into_iter().map(|i| IssueRow { title: i.title.into(), detail: i.detail.into() }).collect()));
-            APP.with(|a| a.borrow_mut().pending = Some(Pending::Publish { folder, form: Box::new(form) }));
+            APP.with(|a| a.borrow_mut().pending = Some(Pending::Publish { folder, form: Box::new(form), checked: true }));
             set_status(ui, "Onay bekleniyor.", false);
         },
     );
@@ -289,6 +349,7 @@ fn do_publish(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWindow, fol
     let weak = ui.as_weak();
     let rt2 = rt.clone();
     let c2 = ctx.clone();
+    let folder2 = folder.clone();
     spawn(
         rt,
         ui,
@@ -299,16 +360,34 @@ fn do_publish(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWindow, fol
                 let _ = weak.upgrade_in_event_loop(move |ui| set_status(&ui, &line, false));
             };
             let src = publish::Sources { net: &c.net, modrinth: &c.modrinth };
-            publish::publish(&src, &store, &folder, form, &log).await.map_err(|e| e.to_string())
+            Ok(publish::publish(&src, &store, &folder2, form, &log).await?)
         },
-        move |ui, r: Result<SharedPack, String>| match r {
-            Ok(p) => load(&rt2, &c2, ui, Some(format!("{} yayınlandı (rev {}).", p.name, p.revision))),
-            Err(e) => set_status(ui, &e, true),
+        move |ui, r: Result<SharedPack, Fail>| match r {
+            Ok(p) => {
+                APP.with(|a| {
+                    let mut a = a.borrow_mut();
+                    if a.draft.as_ref().is_some_and(|d| d.folder == folder) {
+                        a.draft = None;
+                    }
+                });
+                ui.set_note("".into()); // aynı not ikinci revizyona gitmesin
+                load(&rt2, &c2, ui, Some(format!("{} yayınlandı (rev {}).", p.name, p.revision)));
+            }
+            Err(f) => fail(ui, f),
         },
     );
 }
 
 fn main() -> anyhow::Result<()> {
+    let r = run();
+    if let Err(e) = &r {
+        // Windows'ta konsol yok: açılış hatası görünür olsun
+        rfd::MessageDialog::new().set_title("vulu Admin").set_description(format!("vulu Admin açılamadı: {e:#}")).set_level(rfd::MessageLevel::Error).show();
+    }
+    r
+}
+
+fn run() -> anyhow::Result<()> {
     let ctx = Arc::new(Ctx::new()?);
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let h = rt.handle().clone();
@@ -316,9 +395,20 @@ fn main() -> anyhow::Result<()> {
     if cfg!(windows) {
         ui.global::<Theme>().set_serif("Georgia".into());
     }
-    let root = state::AdminSettings::load(&ctx.settings_path()).root.filter(|r| state::looks_like_root(r)).unwrap_or_else(|| ctx.launcher.base.clone());
-    APP.with(|a| a.borrow_mut().root = root);
+    APP.with(|a| a.borrow_mut().root = ctx.initial_root());
     wire(&ui, &h, &ctx);
+
+    // İş sürerken (ör. paket sunucuya yazıldı, instance kaydı henüz bağlanmadı) pencere kapanmasın
+    let w = ui.as_weak();
+    ui.window().on_close_requested(move || {
+        if !APP.with(|a| a.borrow().busy) {
+            return slint::CloseRequestResponse::HideWindow;
+        }
+        if let Some(ui) = w.upgrade() {
+            set_status(&ui, "İş sürüyor; bitince kapatabilirsin.", true);
+        }
+        slint::CloseRequestResponse::KeepWindowShown
+    });
 
     // Açılış: kayıtlı oturum
     let c = ctx.clone();
@@ -330,8 +420,9 @@ fn main() -> anyhow::Result<()> {
             load(&h2, &c2, ui, None);
         }
         Ok(a) => {
-            ui.set_login_user(a.username.into());
-            ui.set_login_msg("Bu hesap admin değil.".into());
+            ui.set_login_msg(
+                format!("Launcher'da {} hesabı açık ve admin değil. Admin hesabıyla girersen launcher da o hesaba geçer.", a.username).into(),
+            );
             ui.set_screen(1);
         }
         Err(vulu_auth::Error::NotLoggedIn) => ui.set_screen(1),
@@ -369,7 +460,8 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
         ui.set_login_msg("".into());
         let c = ctx.clone();
         let (rt2, c2) = (rt.clone(), ctx.clone());
-        spawn(&rt, &ui, async move { c.auth().login(&user, &pass).await }, move |ui, r| {
+        // Admin olmayan hesap kaydedilmez: launcher'daki oturum yerinde kalır
+        spawn(&rt, &ui, async move { c.auth().login_admin_only(&user, &pass, true).await }, move |ui, r| {
             ui.set_login_pass("".into());
             match r {
                 Ok(a) if a.is_admin => {
@@ -377,7 +469,7 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
                     ui.set_screen(2);
                     load(&rt2, &c2, ui, None);
                 }
-                Ok(_) => ui.set_login_msg("Bu hesap admin değil.".into()),
+                Ok(_) => ui.set_login_msg("Bu hesap admin değil; launcher'daki oturum değişmedi.".into()),
                 Err(e) => ui.set_login_msg(e.to_string().into()),
             }
         });
@@ -426,11 +518,27 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
             let a = a.borrow();
             let Some(Item::Linked { pack, folder }) = a.item() else { return None };
             let (p, m) = (a.pack(pack)?, a.instance(folder)?);
-            Some((folder.clone(), publish::update_form(p, m, ui.get_note().as_str())))
+            Some((folder.clone(), publish::update_form(p, m, ui.get_note().as_str()), m.shared_pack_revision, p.revision))
         });
-        if let Some((folder, form)) = job {
+        let Some((folder, form, local, server)) = job else { return };
+        if local == server {
             check_then_publish(&rt, &ctx, &ui, folder, form);
+            return;
         }
+        // Paket başka yerden güncellenmiş: eski içerik sessizce yeni revizyon olmasın
+        ui.set_confirm_title("Yerel kayıt eski revizyonda".into());
+        ui.set_confirm_text(
+            format!(
+                "{} ({folder}) rev {local} kaydında, sunucuda rev {server} var (başka yerden yayınlanmış). Yerel içerik rev {} olarak yayınlanırsa sunucudaki son değişiklikler gider. Yine de yayınlansın mı?",
+                form.name,
+                server + 1
+            )
+            .into(),
+        );
+        ui.set_confirm_yes_text("Yine de yayınla".into());
+        ui.set_confirm_danger(true);
+        ui.set_issues(model(vec![]));
+        APP.with(|a| a.borrow_mut().pending = Some(Pending::Publish { folder, form: Box::new(form), checked: false }));
     });
 
     on!(on_open_form, |ui, rt, ctx| {
@@ -443,18 +551,35 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
             };
             let Some(meta) = a.instance(&folder).cloned() else { return };
             let dir = a.store().path_of(&folder);
-            let pack = pack.and_then(|id| a.pack(&id).cloned());
-            let f = FormState::new(&meta, &dir, pack.as_ref(), &a.roles);
+            // Aynı instance'ın yarım kalan formu varsa ondan devam edilir
+            let draft = a.draft.take().filter(|d| d.folder == folder && d.update == pack);
+            let f = match draft {
+                Some(d) => d,
+                None => {
+                    let pack = pack.and_then(|id| a.pack(&id).cloned());
+                    let mut f = FormState::new(&meta, &dir, pack.as_ref(), &a.roles);
+                    f.note = ui.get_note().to_string();
+                    f
+                }
+            };
             ui.set_form_name(f.name.clone().into());
             ui.set_form_desc(f.description.clone().into());
-            ui.set_form_note(ui.get_note());
+            ui.set_form_note(f.note.clone().into());
             ui.set_form_msg("".into());
             a.form = Some(f);
         });
     });
 
     on!(on_form_close, |ui, rt, ctx| {
-        APP.with(|a| a.borrow_mut().form = None);
+        APP.with(|a| {
+            let mut a = a.borrow_mut();
+            if let Some(f) = a.form.as_mut() {
+                f.name = ui.get_form_name().to_string();
+                f.description = ui.get_form_desc().to_string();
+                f.note = ui.get_form_note().to_string();
+            }
+            a.draft = a.form.take();
+        });
     });
 
     on!(on_form_ram_set, |ui, rt, ctx, g: i32| {
@@ -545,7 +670,10 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
         });
         match r {
             Some((folder, Ok(form))) => {
-                APP.with(|a| a.borrow_mut().form = None);
+                APP.with(|a| {
+                    let mut a = a.borrow_mut();
+                    a.draft = a.form.take();
+                });
                 check_then_publish(&rt, &ctx, &ui, folder, form);
             }
             Some((_, Err(e))) => ui.set_form_msg(e.into()),
@@ -587,11 +715,11 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
                     &ui,
                     async move {
                         c.ensure_admin().await?;
-                        publish::set_roles(&c.net, &pack, &ids).await.map_err(|e| e.to_string())
+                        Ok::<_, Fail>(publish::set_roles(&c.net, &pack, &ids).await?)
                     },
                     move |ui, r| match r {
                         Ok(()) => load(&rt2, &c2, ui, Some("Kimler görebilir kaydedildi.".into())),
-                        Err(e) => set_status(ui, &e, true),
+                        Err(f) => fail(ui, f),
                     },
                 );
             }
@@ -626,7 +754,8 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
 
     on!(on_confirm_yes, |ui, rt, ctx| {
         match APP.with(|a| a.borrow_mut().pending.take()) {
-            Some(Pending::Publish { folder, form }) => do_publish(&rt, &ctx, &ui, folder, *form),
+            Some(Pending::Publish { folder, form, checked: true }) => do_publish(&rt, &ctx, &ui, folder, *form),
+            Some(Pending::Publish { folder, form, checked: false }) => check_then_publish(&rt, &ctx, &ui, folder, *form),
             Some(Pending::Delete { pack }) => {
                 let c = ctx.clone();
                 let (rt2, c2) = (rt.clone(), ctx.clone());
@@ -636,14 +765,14 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
                     &ui,
                     async move {
                         c.ensure_admin().await?;
-                        publish::delete(&c.net, &pack).await.map_err(|e| e.to_string())
+                        Ok::<_, Fail>(publish::delete(&c.net, &pack).await?)
                     },
                     move |ui, r| match r {
                         Ok(()) => {
                             APP.with(|a| a.borrow_mut().selected = None);
                             load(&rt2, &c2, ui, Some("Paket kaldırıldı. Kuranların instance'ları yerinde kalır.".into()));
                         }
-                        Err(e) => set_status(ui, &e, true),
+                        Err(f) => fail(ui, f),
                     },
                 );
             }
@@ -666,6 +795,7 @@ mod tests {
             modrinth: publish::modrinth::Modrinth::with_base(Net::new().unwrap(), "http://127.0.0.1:9"),
             keyring: "vulu-admin-test",
             lock: d.join("vulu-admin-ui-test.lock"),
+            test_root: None,
         })
     }
 
@@ -717,7 +847,48 @@ mod tests {
         ui.invoke_set_everyone(true);
         ui.invoke_form_submit();
         assert!(ui.get_form_msg().contains("en az bir"));
+        ui.set_form_desc("yazılan açıklama".into());
         ui.invoke_form_close();
         assert!(!ui.get_form_open());
+        // Kapatılan formdaki girilenler kaybolmaz; "Herkes" kutusu son değeri gösterir
+        ui.invoke_open_form();
+        assert_eq!(ui.get_form_desc().as_str(), "yazılan açıklama");
+        assert!(ui.get_everyone());
+        ui.invoke_set_everyone(false);
+        ui.invoke_form_close();
+        ui.invoke_select(0);
+        ui.invoke_open_roles();
+        assert!(ui.get_everyone(), "roller penceresi paketin değerini göstermeli");
+        ui.invoke_roles_close();
+    }
+
+    #[test]
+    fn stale_local_revision_asks_before_update() {
+        i_slint_backend_testing::init_no_event_loop();
+        let tmp = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(&tmp.path().join("instances"));
+        let mut meta = store.create_custom("Yerel", "26.3", "fabric", Some("0.17.2")).unwrap();
+        meta.shared_pack_id = Some("p1".into());
+        meta.shared_pack_revision = 5;
+        store.save(&meta).unwrap();
+        let pack = SharedPack { id: "p1".into(), name: "Paket".into(), revision: 8, includes: vec!["mods".into()], ..Default::default() };
+
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let ui = AdminWindow::new().unwrap();
+        wire(&ui, rt.handle(), &ctx());
+        APP.with(|a| {
+            let mut a = a.borrow_mut();
+            a.root = tmp.path().to_path_buf();
+            a.packs = vec![pack];
+            a.instances = store.list();
+            a.rows = state::rows(&a.packs, &a.instances, &a.roles);
+        });
+        ui.invoke_select(0);
+        assert_eq!(ui.get_detail_kind(), 0);
+        ui.invoke_update_now();
+        assert!(ui.get_confirm_open() && !ui.get_busy());
+        assert!(ui.get_confirm_text().contains("rev 5") && ui.get_confirm_text().contains("rev 8"), "{}", ui.get_confirm_text());
+        ui.invoke_confirm_no();
+        assert!(!ui.get_confirm_open());
     }
 }

@@ -87,7 +87,8 @@ export component AdminWindow inherits Window {
     in property <[int]> ram-options: [4, 8, 12, 16];
     in property <[EntryRow]> entries;
     in property <[RoleRow]> roles;
-    in property <bool> everyone;
+    // iki yönlü: kutu kendi değerini yazınca Rust'tan gelen sonraki değer de görünsün
+    in-out property <bool> everyone;
     in property <string> cover-name;
     in property <string> logo-name;
     in property <string> icon-name;
@@ -256,7 +257,7 @@ export component AdminWindow inherits Window {
                     Text { text: e.info; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                 }
                 Section { text: "KİMLER GÖREBİLİR"; }
-                Check { text: "Herkes"; checked: root.everyone; toggled(v) => { root.set-everyone(v); } }
+                Check { text: "Herkes"; checked <=> root.everyone; toggled(v) => { root.set-everyone(v); } }
                 for r[i] in root.roles: Check { text: r.name; checked: r.on; enabled: !root.everyone; toggled => { root.toggle-role(i); } }
                 Section { text: "GÖRSELLER (seçilmezse sunucudaki kalır)"; }
                 HorizontalLayout {
@@ -285,7 +286,7 @@ export component AdminWindow inherits Window {
             content-height: rl.preferred-height;
             rl := VerticalLayout {
                 spacing: 4px; alignment: start;
-                Check { text: "Herkes"; checked: root.everyone; toggled(v) => { root.set-everyone(v); } }
+                Check { text: "Herkes"; checked <=> root.everyone; toggled(v) => { root.set-everyone(v); } }
                 for r[i] in root.roles: Check { text: r.name; checked: r.on; enabled: !root.everyone; toggled => { root.toggle-role(i); } }
             }
         }

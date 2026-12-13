@@ -7,6 +7,7 @@ pub mod check;
 pub mod entries;
 pub mod modrinth;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -271,12 +272,19 @@ pub async fn publish(src: &Sources<'_>, store: &InstanceStore, folder: &str, for
     let pack: SharedPack = src.net.api_post("/packs", &body).await?;
 
     // Yükleme sürerken launcher instance kaydına yazmış olabilir: güncel kayıt okunur, yalnız paket alanları değişir
-    let mut meta = store.get(folder).unwrap_or(meta);
+    // (instance o arada silinmiş ya da taşınmışsa kayıt yeniden yaratılmaz)
+    let mut meta = store
+        .get(folder)
+        .map_err(|e| Error::Invalid(format!("Paket yayınlandı (rev {}) ama instance kaydı okunamadı, bağ yazılmadı: {e}", pack.revision)))?;
     meta.shared_pack_id = Some(pack.id.clone());
     meta.shared_pack_revision = pack.revision;
     meta.description = Some(form.description.clone());
+    // Yalnız pakete bağlantı olarak girenler "paketten" sayılır: yükleme sürerken eklenen mod sonraki güncellemede silinmesin
+    let sent: HashSet<String> = built.mods.iter().map(|m| entries::key(&m.file)).collect();
     for c in &mut meta.content {
-        c.from_pack = true;
+        if sent.contains(&entries::key(&c.file)) {
+            c.from_pack = true;
+        }
     }
     store
         .save(&meta)

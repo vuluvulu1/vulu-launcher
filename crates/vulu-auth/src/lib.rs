@@ -85,10 +85,20 @@ impl<S: SecretStore> Auth<S> {
     /// Kullanıcı adı + şifre → JWT (bellekte) + yenileme token'ı (keyring).
     /// Başka hesap girişliyse onun token'ı sunucuda iptal edilip silinir.
     pub async fn login(&self, username: &str, password: &str) -> Result<Account> {
+        self.login_admin_only(username, password, false).await
+    }
+
+    /// `admin_only` ise admin olmayan hesap kaydedilmez: yeni token sunucuda iptal edilir, girişli hesap (ör.
+    /// launcher'daki oyuncu) yerinde kalır; dönen hesabın `is_admin`'i false olur. vulu Admin için.
+    pub async fn login_admin_only(&self, username: &str, password: &str, admin_only: bool) -> Result<Account> {
         let _lock = self.acquire().await?;
         let body = serde_json::json!({ "username": username, "password": password, "refresh": true });
         let t: Tokens = self.net.api_post("/auth/login", &body).await?;
         let refresh = t.refresh_token.ok_or_else(|| Error::Invalid("yenileme token'ı gelmedi".into()))?;
+        if admin_only && !t.is_admin {
+            self.revoke(&refresh).await;
+            return Ok(Account { username: username.to_string(), is_admin: false });
+        }
         let previous = self.store.get(CURRENT).ok().flatten().filter(|p| p != username);
 
         // Keyring yazılamıyorsa giriş tamamlanmış sayılmaz: yarım kayıt silinir, yeni token sunucuda iptal edilir
@@ -321,6 +331,28 @@ pub(crate) mod tests {
         assert!(ra.is_ok() && rb.is_ok(), "{ra:?} {rb:?}");
         assert_eq!(store.get("user:ali").unwrap().as_deref(), Some("r3"));
         assert_eq!(store.get("ali").unwrap(), None, "eski adlı kayıt taşınır");
+    }
+
+    #[tokio::test]
+    async fn admin_only_login_keeps_current_account_for_non_admin() {
+        let srv = vulu_net::testsrv::serve_body(|_, path, _| match path {
+            "/api/auth/login" => Reply::json(r#"{"token":"j","isAdmin":false,"refreshToken":"r-bob"}"#),
+            _ => Reply::json(r#"{"ok":true}"#),
+        })
+        .await;
+        let store = std::sync::Arc::new(MemoryStore::default());
+        store.set(CURRENT, "ali").unwrap();
+        store.set("user:ali", "r-ali").unwrap();
+        let auth = Auth::new(local_net(srv.port), store.clone());
+        let acc = auth.login_admin_only("bob", "p", true).await.unwrap();
+        assert!(!acc.is_admin);
+        let seen = srv.seen.lock().unwrap().clone();
+        assert!(seen.iter().any(|s| s.path == "/api/auth/logout" && s.body.contains("r-bob")), "{seen:?}");
+        assert!(!seen.iter().any(|s| s.body.contains("r-ali")), "{seen:?}");
+        assert_eq!(store.get(CURRENT).unwrap().as_deref(), Some("ali"));
+        assert_eq!(store.get("user:ali").unwrap().as_deref(), Some("r-ali"));
+        assert_eq!(store.get("user:bob").unwrap(), None);
+        assert_eq!(auth.net().token(), None);
     }
 
     #[tokio::test]

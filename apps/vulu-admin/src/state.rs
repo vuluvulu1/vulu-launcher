@@ -58,19 +58,25 @@ pub fn rows(packs: &[SharedPack], instances: &[InstanceMeta], roles: &[Role]) ->
     let mut out = Vec::new();
     for p in &packs {
         let who = roles_text(&pack_roles(p), roles);
-        match instances.iter().find(|m| m.shared_pack_id.as_deref() == Some(p.id.as_str())) {
-            Some(m) => out.push(Row {
+        // Aynı pakete bağlı birden çok instance (ör. kaynak ve launcher'dan kurulmuş kopya): her biri ayrı satır,
+        // hangisinden yayınlanacağını admin seçer
+        let linked: Vec<&InstanceMeta> = instances.iter().filter(|m| m.shared_pack_id.as_deref() == Some(p.id.as_str())).collect();
+        let many = if linked.len() > 1 { format!(" · {} instance bağlı", linked.len()) } else { String::new() };
+        for m in &linked {
+            out.push(Row {
                 item: Item::Linked { pack: p.id.clone(), folder: m.folder.clone() },
                 title: p.name.clone(),
-                sub: format!("rev {} · yerel: {} · {who}", p.revision, m.folder),
+                sub: format!("rev {} · yerel: {}{many} · {who}", p.revision, m.folder),
                 kind: 0,
-            }),
-            None => out.push(Row {
+            });
+        }
+        if linked.is_empty() {
+            out.push(Row {
                 item: Item::ServerOnly { pack: p.id.clone() },
                 title: p.name.clone(),
                 sub: format!("rev {} · bu klasörde yok · {who}", p.revision),
                 kind: 1,
-            }),
+            });
         }
     }
     let mut local: Vec<&InstanceMeta> = instances
@@ -97,11 +103,19 @@ pub fn detail(item: &Item, packs: &[SharedPack], instances: &[InstanceMeta], rol
     match item {
         Item::Linked { pack: id, folder } => {
             let (Some(p), Some(m)) = (pack(id), inst(folder)) else { return Default::default() };
-            let local = if m.shared_pack_revision == p.revision {
+            let mut local = if m.shared_pack_revision == p.revision {
                 format!("Yerel instance ({}) bu revizyondan yayınlandı ya da kuruldu.", m.folder)
             } else {
                 format!("Yerel instance ({}) rev {} kaydında; sunucuda rev {}.", m.folder, m.shared_pack_revision, p.revision)
             };
+            let others: Vec<&str> = instances
+                .iter()
+                .filter(|o| o.shared_pack_id.as_deref() == Some(id.as_str()) && o.folder != *folder)
+                .map(|o| o.folder.as_str())
+                .collect();
+            if !others.is_empty() {
+                local.push_str(&format!(" Bu pakete bağlı başka instance da var: {}.", others.join(", ")));
+            }
             let text = format!(
                 "{} · rev {} · {} içerik · kimler görebilir: {}\n{local}\n\"Güncelle\" yerel instance'tan yeni revizyon yayınlar: ad, açıklama, RAM, girdiler ve roller aynen kalır.",
                 version_text(&p.mc_version, &p.loader, p.loader_version.as_deref()),
@@ -152,6 +166,8 @@ pub struct FormState {
     pub entries: Vec<Entry>,
     pub on: Vec<bool>,
     pub roles_on: Vec<bool>,
+    /// Paketin rol listesinde bulunmayan (silinmiş ya da liste alınamamış) rolleri: seçimde korunur.
+    pub unknown_roles: Vec<String>,
     pub everyone: bool,
     /// Güncellemede roller değiştirildi mi (değişmediyse sunucudaki kalır).
     pub roles_touched: bool,
@@ -177,6 +193,7 @@ impl FormState {
                     ram: f.ram_gb,
                     on,
                     roles_on: roles.iter().map(|r| current.contains(&r.id)).collect(),
+                    unknown_roles: unknown(&current, roles),
                     everyone: current.is_empty(),
                     entries,
                     ..Default::default()
@@ -212,7 +229,8 @@ impl FormState {
         if self.everyone {
             return Ok(vec![]);
         }
-        let ids: Vec<String> = roles.iter().zip(&self.roles_on).filter(|(_, on)| **on).map(|(r, _)| r.id.clone()).collect();
+        let mut ids: Vec<String> = roles.iter().zip(&self.roles_on).filter(|(_, on)| **on).map(|(r, _)| r.id.clone()).collect();
+        ids.extend(self.unknown_roles.iter().cloned());
         if ids.is_empty() {
             return Err("Kimler görebilir seçilmeli: \"Herkes\" ya da en az bir rol.".into());
         }
@@ -247,17 +265,28 @@ impl FormState {
 pub struct RolesState {
     pub pack: String,
     pub on: Vec<bool>,
+    pub unknown: Vec<String>,
     pub everyone: bool,
+}
+
+/// Listede olmayan rol kimlikleri (yazarken düşmesinler).
+fn unknown(current: &[String], roles: &[Role]) -> Vec<String> {
+    current.iter().filter(|id| !roles.iter().any(|r| &r.id == *id)).cloned().collect()
 }
 
 impl RolesState {
     pub fn new(pack: &SharedPack, roles: &[Role]) -> Self {
         let current = pack_roles(pack);
-        Self { pack: pack.id.clone(), on: roles.iter().map(|r| current.contains(&r.id)).collect(), everyone: current.is_empty() }
+        Self {
+            pack: pack.id.clone(),
+            on: roles.iter().map(|r| current.contains(&r.id)).collect(),
+            unknown: unknown(&current, roles),
+            everyone: current.is_empty(),
+        }
     }
 
     pub fn chosen(&self, roles: &[Role]) -> Result<Vec<String>, String> {
-        let f = FormState { roles_on: self.on.clone(), everyone: self.everyone, ..Default::default() };
+        let f = FormState { roles_on: self.on.clone(), unknown_roles: self.unknown.clone(), everyone: self.everyone, ..Default::default() };
         f.chosen_roles(roles)
     }
 }
@@ -321,10 +350,13 @@ mod tests {
     #[test]
     fn rows_link_packs_to_instances_and_list_the_rest() {
         let packs = [pack("p2", "Zeta", 3, &[]), pack("p1", "alfa", 7, &["r1"])];
-        let insts = [inst("b", None), inst("a", Some("p1")), inst("c", Some("silinmis"))];
+        let insts = [inst("b", None), inst("a", Some("p1")), inst("c", Some("silinmis")), inst("a2", Some("p1"))];
         let r = rows(&packs, &insts, &roles());
         let items: Vec<_> = r.iter().map(|r| (r.title.as_str(), r.kind)).collect();
-        assert_eq!(items, [("alfa", 0), ("Zeta", 1), ("b adı", 2), ("c adı", 2)]);
+        assert_eq!(items, [("alfa", 0), ("alfa", 0), ("Zeta", 1), ("b adı", 2), ("c adı", 2)]);
+        assert_eq!(r[1].item, Item::Linked { pack: "p1".into(), folder: "a2".into() });
+        assert!(r[1].sub.contains("2 instance bağlı"), "{}", r[1].sub);
+        let r = rows(&packs, &insts[..3], &roles());
         assert_eq!(r[0].item, Item::Linked { pack: "p1".into(), folder: "a".into() });
         assert!(r[0].sub.contains("rev 7") && r[0].sub.contains("Beta"), "{}", r[0].sub);
         assert!(r[1].sub.contains("herkes"));
@@ -332,6 +364,8 @@ mod tests {
         let (t, d) = detail(&r[0].item, &packs, &insts, &roles());
         assert_eq!(t, "alfa");
         assert!(d.contains("rev 0 kaydında; sunucuda rev 7"), "{d}");
+        let (_, d) = detail(&Item::Linked { pack: "p1".into(), folder: "a".into() }, &packs, &insts, &roles());
+        assert!(d.contains("başka instance da var: a2"), "{d}");
     }
 
     #[test]
@@ -383,6 +417,13 @@ mod tests {
         assert!(s.chosen(&roles()).is_err());
         s.on[0] = true;
         assert_eq!(s.chosen(&roles()).unwrap(), ["r1"]);
+        // Rol listesi alınamadıysa ya da rol silinmişse paketin rolleri düşmez
+        let p = pack("p1", "alfa", 1, &["r2", "eski"]);
+        let mut s = RolesState::new(&p, &[]);
+        assert!(!s.everyone);
+        assert_eq!(s.chosen(&[]).unwrap(), ["r2", "eski"]);
+        s.everyone = true;
+        assert!(s.chosen(&[]).unwrap().is_empty());
 
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("x/vulu-admin.json");

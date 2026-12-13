@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PROFILE="${PROFILE:-release}"
-cargo xwin build --profile "$PROFILE" --target x86_64-pc-windows-msvc -p vulu -p vulu-cli "$@"
+cargo xwin build --profile "$PROFILE" --target x86_64-pc-windows-msvc -p vulu -p vulu-cli -p vulu-admin "$@"
 OUT="target/x86_64-pc-windows-msvc/$PROFILE"
-file "$OUT/vulu.exe" "$OUT/vulu-cli.exe"
-ls -l "$OUT/vulu.exe" "$OUT/vulu-cli.exe"
+file "$OUT/vulu.exe" "$OUT/vulu-cli.exe" "$OUT/vulu-admin.exe"
+ls -l "$OUT/vulu.exe" "$OUT/vulu-cli.exe" "$OUT/vulu-admin.exe"

@@ -119,6 +119,7 @@ pub async fn pack_publish(ctx: &Ctx, o: PublishOpts) -> Result<()> {
         None if o.dry_run => publish::Form {
             name: meta.name.clone(),
             includes: publish::default_includes(&dir, &meta),
+            roles: Some(vec![]), // kuru denemede hiçbir şey gönderilmez; kitle denetimi geçsin
             ..Default::default()
         },
         None => bail!("{} bir vulu paketine bağlı değil; yeni paket vulu Admin'den yayınlanır", meta.name),
@@ -143,11 +144,14 @@ pub async fn pack_publish(ctx: &Ctx, o: PublishOpts) -> Result<()> {
     let form = publish::normalize(&meta, &dir, form)?;
     let tmp = std::env::temp_dir().join(format!("vulu-dry-{}.zip", std::process::id()));
     let zip = o.out.clone().unwrap_or(tmp.clone());
+    let existed = zip.exists();
     let built = publish::prepare(&src, &meta, &dir, &form.includes, &zip, &log).await;
     let built = match built {
         Ok(b) => b,
         Err(e) => {
-            let _ = std::fs::remove_file(&zip); // yarım zip kalmasın
+            if !existed {
+                let _ = std::fs::remove_file(&zip); // yarım zip kalmasın (önceden var olan dosyaya dokunulmaz)
+            }
             return Err(e.into());
         }
     };

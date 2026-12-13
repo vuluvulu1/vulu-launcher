@@ -315,16 +315,21 @@ pub async fn build(
     }
 
     // ── Aynı projeden ikinci bağlantı: kuran taraf proje başına yalnız ilkini kurar; ikinci dosya zip'e girer ──
+    // Elle inen (yazarı başka yerden dağıtıma kapatmış) dosya gömülmez: pakete hiç girmez, uyarı verilir.
     let mut projects_seen: HashSet<String> = HashSet::new();
-    let mut moved: Vec<String> = Vec::new();
+    let mut moved: Vec<(String, bool)> = Vec::new();
     built.mods.retain(|m| {
         let keep = !m.project_id.is_empty() && projects_seen.insert(m.project_id.clone());
         if !keep {
-            moved.push(m.file.clone());
+            moved.push((m.file.clone(), m.manual));
         }
         keep
     });
-    for rel in moved {
+    for (rel, manual) in moved {
+        if manual {
+            built.warnings.push(format!("{rel}: aynı projeden ikinci dosya ve yalnız elle inebiliyor; pakete girmedi."));
+            continue; // `linked`'de kalır: zip'e de girmez
+        }
         built.warnings.push(format!("{rel}: aynı projeden ikinci dosya (ya da proje kimliği yok); pakete gömüldü."));
         linked.remove(&key(&rel));
         fallback.push(rel);

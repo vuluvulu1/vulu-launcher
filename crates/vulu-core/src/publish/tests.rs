@@ -184,7 +184,9 @@ async fn publishes_links_manual_entries_and_zip_then_links_instance() {
 
     let after = store.get(&meta.folder).unwrap();
     assert_eq!((after.shared_pack_id.as_deref(), after.shared_pack_revision), (Some("p1"), 1));
-    assert!(after.content.iter().all(|c| c.from_pack));
+    // Yalnız bağlantı olarak gidenler "paketten": sürümü tutmayan x.jar zip'e girdi
+    let from_pack: Vec<_> = after.content.iter().filter(|c| c.from_pack).map(|c| c.file.as_str()).collect();
+    assert_eq!(from_pack, ["mods/a.jar", "mods/m.jar", "mods/r.jar"]);
     assert_eq!(after.description.as_deref(), Some("Açıklama"));
     assert!(lines.lock().unwrap().iter().any(|l| l.contains("rev 1")));
 }
@@ -301,6 +303,7 @@ async fn manual_matches_prefer_modrinth_and_duplicate_projects_are_zipped() {
     put(&dir.join("mods/q.jar"), b"QQQQ");
     put(&dir.join("mods/w.jar"), b"WWWW");
     put(&dir.join("mods/a2.jar"), b"A2A2");
+    put(&dir.join("mods/w2.jar"), b"W2W2");
     meta.content = vec![content(Some("curseforge"), "10", "100", "mods/a.jar")];
     store.save(&meta).unwrap();
     let api = serve_body(|_, path, _| match path {
@@ -310,6 +313,7 @@ async fn manual_matches_prefer_modrinth_and_duplicate_projects_are_zipped() {
             &serde_json::json!({ "data": { "exactMatches": [
                 { "file": cf_file(200, 20, b"QQQQ", None) },
                 { "file": cf_file(210, 21, b"WWWW", None) },
+                { "file": cf_file(211, 21, b"W2W2", None) },
                 { "file": cf_file(101, 10, b"A2A2", Some("https://edge.forgecdn.net/files/101/a2.jar")) },
             ]}})
             .to_string(),
@@ -339,8 +343,10 @@ async fn manual_matches_prefer_modrinth_and_duplicate_projects_are_zipped() {
     let mods = body["mods"].as_array().unwrap();
     let get = |f: &str| mods.iter().find(|m| m["file"] == f).cloned();
     assert_eq!(get("mods/q.jar").unwrap()["url"], "https://cdn.modrinth.com/data/PQ/versions/VQ/q.jar");
-    let w = get("mods/w.jar").unwrap();
-    assert_eq!((w["manual"].as_bool(), w["url"].as_str()), (Some(true), Some("https://www.curseforge.com/minecraft/mc-mods/ve/download/210")));
+    // Elle inen aynı projeden iki dosya: biri bağlantı olur, öteki ne bağlantı ne zip (gömülmez)
+    let w = get("mods/w.jar").or_else(|| get("mods/w2.jar")).unwrap();
+    assert_eq!(w["manual"].as_bool(), Some(true));
+    assert!(get("mods/w.jar").is_none() || get("mods/w2.jar").is_none(), "{mods:#?}");
     assert!(get("mods/a2.jar").is_none(), "aynı projeden ikinci bağlantı: {mods:#?}");
     let zip = seen.iter().find(|s| s.path == "/api/packs/files?kind=overrides").unwrap();
     assert_eq!(zip_names(&zip.raw), ["mods/a2.jar"]);
