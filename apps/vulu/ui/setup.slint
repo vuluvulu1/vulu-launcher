@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { Field, PrimaryButton, GhostButton, Check } from "widgets.slint";
+import { Icon } from "icons.slint";
 
 /// Kurulum penceresi: kendini kuran tek dosya açıldığında (kurulum yoksa) gelir. Yer seçimi canlı denetlenir:
 /// engelleyici varsa Kur kapalı, uyarılar yalnız bilgi verir.
@@ -32,6 +33,8 @@ export component SetupWindow inherits Window {
 
     changed path => { root.path-edited(root.path); }
 
+    // masa lambası: köşeden süzülen loş ışık
+    Rectangle { background: @radial-gradient(circle, #2e2015 0%, Theme.paper 60%); }
     VerticalLayout {
         padding: 28px; spacing: 14px;
         HorizontalLayout {
@@ -39,11 +42,11 @@ export component SetupWindow inherits Window {
             Image { source: @image-url("../../../crates/vulu-update/assets/vulu.png"); width: 48px; height: 48px; }
             VerticalLayout {
                 alignment: center;
-                Text { text: @tr("vulu Launcher kurulumu"); font-family: Theme.serif; font-size: 22px; color: Theme.ink; }
+                Text { text: @tr("vulu Launcher kurulumu"); font-family: Theme.serif; font-size: 22px; font-weight: 600; color: Theme.ink-bright; }
                 Text { text: @tr("sürüm {}", root.version); font-size: 12px; color: Theme.muted; }
             }
         }
-        Rectangle { height: 1px; background: Theme.rule; }
+        Rectangle { height: 1px; background: Theme.line; }
 
         if !root.done: VerticalLayout {
             spacing: 10px;
@@ -51,17 +54,25 @@ export component SetupWindow inherits Window {
             HorizontalLayout {
                 spacing: 8px;
                 Field { text <=> root.path; placeholder: @tr("Kurulum klasörü"); }
-                GhostButton { text: @tr("Gözat…"); enabled: !root.busy; clicked => { root.browse(); } }
+                GhostButton { height: 36px; icon: "folder"; text: @tr("Gözat…"); enabled: !root.busy; clicked => { root.browse(); } }
             }
             VerticalLayout {
                 spacing: 3px;
-                for b in root.blockers: Text { text: "✕ " + b; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
-                for w in root.warnings: Text { text: "! " + w; color: Theme.accent; font-size: 12px; wrap: word-wrap; }
+                for b in root.blockers: HorizontalLayout {
+                    spacing: 6px;
+                    Icon { name: "close"; tint: Theme.danger-soft; size: 13px; }
+                    Text { text: b; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; }
+                }
+                for w in root.warnings: HorizontalLayout {
+                    spacing: 6px;
+                    Icon { name: "bell"; tint: Theme.accent; size: 13px; }
+                    Text { text: w; color: Theme.accent-edge; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; }
+                }
             }
             Check { text: @tr("Masaüstüne kısayol koy"); checked <=> root.desktop; enabled: !root.busy; }
             Check { text: @tr("Uygulama menüsüne ekle"); checked <=> root.menu; enabled: !root.busy; }
             Check { text: @tr("Kurulunca vulu'yu aç"); checked <=> root.launch; enabled: !root.busy; }
-            if root.error != "": Text { text: root.error; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+            if root.error != "": Text { text: root.error; color: Theme.danger-soft; font-size: 13px; wrap: word-wrap; }
         }
         if root.done: VerticalLayout {
             spacing: 8px;

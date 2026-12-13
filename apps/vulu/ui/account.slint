@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Field, PrimaryButton, GhostButton, Chip } from "widgets.slint";
+import { Field, PrimaryButton, GhostButton, Chip, Caption } from "widgets.slint";
 
 /// Hesap: skin önizleme + yükle/model/varsayılan, şifre değiştir, çıkış.
 export component AccountBody inherits HorizontalLayout {
@@ -25,7 +25,9 @@ export component AccountBody inherits HorizontalLayout {
     VerticalLayout {
         width: 132px; spacing: 8px;
         Rectangle {
-            height: 216px; border-radius: 4px; background: Theme.paper-deep;
+            height: 216px; border-radius: Theme.radius-lg;
+            background: @radial-gradient(circle, #3a2716 0%, Theme.card 70%);
+            border-width: 1px; border-color: Theme.line;
             if root.has-skin: Image {
                 source: root.skin; width: 96px; height: 192px; image-rendering: pixelated;
                 accessible-role: image; accessible-label: @tr("Skin önizlemesi");
@@ -40,14 +42,14 @@ export component AccountBody inherits HorizontalLayout {
     }
     VerticalLayout {
         spacing: 8px;
-        Text { text: root.account; font-family: Theme.serif; font-size: 18px; color: Theme.ink; }
+        Text { text: root.account; font-family: Theme.serif; font-size: 22px; font-weight: 600; color: Theme.ink-bright; }
         HorizontalLayout {
             spacing: 8px; alignment: start;
-            GhostButton { text: @tr("Skin yükle"); enabled: !root.busy; clicked => { root.pick-skin(root.slim); } }
+            GhostButton { icon: "download"; text: @tr("Skin yükle"); enabled: !root.busy; clicked => { root.pick-skin(root.slim); } }
             GhostButton { text: @tr("Varsayılana dön"); enabled: !root.busy && root.has-skin; clicked => { root.reset-skin(); } }
         }
-        Rectangle { height: 1px; background: Theme.rule; }
-        Text { text: @tr("Şifre değiştir"); color: Theme.muted; font-size: 12px; }
+        Rectangle { height: 1px; background: Theme.line; }
+        Caption { text: @tr("ŞİFRE DEĞİŞTİR"); }
         cur := Field { placeholder: @tr("Mevcut şifre"); secret: true; }
         HorizontalLayout {
             spacing: 8px;
@@ -60,7 +62,7 @@ export component AccountBody inherits HorizontalLayout {
         HorizontalLayout {
             spacing: 8px;
             Text {
-                text: root.msg; color: root.msg-ok ? Theme.ok : Theme.danger; font-size: 12px;
+                text: root.msg; color: root.msg-ok ? Theme.ok : Theme.danger-soft; font-size: 12px;
                 wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1;
             }
             PrimaryButton {
@@ -71,7 +73,7 @@ export component AccountBody inherits HorizontalLayout {
         Rectangle { }
         HorizontalLayout {
             alignment: end;
-            GhostButton { text: @tr("Çıkış yap"); tint: Theme.danger; clicked => { root.logout(); } }
+            GhostButton { text: @tr("Çıkış yap"); tint: Theme.danger-soft; clicked => { root.logout(); } }
         }
     }
 }

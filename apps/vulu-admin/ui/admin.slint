@@ -1,6 +1,6 @@
-// vulu Admin: paketleri yayınlama ve güncelleme. Sade ve işlevsel; görünüş F9'da. Renkler launcher'ın loş temasından.
+// vulu Admin: paketleri yayınlama ve güncelleme. Sade ve işlevsel; renkler ve parçalar launcher'ın loş temasından.
 import { Theme } from "../../vulu/ui/theme.slint";
-import { Field, PrimaryButton, GhostButton, Chip, Check, Link } from "../../vulu/ui/widgets.slint";
+import { Field, PrimaryButton, GhostButton, Chip, Check, Link, Icon, Caption } from "../../vulu/ui/widgets.slint";
 import { Modal } from "../../vulu/ui/modal.slint";
 
 export { Theme }
@@ -21,10 +21,11 @@ component MultiField inherits Rectangle {
         Text { text: root.label; color: Theme.muted; font-size: 12px; }
         Rectangle {
             height: root.box-height;
-            border-width: 1px; border-radius: Theme.radius; background: Theme.card;
+            border-width: 1px; border-radius: Theme.radius; background: Theme.well;
             border-color: input.has-focus ? Theme.accent : Theme.rule;
             input := TextInput {
-                x: 8px; y: 6px; width: parent.width - 16px; height: parent.height - 12px;
+                x: 12px; y: 8px; width: parent.width - 24px; height: parent.height - 16px;
+                selection-background-color: Theme.accent.with-alpha(0.35);
                 text <=> root.text;
                 single-line: false; wrap: word-wrap;
                 color: Theme.ink; font-size: 13px;
@@ -34,8 +35,7 @@ component MultiField inherits Rectangle {
     }
 }
 
-component Section inherits Text {
-    color: Theme.muted; font-size: 11px; font-weight: 600;
+component Section inherits Caption {
 }
 
 export component AdminWindow inherits Window {
@@ -124,18 +124,23 @@ export component AdminWindow inherits Window {
 
     // ── Giriş ──
     if root.screen == 1: Rectangle {
+        Rectangle { background: @radial-gradient(circle, #3a2716 0%, #221810 30%, Theme.paper 70%); }
         VerticalLayout {
             alignment: center;
             HorizontalLayout {
                 alignment: center;
+                Rectangle {
+                width: 340px; border-radius: Theme.radius-lg; background: #1b1612e6; border-width: 1px; border-color: Theme.rule;
+                drop-shadow-blur: 30px; drop-shadow-color: #00000090; drop-shadow-offset-y: 10px;
                 VerticalLayout {
-                    width: 300px; spacing: 10px;
-                    Text { text: "vulu Admin"; font-family: Theme.serif; font-size: 24px; color: Theme.ink; }
-                    Text { text: "Giriş launcher'la ortaktır; admin hesabı gerekir."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                    padding: 26px; spacing: 10px;
+                    Text { text: "vulu Admin"; font-family: Theme.serif; font-size: 28px; font-weight: 600; color: Theme.ink-bright; horizontal-alignment: center; }
+                    Text { text: "Giriş launcher'la ortaktır; admin hesabı gerekir."; color: Theme.muted; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }
                     Field { label: "Kullanıcı adı"; text <=> root.login-user; }
                     Field { label: "Şifre"; secret: true; text <=> root.login-pass; accepted => { root.login(); } }
                     PrimaryButton { text: root.busy ? "Giriş yapılıyor…" : "Giriş yap"; enabled: !root.busy; clicked => { root.login(); } }
-                    if root.login-msg != "": Text { text: root.login-msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+                    if root.login-msg != "": Text { text: root.login-msg; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
+                }
                 }
             }
         }
@@ -146,26 +151,27 @@ export component AdminWindow inherits Window {
         padding: 14px; spacing: 10px;
         HorizontalLayout {
             spacing: 10px;
-            Text { text: "vulu Admin"; font-family: Theme.serif; font-size: 20px; color: Theme.ink; vertical-alignment: center; }
+            Text { text: "vulu Admin"; font-family: Theme.serif; font-size: 22px; font-weight: 600; color: Theme.ink-bright; vertical-alignment: center; }
             Text { text: root.user; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
             Rectangle { horizontal-stretch: 1; }
             Text { text: root.root-dir; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 320px; }
-            GhostButton { text: "Klasörü değiştir"; enabled: !root.busy; clicked => { root.change-root(); } }
-            GhostButton { text: "Yenile"; enabled: !root.busy; clicked => { root.refresh(); } }
+            GhostButton { icon: "folder"; text: "Klasörü değiştir"; enabled: !root.busy; clicked => { root.change-root(); } }
+            GhostButton { icon: "refresh"; text: "Yenile"; enabled: !root.busy; clicked => { root.refresh(); } }
         }
         HorizontalLayout {
             spacing: 12px; vertical-stretch: 1;
             // Liste
             Rectangle {
-                width: 290px; background: Theme.paper-deep; border-radius: Theme.radius;
+                width: 290px; background: Theme.side; border-radius: Theme.radius-lg; border-width: 1px; border-color: Theme.line; clip: true;
                 Flickable {
                     content-height: list.preferred-height;
                     list := VerticalLayout {
-                        padding: 6px; spacing: 3px; alignment: start;
+                        padding: 8px; spacing: 4px; alignment: start;
                         if root.rows.length == 0: Text { text: "Paket ya da instance yok."; color: Theme.muted; font-size: 12px; }
                         for r[i] in root.rows: Rectangle {
-                            height: 42px; border-radius: 3px;
-                            background: i == root.selected ? Theme.accent-soft : touch.has-hover ? Theme.card : transparent;
+                            height: 46px; border-radius: 9px;
+                            background: i == root.selected ? Theme.card : touch.has-hover ? #1c1713 : transparent;
+                            border-width: 1px; border-color: i == root.selected ? Theme.accent.with-alpha(0.85) : transparent;
                             accessible-role: list-item; accessible-label: r.title;
                             accessible-action-default => { root.select(i); }
                             HorizontalLayout {
@@ -176,8 +182,8 @@ export component AdminWindow inherits Window {
                                 }
                                 VerticalLayout {
                                     alignment: center;
-                                    Text { text: r.title; color: Theme.ink; font-size: 13px; overflow: elide; }
-                                    Text { text: r.sub; color: Theme.muted; font-size: 10px; overflow: elide; }
+                                    Text { text: r.title; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
+                                    Text { text: r.sub; color: Theme.muted; font-size: 11px; overflow: elide; }
                                 }
                             }
                             touch := TouchArea { clicked => { root.select(i); } mouse-cursor: pointer; }
@@ -191,35 +197,36 @@ export component AdminWindow inherits Window {
                 if root.detail-kind < 0: Text { text: "Soldan bir paket ya da instance seç."; color: Theme.muted; }
                 if root.detail-kind >= 0: VerticalLayout {
                     spacing: 8px;
-                    Text { text: root.detail-title; font-family: Theme.serif; font-size: 18px; color: Theme.ink; overflow: elide; }
-                    Text { text: root.detail-text; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                    Text { text: root.detail-title; font-family: Theme.serif; font-size: 22px; font-weight: 600; color: Theme.ink-bright; overflow: elide; }
+                    Text { text: root.detail-text; color: Theme.ink-soft; font-size: 12px; wrap: word-wrap; }
                 }
                 if root.detail-kind == 0: VerticalLayout {
                     spacing: 8px;
                     Field { label: "Güncelleme notu (isteğe bağlı)"; text <=> root.note; }
                     HorizontalLayout {
                         spacing: 8px;
-                        PrimaryButton { text: "Güncelle"; width: 140px; enabled: !root.busy; clicked => { root.update-now(); } }
+                        PrimaryButton { icon: "download"; text: "Güncelle"; width: 140px; enabled: !root.busy; clicked => { root.update-now(); } }
                         GhostButton { text: "Ayrıntılı yayın…"; enabled: !root.busy; clicked => { root.open-form(); } }
                         Rectangle { horizontal-stretch: 1; }
                     }
                 }
                 if root.detail-kind == 2: HorizontalLayout {
-                    PrimaryButton { text: "Yeni paket olarak yayınla…"; width: 240px; enabled: !root.busy; clicked => { root.open-form(); } }
+                    PrimaryButton { icon: "plus"; text: "Yeni paket olarak yayınla…"; width: 250px; enabled: !root.busy; clicked => { root.open-form(); } }
                     Rectangle { horizontal-stretch: 1; }
                 }
                 if root.detail-kind == 0 || root.detail-kind == 1: HorizontalLayout {
                     spacing: 8px;
-                    GhostButton { text: "Kimler görebilir…"; enabled: !root.busy; clicked => { root.open-roles(); } }
-                    GhostButton { text: "Kaldır"; tint: Theme.danger; enabled: !root.busy; clicked => { root.delete-pack(); } }
+                    GhostButton { icon: "people"; text: "Kimler görebilir…"; enabled: !root.busy; clicked => { root.open-roles(); } }
+                    GhostButton { icon: "trash"; text: "Kaldır"; tint: Theme.danger-soft; enabled: !root.busy; clicked => { root.delete-pack(); } }
                     Rectangle { horizontal-stretch: 1; }
                 }
                 Rectangle { vertical-stretch: 1; }
                 Rectangle {
-                    height: 44px; background: Theme.card; border-radius: Theme.radius;
+                    height: 44px; background: Theme.card; border-radius: 10px; border-width: 1px;
+                    border-color: root.status-error ? Theme.danger.with-alpha(0.5) : root.busy ? Theme.accent.with-alpha(0.5) : Theme.line;
                     Text {
-                        x: 10px; width: parent.width - 20px;
-                        text: root.status; color: root.status-error ? Theme.danger : root.busy ? Theme.accent : Theme.muted;
+                        x: 12px; width: parent.width - 24px;
+                        text: root.status; color: root.status-error ? Theme.danger-soft : root.busy ? Theme.accent-edge : Theme.muted;
                         font-size: 12px; wrap: word-wrap; vertical-alignment: center;
                     }
                 }
@@ -271,7 +278,7 @@ export component AdminWindow inherits Window {
         }
         HorizontalLayout {
             spacing: 8px;
-            Text { text: root.form-msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+            Text { text: root.form-msg; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
             GhostButton { text: "Vazgeç"; clicked => { root.form-close(); } }
             PrimaryButton { text: "Yayınla"; width: 120px; enabled: !root.busy; clicked => { root.form-submit(); } }
         }
@@ -290,7 +297,7 @@ export component AdminWindow inherits Window {
                 for r[i] in root.roles: Check { text: r.name; checked: r.on; enabled: !root.everyone; toggled => { root.toggle-role(i); } }
             }
         }
-        if root.form-msg != "": Text { text: root.form-msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+        if root.form-msg != "": Text { text: root.form-msg; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
         HorizontalLayout {
             spacing: 8px; alignment: end;
             GhostButton { text: "Vazgeç"; clicked => { root.roles-close(); } }
@@ -309,7 +316,7 @@ export component AdminWindow inherits Window {
             il := VerticalLayout {
                 spacing: 6px; alignment: start;
                 for it in root.issues: VerticalLayout {
-                    Text { text: it.title; color: Theme.accent; font-size: 13px; wrap: word-wrap; }
+                    Text { text: it.title; color: Theme.accent-edge; font-size: 13px; wrap: word-wrap; }
                     Text { text: it.detail; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
                 }
             }
@@ -317,7 +324,7 @@ export component AdminWindow inherits Window {
         HorizontalLayout {
             spacing: 8px; alignment: end;
             GhostButton { text: "Vazgeç"; clicked => { root.confirm-no(); } }
-            GhostButton { text: root.confirm-yes-text; tint: root.confirm-danger ? Theme.danger : Theme.accent; enabled: !root.busy; clicked => { root.confirm-yes(); } }
+            GhostButton { text: root.confirm-yes-text; tint: root.confirm-danger ? Theme.danger-soft : Theme.accent; enabled: !root.busy; clicked => { root.confirm-yes(); } }
         }
     }
 }

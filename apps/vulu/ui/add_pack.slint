@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton } from "widgets.slint";
+import { PrimaryButton, GhostButton, Icon, RowCard } from "widgets.slint";
 import { CfBody, CfView } from "curseforge.slint";
 import { CreateBody, CreateView } from "create_instance.slint";
 
@@ -15,19 +15,24 @@ component SourceCard inherits Rectangle {
     in property <string> note;
     in property <bool> active;
     in property <bool> soon;
+    in property <string> icon;
     callback clicked();
-    height: 54px;
-    border-radius: 5px;
-    border-width: root.active ? 2px : 1px;
-    border-color: root.active ? Theme.accent : Theme.rule;
-    background: touch.has-hover ? Theme.card : Theme.paper;
+    height: 56px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent.with-alpha(0.85) : touch.has-hover ? Theme.faint : Theme.rule;
+    background: root.active ? Theme.accent-soft : touch.has-hover ? Theme.card.brighter(5%) : Theme.card;
     animate border-color, background { duration: Theme.quick; }
-    accessible-role: button; accessible-label: root.title;
+    accessible-role: button; accessible-label: root.title; accessible-item-selected: root.active;
     accessible-action-default => { root.clicked(); }
-    VerticalLayout {
-        padding: 8px; spacing: 2px; alignment: center;
-        Text { text: root.title; color: Theme.ink; font-size: 14px; font-weight: 600; horizontal-alignment: center; }
-        Text { text: root.soon ? @tr("yakında") : root.note; color: Theme.muted; font-size: 11px; horizontal-alignment: center; }
+    HorizontalLayout {
+        padding-left: 12px; padding-right: 8px; spacing: 10px;
+        Icon { name: root.icon; tint: root.active ? Theme.accent-edge : Theme.muted; size: 18px; y: (parent.height - self.height) / 2; }
+        VerticalLayout {
+            spacing: 1px; alignment: center;
+            Text { text: root.title; color: root.active ? Theme.ink-bright : Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
+            Text { text: root.soon ? @tr("yakında") : root.note; color: Theme.muted; font-size: 11px; overflow: elide; }
+        }
     }
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
@@ -63,9 +68,9 @@ export component AddPackBody inherits VerticalLayout {
     spacing: 10px;
     HorizontalLayout {
         spacing: 8px;
-        SourceCard { title: "vulu Packs"; note: @tr("hazır paketler"); active: root.source == 0; clicked => { root.source = 0; } }
-        SourceCard { title: "CurseForge"; note: @tr("modpack ara, kur"); active: root.source == 1; clicked => { root.source = 1; root.cf-open(); } }
-        SourceCard { title: @tr("Kendi instance'ım"); note: @tr("sürüm ve yükleyici seç"); active: root.source == 2; clicked => { root.source = 2; } }
+        SourceCard { icon: "box"; title: "vulu Packs"; note: @tr("hazır paketler"); active: root.source == 0; clicked => { root.source = 0; } }
+        SourceCard { icon: "search"; title: "CurseForge"; note: @tr("modpack ara, kur"); active: root.source == 1; clicked => { root.source = 1; root.cf-open(); } }
+        SourceCard { icon: "plus"; title: @tr("Kendi instance'ım"); note: @tr("sürüm ve yükleyici seç"); active: root.source == 2; clicked => { root.source = 2; } }
     }
     if root.source == 1: CfBody {
         vertical-stretch: 1;
@@ -91,18 +96,18 @@ export component AddPackBody inherits VerticalLayout {
         submit(n) => { root.create-submit(n); }
     }
     if root.source == 0 && root.packs.length == 0: Rectangle {
-        Text { text: root.job-error != "" ? root.job-error : "Paketler yükleniyor…"; color: root.job-error != "" ? Theme.danger : Theme.muted; font-size: 13px; wrap: word-wrap; }
+        Text { text: root.job-error != "" ? root.job-error : @tr("Paketler yükleniyor…"); color: root.job-error != "" ? Theme.danger : Theme.muted; font-size: 13px; wrap: word-wrap; }
     }
     if root.source == 0 && root.packs.length > 0: Flickable {
         content-height: list.preferred-height;
         list := VerticalLayout {
             spacing: 6px;
-            for p in root.packs: Rectangle {
-                height: root.job-active && root.job-pack == p.id ? 70px : 50px;
+            for p in root.packs: RowCard {
+                hoverable: false;
+                height: root.job-active && root.job-pack == p.id ? 74px : 54px;
                 animate height { duration: Theme.quick; }
-                border-radius: 4px; background: Theme.card;
                 VerticalLayout {
-                    padding-left: 12px; padding-right: 10px; padding-top: 7px; padding-bottom: 7px; spacing: 4px;
+                    padding-left: 14px; padding-right: 10px; padding-top: 9px; padding-bottom: 9px; spacing: 4px;
                     HorizontalLayout {
                         spacing: 10px;
                         VerticalLayout {
@@ -110,13 +115,17 @@ export component AddPackBody inherits VerticalLayout {
                             Text { text: p.name; color: Theme.ink; font-size: 14px; font-weight: 600; }
                             Text { text: p.meta; color: Theme.muted; font-size: 11px; }
                         }
-                        if p.installed: Text { text: @tr("Kurulu ✓"); color: Theme.ok; font-size: 12px; vertical-alignment: center; }
+                        if p.installed: HorizontalLayout {
+                            spacing: 4px;
+                            Icon { name: "check"; tint: Theme.ok; size: 14px; y: (parent.height - self.height) / 2; }
+                            Text { text: @tr("Kurulu"); color: Theme.ok; font-size: 12px; vertical-alignment: center; }
+                        }
                         if !p.installed && !(root.job-active && root.job-pack == p.id): PrimaryButton {
-                            width: 80px; height: 32px; text: @tr("Kur"); enabled: !root.job-active;
+                            width: 84px; height: 34px; icon: "download"; text: @tr("Kur"); enabled: !root.job-active;
                             clicked => { root.install(p.id); }
                         }
                         if root.job-active && root.job-pack == p.id: GhostButton {
-                            text: @tr("İptal"); tint: Theme.danger; clicked => { root.cancel-job(); }
+                            text: @tr("İptal"); tint: Theme.danger-soft; clicked => { root.cancel-job(); }
                         }
                     }
                     if root.job-active && root.job-pack == p.id: Text {

@@ -13,10 +13,15 @@ export component UpdateBanner inherits Rectangle {
     callback toggle-notes();
     callback apply();
     callback dismiss();
-    height: 30px;
+    height: 36px;
+    border-radius: 10px;
+    background: #110e0bf2;
+    border-width: 1px; border-color: root.kind == 1 ? Theme.accent.with-alpha(0.5) : Theme.rule;
+    drop-shadow-blur: 16px; drop-shadow-color: #00000080;
     if root.notes-open && (root.kind == 1 || root.kind == 2) && root.notes != "": Rectangle {
-        y: -(self.height + 6px); height: 120px;
-        background: Theme.card; border-radius: Theme.radius; border-width: 1px; border-color: Theme.rule;
+        y: -(self.height + 6px); height: 130px;
+        background: Theme.raised; border-radius: 10px; border-width: 1px; border-color: Theme.rule;
+        drop-shadow-blur: 16px; drop-shadow-color: #00000080;
         Flickable {
             x: 10px; y: 8px; width: parent.width - 20px; height: parent.height - 16px;
             content-height: notes-text.preferred-height;
@@ -24,7 +29,7 @@ export component UpdateBanner inherits Rectangle {
         }
     }
     HorizontalLayout {
-        alignment: end; spacing: 10px;
+        padding-left: 12px; padding-right: 5px; spacing: 10px;
         TouchArea {
             mouse-cursor: root.notes != "" ? MouseCursor.pointer : MouseCursor.default;
             clicked => { if (root.notes != "" && (root.kind == 1 || root.kind == 2)) { root.toggle-notes(); } }
@@ -39,9 +44,10 @@ export component UpdateBanner inherits Rectangle {
             Rectangle { x: 0; width: parent.width * root.progress; border-radius: 3px; background: Theme.accent; animate width { duration: 200ms; } }
         }
         if root.kind == 1 || root.kind == 4: GhostButton {
-            text: root.kind == 1 ? @tr("Güncelle") : @tr("Tekrar dene"); height: 26px; tint: Theme.accent;
+            text: root.kind == 1 ? @tr("Güncelle") : @tr("Tekrar dene"); height: 26px; y: 5px; tint: Theme.accent;
             clicked => { root.apply(); }
         }
         if root.kind == 4 || root.kind == 5: Link { text: @tr("Kapat"); font-size: 12px; vertical-alignment: center; clicked => { root.dismiss(); } }
+        if root.kind != 1 && root.kind != 4: Rectangle { width: 4px; }
     }
 }

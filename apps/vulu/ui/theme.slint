@@ -4,21 +4,36 @@
 export global Theme {
     out property <color> paper: #17130f;
     out property <color> paper-deep: #110e0b;
+    /// sol sütun ve alt şerit
+    out property <color> side: #110e0b;
+    /// katman kartı
+    out property <color> raised: #1b1612;
     out property <color> card: #201a15;
+    /// alanların içi
+    out property <color> well: #141110;
     out property <color> ink: #e6dccd;
+    out property <color> ink-bright: #f0e6d6;
+    out property <color> ink-soft: #cbbba5;
     out property <color> muted: #9a8d7c;
+    out property <color> faint: #5d5146;
     out property <color> accent: #c08a4a;
+    out property <color> accent-hi: #d29a57;
+    out property <color> accent-lo: #b07a3c;
+    out property <color> accent-edge: #e0ab6c;
     out property <color> accent-soft: #c08a4a26;
     out property <color> accent-ink: #1a1208;
     out property <color> rule: #2f2720;
+    out property <color> line: #2a221b;
     out property <color> danger: #c4674f;
+    out property <color> danger-soft: #d27f68;
     out property <color> ok: #8aa57a;
     out property <color> scrim: #0a0806cc;
     // Slint genel "serif" adını çözmüyor; Rust tarafı platforma göre ayarlar (Windows: Georgia).
     in-out property <string> serif: "Noto Serif";
     // konsol (Windows: Consolas)
     in-out property <string> mono: "Noto Sans Mono";
-    out property <length> radius: 3px;
+    out property <length> radius: 8px;
+    out property <length> radius-lg: 12px;
     out property <duration> quick: 160ms;
     out property <duration> slow: 360ms;
 }

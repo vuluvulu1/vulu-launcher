@@ -1,4 +1,6 @@
 import { Theme } from "theme.slint";
+import { Icon } from "icons.slint";
+export { Icon }
 
 export component Field inherits Rectangle {
     in property <string> label;
@@ -7,93 +9,145 @@ export component Field inherits Rectangle {
     in-out property <string> text;
     callback accepted();
     // etiketsiz alan (yalnız yer tutucu) daha alçak
-    height: root.label == "" ? 34px : 56px;
+    height: root.label == "" ? 36px : 58px;
     VerticalLayout {
-        spacing: 4px;
+        spacing: 5px;
         if root.label != "": Text { text: root.label; color: Theme.muted; font-size: 12px; }
         Rectangle {
-            height: 34px;
+            height: 36px;
             border-width: 1px;
             border-color: input.has-focus ? Theme.accent : Theme.rule;
             border-radius: Theme.radius;
-            background: Theme.card;
+            background: Theme.well;
             animate border-color { duration: Theme.quick; }
             input := TextInput {
-                x: 10px; width: parent.width - 20px;
+                x: 12px; width: parent.width - 24px;
                 vertical-alignment: center;
                 text <=> root.text;
                 input-type: root.secret ? InputType.password : InputType.text;
                 color: Theme.ink;
-                font-size: 15px;
+                selection-background-color: Theme.accent.with-alpha(0.35);
+                font-size: 14px;
                 accessible-label: root.label != "" ? root.label : root.placeholder;
                 accepted => { root.accepted(); }
             }
             if root.text == "" && !input.has-focus: Text {
-                x: 10px; text: root.placeholder; color: Theme.muted; font-size: 15px; vertical-alignment: center;
+                x: 12px; text: root.placeholder; color: Theme.faint; font-size: 14px; vertical-alignment: center;
             }
         }
     }
 }
 
+/// Ana eylem: kehribar, hafif parlak kenarlı.
 export component PrimaryButton inherits Rectangle {
     in property <string> text;
+    in property <string> icon;
     in property <bool> enabled: true;
     callback clicked();
-    height: 38px;
+    height: 36px;
+    // yatay yerleşimde içeriği kadar (genişlik verilmediyse)
+    horizontal-stretch: 0;
+    min-width: label.preferred-width + (root.icon != "" ? 50px : 28px);
     border-radius: Theme.radius;
-    background: !root.enabled ? Theme.rule : touch.pressed ? Theme.accent.darker(20%) : touch.has-hover ? Theme.accent.brighter(10%) : Theme.accent;
+    border-width: 1px;
+    border-color: root.enabled ? Theme.accent-edge.with-alpha(touch.has-hover ? 1 : 0.7) : Theme.rule;
+    background: !root.enabled ? Theme.card
+        : touch.pressed ? @linear-gradient(180deg, Theme.accent-lo 0%, Theme.accent-lo.darker(15%) 100%)
+        : touch.has-hover ? @linear-gradient(180deg, Theme.accent-hi.brighter(8%) 0%, Theme.accent 100%)
+        : @linear-gradient(180deg, Theme.accent-hi 0%, Theme.accent-lo 100%);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    HorizontalLayout {
+        alignment: center; spacing: 7px;
+        if root.icon != "": Icon { name: root.icon; tint: root.enabled ? Theme.accent-ink : Theme.faint; size: 15px; y: (parent.height - self.height) / 2; }
+        label := Text {
+            text: root.text; color: root.enabled ? Theme.accent-ink : Theme.faint;
+            font-size: 13px; font-weight: 700; vertical-alignment: center;
+        }
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
+}
+
+/// İkincil eylem: koyu kart üstünde ince kenar; `tint` metin rengi (tehlikeli işler için Theme.danger-soft).
+export component GhostButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> enabled: true;
+    in property <color> tint: Theme.ink;
+    callback clicked();
+    height: 34px;
+    horizontal-stretch: 0;
+    min-width: label.preferred-width + (root.icon != "" ? 46px : 26px);
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: touch.has-hover && root.enabled ? (root.tint == Theme.ink ? Theme.muted : root.tint) : Theme.rule;
+    background: touch.pressed ? Theme.paper-deep : touch.has-hover && root.enabled ? Theme.card.brighter(8%) : Theme.card;
+    opacity: root.enabled ? 1 : 0.45;
+    animate border-color, background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    HorizontalLayout {
+        alignment: center; spacing: 6px;
+        if root.icon != "": Icon { name: root.icon; tint: root.tint == Theme.ink ? Theme.accent : root.tint; size: 15px; y: (parent.height - self.height) / 2; }
+        label := Text { text: root.text; color: root.tint; font-size: 13px; vertical-alignment: center; }
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
+}
+
+/// Simge düğmesi (`icon`: Icon adı). `solid`: yarı saydam koyu zemin (resim üstünde okunur kalsın).
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> dot: false;
+    in property <bool> solid: false;
+    in property <color> tint: Theme.ink;
+    callback clicked();
+    width: 32px; height: 32px;
+    border-radius: self.height / 2;
+    background: root.solid ? (touch.has-hover ? #110e0be6 : #110e0bb3) : touch.has-hover ? Theme.card : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Icon { name: root.icon; tint: root.tint; size: 16px; }
+    if root.dot: Rectangle {
+        x: parent.width - 12px; y: 6px; width: 7px; height: 7px; border-radius: 4px; background: Theme.accent;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+/// Simge + yazı hap düğmesi (resmin üstündeki gezinme).
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 30px;
+    width: label.preferred-width + (root.icon != "" ? 44px : 26px);
+    border-radius: 15px;
+    background: touch.has-hover && root.enabled ? #110e0be6 : #110e0bb3;
+    border-width: 1px; border-color: touch.has-hover && root.enabled ? Theme.rule : transparent;
+    opacity: root.enabled ? 1 : 0.5;
     animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
     accessible-action-default => { if (root.enabled) { root.clicked(); } }
-    Text { text: root.text; color: Theme.accent-ink; font-size: 14px; font-weight: 600; }
-    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
-}
-
-export component GhostButton inherits Rectangle {
-    in property <string> text;
-    in property <bool> enabled: true;
-    in property <color> tint: Theme.ink;
-    callback clicked();
-    height: 34px;
-    min-width: label.preferred-width + 24px;
-    border-radius: Theme.radius;
-    border-width: 1px;
-    border-color: touch.has-hover && root.enabled ? root.tint : Theme.rule;
-    background: touch.pressed ? Theme.paper-deep : transparent;
-    opacity: root.enabled ? 1 : 0.45;
-    animate border-color { duration: Theme.quick; }
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { if (root.enabled) { root.clicked(); } }
-    label := Text { text: root.text; color: root.tint; font-size: 13px; }
-    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: pointer; }
-}
-
-/// Başlıktaki küçük simge düğmesi (metin simgesiyle).
-export component IconButton inherits Rectangle {
-    in property <string> icon;
-    in property <string> label;
-    in property <bool> dot: false;
-    callback clicked();
-    width: 32px; height: 32px;
-    border-radius: 16px;
-    background: touch.has-hover ? Theme.paper-deep : transparent;
-    animate background { duration: Theme.quick; }
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
-    Text { text: root.icon; font-size: 16px; color: Theme.ink; }
-    if root.dot: Rectangle {
-        x: parent.width - 11px; y: 5px; width: 7px; height: 7px; border-radius: 4px; background: Theme.accent;
+    HorizontalLayout {
+        padding-left: 12px; padding-right: 12px; spacing: 6px;
+        if root.icon != "": Icon { name: root.icon; tint: Theme.ink-soft; size: 14px; y: (parent.height - self.height) / 2; }
+        label := Text { text: root.text; color: Theme.ink; font-size: 12px; vertical-alignment: center; }
     }
-    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
 export component Link inherits Text {
     callback clicked();
-    color: touch.has-hover ? Theme.accent.darker(15%) : Theme.accent;
+    color: touch.has-hover ? Theme.accent-edge : Theme.accent;
     font-size: 13px;
     accessible-role: button;
     accessible-label: self.text;
@@ -101,18 +155,18 @@ export component Link inherits Text {
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
-/// Seçim çipi (RAM, dil, Java türü, aç/kapa).
+/// Seçim çipi (RAM, dil, Java türü, aç/kapa, sekmeler).
 export component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> on;
     callback clicked();
-    width: label.preferred-width + 18px; height: 28px; border-radius: 14px;
-    background: root.on ? Theme.accent : touch.has-hover ? Theme.paper-deep : transparent;
-    border-width: 1px; border-color: root.on ? Theme.accent : Theme.rule;
-    animate background { duration: Theme.quick; }
+    width: label.preferred-width + 22px; height: 28px; border-radius: 14px;
+    background: root.on ? Theme.accent : touch.has-hover ? Theme.card : Theme.well;
+    border-width: 1px; border-color: root.on ? Theme.accent-edge.with-alpha(0.6) : touch.has-hover ? Theme.faint : Theme.rule;
+    animate background, border-color { duration: Theme.quick; }
     accessible-role: button; accessible-label: root.text; accessible-checked: root.on;
     accessible-action-default => { root.clicked(); }
-    label := Text { text: root.text; color: root.on ? Theme.accent-ink : Theme.ink; font-size: 12px; }
+    label := Text { text: root.text; color: root.on ? Theme.accent-ink : Theme.ink-soft; font-size: 12px; font-weight: root.on ? 600 : 400; }
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
@@ -124,7 +178,7 @@ export component NumberField inherits Rectangle {
     width: 64px; height: 28px;
     border-width: 1px; border-radius: Theme.radius;
     border-color: input.has-focus ? Theme.accent : Theme.rule;
-    background: Theme.card;
+    background: Theme.well;
     input := TextInput {
         x: 8px; width: parent.width - 16px;
         vertical-alignment: center; horizontal-alignment: center;
@@ -134,7 +188,7 @@ export component NumberField inherits Rectangle {
         accessible-label: root.label;
         edited => { root.edited(self.text); }
     }
-    if root.text == "" && !input.has-focus: Text { text: @tr("oto"); color: Theme.muted; font-size: 12px; }
+    if root.text == "" && !input.has-focus: Text { text: @tr("oto"); color: Theme.faint; font-size: 12px; }
 }
 
 /// Onay kutusu (kurulum ve kaldırma pencereleri).
@@ -154,11 +208,11 @@ export component Check inherits Rectangle {
         spacing: 10px;
         Rectangle {
             width: 18px; height: 18px; y: (parent.height - self.height) / 2;
-            border-width: 1px; border-radius: 3px;
-            border-color: root.checked ? Theme.accent : touch.has-hover ? Theme.muted : Theme.rule;
-            background: root.checked ? Theme.accent : Theme.card;
+            border-width: 1px; border-radius: 5px;
+            border-color: root.checked ? Theme.accent-edge.with-alpha(0.6) : touch.has-hover ? Theme.muted : Theme.rule;
+            background: root.checked ? Theme.accent : Theme.well;
             animate background { duration: Theme.quick; }
-            if root.checked: Text { text: "✓"; color: Theme.accent-ink; font-size: 13px; font-weight: 700; }
+            if root.checked: Icon { name: "check"; tint: Theme.accent-ink; size: 14px; }
         }
         Text { text: root.text; color: Theme.ink; font-size: 14px; vertical-alignment: center; opacity: root.enabled ? 1 : 0.5; }
     }
@@ -167,4 +221,113 @@ export component Check inherits Rectangle {
         clicked => { root.checked = !root.checked; root.toggled(root.checked); }
         mouse-cursor: pointer;
     }
+}
+
+/// İnce kaydırıcı (ses düzeyi). Değer 0–100; sürüklerken ve tıklayınca `changed`.
+export component SlimSlider inherits Rectangle {
+    in property <float> value;
+    in property <string> label;
+    callback changed(float);
+    height: 18px;
+    property <float> shown: touch.pressed ? root.drag : root.value;
+    property <float> drag;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: round(root.value);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value-step: 5;
+    accessible-action-increment => { root.changed(min(100, root.value + 5)); }
+    accessible-action-decrement => { root.changed(max(0, root.value - 5)); }
+    Rectangle {
+        y: (parent.height - 4px) / 2; height: 4px; border-radius: 2px; background: Theme.rule;
+        Rectangle { x: 0; width: parent.width * clamp(root.shown, 0, 100) / 100; border-radius: 2px; background: Theme.accent; }
+    }
+    Rectangle {
+        x: (parent.width - self.width) * clamp(root.shown, 0, 100) / 100; y: (parent.height - self.height) / 2;
+        width: touch.has-hover || touch.pressed ? 14px : 12px; height: self.width; border-radius: self.width / 2;
+        background: Theme.ink;
+        animate width { duration: Theme.quick; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.drag = clamp(self.mouse-x / self.width * 100, 0, 100);
+                root.changed(root.drag);
+                keys.focus();
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.drag = clamp(self.mouse-x / self.width * 100, 0, 100);
+                root.changed(root.drag);
+            }
+        }
+    }
+    // klavye: sol/sağ ok 5'er, Home/End uçlara
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.changed(max(0, root.value - 5)); return accept; }
+            if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.changed(min(100, root.value + 5)); return accept; }
+            if (e.text == Key.Home) { root.changed(0); return accept; }
+            if (e.text == Key.End) { root.changed(100); return accept; }
+            reject
+        }
+    }
+    // odak halkası
+    if keys.has-focus: Rectangle { border-width: 1px; border-color: Theme.accent.with-alpha(0.6); border-radius: 9px; x: -4px; width: parent.width + 8px; }
+}
+
+/// Simgeli kare eylem kutusu (paket ayarları: İçerik, Yedekler, Doğrula…).
+export component Tile inherits Rectangle {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> note;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 70px;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: touch.has-hover && root.enabled ? Theme.accent.with-alpha(0.6) : Theme.rule;
+    background: touch.pressed ? Theme.paper-deep : touch.has-hover && root.enabled ? Theme.card.brighter(6%) : Theme.card;
+    opacity: root.enabled ? 1 : 0.5;
+    animate border-color, background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    VerticalLayout {
+        padding: 11px; padding-top: 10px; spacing: 3px;
+        // sabit genişlikli simge dikey yerleşimi daraltmasın diye ayrı kutuda
+        Rectangle { height: 18px; Icon { x: 0; name: root.icon; tint: Theme.accent; size: 18px; } }
+        Text { text: root.title; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
+        Text { text: root.note; color: Theme.muted; font-size: 11px; overflow: elide; }
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
+}
+
+/// Küçük bölüm başlığı (BÜYÜK HARF, açık aralıklı).
+export component Caption inherits Text {
+    color: Theme.muted;
+    font-size: 11px;
+    letter-spacing: 1.2px;
+    font-weight: 600;
+}
+
+/// Liste satırı zemini: üstüne gelince belirginleşir; `current` seçili.
+export component RowCard inherits Rectangle {
+    in property <bool> current;
+    in property <bool> hoverable: true;
+    out property <bool> hovered: rt.has-hover;
+    callback clicked();
+    border-radius: Theme.radius;
+    background: root.current ? Theme.accent-soft : rt.has-hover && root.hoverable ? Theme.card.brighter(5%) : Theme.card;
+    border-width: 1px;
+    border-color: root.current ? Theme.accent.with-alpha(0.7) : Theme.line;
+    animate background { duration: Theme.quick; }
+    rt := TouchArea { enabled: root.hoverable; clicked => { root.clicked(); } mouse-cursor: root.hoverable ? pointer : default; }
+    @children
 }

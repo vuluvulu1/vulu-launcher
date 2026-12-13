@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton } from "widgets.slint";
+import { PrimaryButton, GhostButton, Icon } from "widgets.slint";
 
 export struct CareRow {
     title: string,
@@ -25,28 +25,29 @@ export component CareBody inherits VerticalLayout {
     callback primary();
     callback close();
     spacing: 8px;
-    Text { text: root.heading; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+    Text { text: root.heading; color: Theme.ink-soft; font-size: 13px; wrap: word-wrap; }
     Flickable {
         vertical-stretch: 1;
         content-height: list.preferred-height;
         list := VerticalLayout {
             spacing: 8px;
             for r[i] in root.rows: Rectangle {
-                background: Theme.card; border-width: 1px; border-color: Theme.rule; border-radius: Theme.radius;
+                background: Theme.card; border-width: 1px; border-color: Theme.line; border-radius: 10px;
                 HorizontalLayout {
-                    padding: 8px; spacing: 8px;
+                    padding: 11px; spacing: 10px;
+                    Icon { name: r.install ? "download" : "wrench"; tint: Theme.accent; size: 17px; }
                     VerticalLayout {
                         spacing: 2px;
                         Text { text: r.title; color: Theme.ink; font-size: 13px; font-weight: 700; wrap: word-wrap; }
                         if r.detail != "": Text { text: r.detail; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
-                        if r.fix != "": Text { text: r.fix; color: Theme.accent; font-size: 11px; wrap: word-wrap; }
+                        if r.fix != "": Text { text: r.fix; color: Theme.accent-edge; font-size: 11px; wrap: word-wrap; }
                     }
-                    if r.install: GhostButton { text: @tr("Kur"); enabled: !root.busy; clicked => { root.install(i); } }
+                    if r.install: GhostButton { icon: "download"; text: @tr("Kur"); enabled: !root.busy; clicked => { root.install(i); } }
                 }
             }
         }
     }
-    if root.msg != "": Text { text: root.msg; color: root.msg-ok ? Theme.ok : Theme.danger; font-size: 12px; wrap: word-wrap; }
+    if root.msg != "": Text { text: root.msg; color: root.msg-ok ? Theme.ok : Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
     HorizontalLayout {
         spacing: 8px; alignment: end;
         if root.can-share: GhostButton { text: @tr("Günlüğü paylaş"); clicked => { root.share(); } }

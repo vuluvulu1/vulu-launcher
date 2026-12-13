@@ -6692,6 +6692,7 @@ dependencies = [
  "discord-rich-presence",
  "hex",
  "i-slint-backend-testing",
+ "image",
  "ksni",
  "p256",
  "png",

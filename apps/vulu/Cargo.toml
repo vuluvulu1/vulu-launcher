@@ -26,6 +26,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
 tokio.workspace = true
 png = "0.18"
+# paket görsellerini küçültmek için (Slint zaten aynı sürümü png+jpeg ile derliyor)
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 discord-rich-presence = "1.1.0"
 

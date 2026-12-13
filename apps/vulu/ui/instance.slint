@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip } from "widgets.slint";
+import { PrimaryButton, GhostButton, Chip, Tile, Icon, RowCard } from "widgets.slint";
 
 export struct ManualRow {
     title: string,
@@ -9,15 +9,7 @@ export struct ManualRow {
     status: string,
 }
 
-component Row inherits HorizontalLayout {
-    in property <string> label;
-    spacing: 10px;
-    height: 36px;
-    Text { text: root.label; color: Theme.ink; font-size: 13px; vertical-alignment: center; min-width: 120px; }
-    @children
-}
-
-/// Instance katmanı: içerik (yakında), yedekler, güncelleme, klasör, RAM, sil.
+/// Instance katmanı: içerik, yedekler, doğrulama (ve modpack sürümü) kutularda; RAM; altta klasör, kısayol, sil.
 export component InstanceBody inherits VerticalLayout {
     in property <bool> update;
     in property <int> ram;
@@ -39,41 +31,52 @@ export component InstanceBody inherits VerticalLayout {
     in property <string> verify-msg;
     in property <bool> verify-ok;
     property <bool> confirm;
-    spacing: 4px;
-    Row { label: @tr("İçerik"); GhostButton { text: @tr("İçeriği aç"); clicked => { root.open-content(); } } Rectangle { } }
-    Row { label: @tr("Yedekler"); GhostButton { text: @tr("Yedekleri aç"); clicked => { root.open-backups(); } } Rectangle { } }
-    if root.update: Row { label: @tr("Paket"); PrimaryButton { width: 160px; height: 32px; text: @tr("Güncelle ve oyna"); enabled: !root.busy; clicked => { root.update-now(); } } Rectangle { } }
-    if root.cf: Row {
-        label: @tr("Sürüm");
-        Text { text: root.modpack-version; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
-        GhostButton { text: @tr("Sürümü değiştir"); enabled: !root.busy; clicked => { root.open-versions(); } }
+    spacing: 12px;
+    if root.update: Rectangle {
+        height: 44px; border-radius: 10px;
+        background: Theme.accent-soft; border-width: 1px; border-color: Theme.accent.with-alpha(0.45);
+        HorizontalLayout {
+            padding-left: 12px; padding-right: 5px; spacing: 10px;
+            Icon { name: "download"; tint: Theme.accent-edge; size: 16px; y: (parent.height - self.height) / 2; }
+            Text { text: @tr("Bu paketin yeni bir sürümü var."); color: Theme.ink; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            PrimaryButton { y: 4px; height: 34px; text: @tr("Güncelle ve oyna"); enabled: !root.busy; clicked => { root.update-now(); } }
+        }
     }
-    Row {
-        label: @tr("Dosyalar");
-        GhostButton { text: @tr("Dosyaları doğrula"); enabled: !root.busy; clicked => { root.verify(); } }
-        if root.job-active: Text { text: root.job-text; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; }
-        if root.job-active: GhostButton { text: @tr("İptal"); tint: Theme.danger; clicked => { root.cancel-job(); } }
-        if !root.job-active: Rectangle { }
+    HorizontalLayout {
+        spacing: 10px;
+        Tile { icon: "box"; title: @tr("İçerik"); note: @tr("modlar, dokular, shader'lar"); clicked => { root.open-content(); } }
+        Tile { icon: "history"; title: @tr("Yedekler"); note: @tr("dünya yedekleri"); clicked => { root.open-backups(); } }
+        Tile { icon: "shield"; title: @tr("Dosyaları doğrula"); note: @tr("eksik ve bozuk dosyalar"); enabled: !root.busy; clicked => { root.verify(); } }
+        if root.cf: Tile {
+            icon: "versions"; title: @tr("Sürümü değiştir"); enabled: !root.busy;
+            note: root.modpack-version != "" ? root.modpack-version : @tr("modpack sürümleri");
+            clicked => { root.open-versions(); }
+        }
     }
-    if root.verify-msg != "": Text { text: root.verify-msg; color: root.verify-ok ? Theme.ok : Theme.danger; font-size: 11px; wrap: word-wrap; }
-    Row {
-        label: @tr("Klasör");
-        GhostButton { text: @tr("Klasörü aç"); clicked => { root.open-folder(); } }
-        GhostButton { text: @tr("Masaüstüne kısayol"); clicked => { root.shortcut(); } }
+    if root.job-active: HorizontalLayout {
+        spacing: 8px; height: 30px;
+        Text { text: root.job-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        GhostButton { height: 30px; text: @tr("İptal"); tint: Theme.danger-soft; clicked => { root.cancel-job(); } }
+    }
+    if root.verify-msg != "": Text { text: root.verify-msg; color: root.verify-ok ? Theme.ok : Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 6px; height: 30px;
+        Text { text: "RAM"; color: Theme.muted; font-size: 13px; vertical-alignment: center; width: 52px; }
+        Chip { y: 1px; text: @tr("Ayarlardaki"); on: root.ram == 0; clicked => { root.set-ram(0); } }
+        for gb in [4, 8, 12, 16]: Chip { y: 1px; text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
         Rectangle { }
     }
-    Row {
-        label: "RAM";
-        Chip { text: @tr("Ayarlardaki"); on: root.ram == 0; clicked => { root.set-ram(0); } }
-        for gb in [4, 8, 12, 16]: Chip { text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
+    Rectangle { }
+    Rectangle { height: 1px; background: Theme.line; }
+    HorizontalLayout {
+        spacing: 8px; height: 34px;
+        if !root.confirm: GhostButton { icon: "folder"; text: @tr("Klasörü aç"); clicked => { root.open-folder(); } }
+        if !root.confirm: GhostButton { icon: "shortcut"; text: @tr("Masaüstüne kısayol"); clicked => { root.shortcut(); } }
+        if root.confirm: Text { text: @tr("Klasörüyle birlikte silinsin mi? Bu geri alınamaz."); color: Theme.danger-soft; font-size: 12px; vertical-alignment: center; overflow: elide; }
         Rectangle { }
-    }
-    Row {
-        label: @tr("Sil");
-        if !root.confirm: GhostButton { text: @tr("Instance'ı sil"); tint: Theme.danger; enabled: !root.busy; clicked => { root.confirm = true; } }
+        if !root.confirm: GhostButton { icon: "trash"; text: @tr("Instance'ı sil"); tint: Theme.danger-soft; enabled: !root.busy; clicked => { root.confirm = true; } }
         if root.confirm: GhostButton { text: @tr("Vazgeç"); clicked => { root.confirm = false; } }
-        if root.confirm: PrimaryButton { width: 150px; height: 32px; text: @tr("Evet, klasörüyle sil"); clicked => { root.confirm = false; root.delete(); } }
-        Rectangle { }
+        if root.confirm: PrimaryButton { text: @tr("Evet, klasörüyle sil"); clicked => { root.confirm = false; root.delete(); } }
     }
 }
 
@@ -92,29 +95,32 @@ export component ManualBody inherits VerticalLayout {
         content-height: rows.preferred-height;
         rows := VerticalLayout {
             spacing: 4px;
-            for f in root.files: HorizontalLayout {
-                height: 46px; spacing: 8px;
-                VerticalLayout {
-                    alignment: center;
-                    Text { text: f.title; color: Theme.ink; font-size: 13px; overflow: elide; }
-                    Text { text: f.file; color: Theme.muted; font-size: 10px; overflow: elide; }
-                    Text { text: f.status; color: Theme.muted; font-size: 10px; overflow: elide; }
+            for f in root.files: RowCard {
+                height: 54px; hoverable: false;
+                HorizontalLayout {
+                    padding-left: 12px; padding-right: 8px; spacing: 8px;
+                    VerticalLayout {
+                        alignment: center; spacing: 1px;
+                        Text { text: f.title; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
+                        Text { text: f.file; color: Theme.muted; font-size: 11px; overflow: elide; }
+                        if f.status != "": Text { text: f.status; color: Theme.accent; font-size: 11px; overflow: elide; }
+                    }
+                    GhostButton { y: (parent.height - self.height) / 2; icon: "globe"; text: @tr("Tarayıcıda aç"); clicked => { root.open-url(f.url); } }
                 }
-                GhostButton { text: @tr("Tarayıcıda aç"); clicked => { root.open-url(f.url); } }
             }
         }
     }
     HorizontalLayout {
         spacing: 8px; alignment: end;
-        GhostButton { text: @tr("Klasörü aç"); clicked => { root.open-folder(); } }
-        PrimaryButton { width: 190px; text: @tr("Şimdi denetle"); clicked => { root.recheck(); } }
+        GhostButton { icon: "folder"; text: @tr("Klasörü aç"); clicked => { root.open-folder(); } }
+        PrimaryButton { width: 170px; icon: "refresh"; text: @tr("Şimdi denetle"); clicked => { root.recheck(); } }
     }
 }
 
 export component UpdateBody inherits VerticalLayout {
     callback choose(bool);
     spacing: 14px;
-    Text { text: @tr("Bu paketin yeni bir sürümü var. Şimdi güncellemek ister misin?"); color: Theme.ink; font-size: 14px; wrap: word-wrap; }
+    Text { text: @tr("Bu paketin yeni bir sürümü var. Şimdi güncellemek ister misin?"); color: Theme.ink-soft; font-size: 14px; wrap: word-wrap; }
     Rectangle { }
     HorizontalLayout {
         spacing: 8px; alignment: end;

@@ -152,6 +152,81 @@ pub const UPDATE_CHECK_EVERY: std::time::Duration = std::time::Duration::from_se
 
 pub type Sink = Arc<dyn Fn(Update) + Send + Sync>;
 
+/// Aynı anda tek görsel indirme turu; sürerken gelen istek bir tur daha ister.
+static ART_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static ART_AGAIN: Mutex<Option<ArtJob>> = Mutex::new(None);
+type ArtJob = (std::path::PathBuf, Vec<vulu_core::instances::InstanceMeta>, Vec<vulu_core::packs::SharedPack>);
+
+/// Eksik paket görsellerini indirir (her biri en çok 15 sn, 8 MB). Bir paketin eski revizyonu ancak yeni revizyonun
+/// bütün görselleri inince silinir: yarım inişte eski logo kaybolmaz.
+async fn fetch_art(net: Net, sink: Sink, dir: std::path::PathBuf, list: Vec<vulu_core::instances::InstanceMeta>, remote: Vec<vulu_core::packs::SharedPack>) {
+    use std::sync::atomic::Ordering;
+    if ART_BUSY.swap(true, Ordering::AcqRel) {
+        *ART_AGAIN.lock().unwrap() = Some((dir, list, remote));
+        return;
+    }
+    let mut job = Some((dir, list, remote));
+    loop {
+        let Some((dir, list, remote)) = job.take() else {
+            ART_BUSY.store(false, Ordering::Release);
+            // bayrak inerken gelen istek kaybolmasın
+            let late = ART_AGAIN.lock().unwrap().take();
+            match late {
+                Some(j) if !ART_BUSY.swap(true, Ordering::AcqRel) => {
+                    job = Some(j);
+                    continue;
+                }
+                Some(j) => {
+                    *ART_AGAIN.lock().unwrap() = Some(j);
+                    return;
+                }
+                None => return,
+            }
+        };
+        for m in &list {
+            let pack = m.shared_pack_id.as_deref().and_then(|id| remote.iter().find(|p| p.id == id));
+            let wants = crate::art::wants(m, pack, &dir);
+            let mut got = false;
+            for w in &wants {
+                if w.file.is_file() {
+                    continue;
+                }
+                let url = if w.source.starts_with("https://") { w.source.clone() } else { net.api_url(&w.source) };
+                let bytes = match tokio::time::timeout(std::time::Duration::from_secs(15), net.get_bytes(&url)).await {
+                    Ok(Ok(b)) if b.len() <= 8 * 1024 * 1024 => b,
+                    Ok(Ok(_)) | Err(_) => continue,
+                    Ok(Err(e)) => {
+                        tracing::debug!("görsel inmedi ({url}): {e}");
+                        continue;
+                    }
+                };
+                let (kind, file) = (w.kind, w.file.clone());
+                match tokio::task::spawn_blocking(move || crate::art::store(&bytes, kind, &file)).await {
+                    Ok(Ok(())) => got = true,
+                    Ok(Err(e)) => tracing::debug!("görsel okunamadı ({url}): {e}"),
+                    Err(_) => {}
+                }
+            }
+            if !got {
+                continue;
+            }
+            let (m2, dir2) = (m.clone(), dir.clone());
+            let all = wants.iter().all(|w| w.file.is_file());
+            let prune = m.shared_pack_id.clone().zip(pack.map(|p| p.revision)).filter(|_| all);
+            let paths = tokio::task::spawn_blocking(move || {
+                if let Some((id, rev)) = prune {
+                    crate::art::prune(&dir2, &id, rev);
+                }
+                crate::art::cached(&m2, &dir2)
+            })
+            .await
+            .unwrap_or_default();
+            sink(Update::Art { folder: m.folder.clone(), paths });
+        }
+        job = ART_AGAIN.lock().unwrap().take();
+    }
+}
+
 /// Sistem dosya seçicisi (Linux: XDG portalı). Kapatılırsa `None`.
 async fn pick_file(title: &str, filter: &str, ext: &[&str]) -> Option<std::path::PathBuf> {
     let mut d = rfd::AsyncFileDialog::new().set_title(title);
@@ -442,6 +517,8 @@ impl Worker {
             }))),
             Err(e) => tracing::warn!("duyuru alınamadı: {e}"),
         }
+        // sol alttaki hesap kutusunda skin'in başı görünsün
+        self.load_profile().await;
     }
 
     async fn refresh_instances(&self) {
@@ -454,6 +531,16 @@ impl Worker {
             .map(|m| InstanceView::new(m, m.shared_pack_id.as_deref().and_then(|id| remote.iter().find(|p| p.id == id))))
             .collect();
         self.send(Update::Instances(views));
+        // önbellektekiler hemen (boşsa da: aynı klasör adıyla yeni instance eskinin görselini taşımasın)
+        let dir = crate::art::dir(&self.paths.data);
+        for m in &list {
+            self.send(Update::Art { folder: m.folder.clone(), paths: crate::art::cached(m, &dir) });
+        }
+        // eksikler arka planda iner: kurulum/doğrulama gibi işlerin "bitti" iletisi görselleri beklemesin
+        if online {
+            let (net, sink) = (self.net.clone(), self.sink.clone());
+            tokio::spawn(fetch_art(net, sink, dir, list, remote));
+        }
     }
 
     async fn handle(self: Arc<Self>, cmd: Cmd) {

@@ -1,6 +1,7 @@
 // Release'te konsol penceresi açılmasın (Windows).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod art;
 mod community;
 mod radio;
 mod controller;
@@ -263,6 +264,14 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 RESTART.with(|r| *r.borrow_mut() = Some((old.clone(), new.clone())));
                 // oyun ya da paket işi sürüyorsa çıkış bitene kadar bekler (aşağıdaki denetim)
                 quit_if_restart_due();
+                return;
+            }
+            if let Update::Art { folder, paths } = u {
+                if art::set(&folder, paths)
+                    && let Some(ui) = w.upgrade()
+                {
+                    HOME.with(|h| ui::render(&ui, &h.borrow()));
+                }
                 return;
             }
             READY.with(|r| {

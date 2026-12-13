@@ -4,9 +4,6 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: en\n"
 
-msgid "+ Paket ekle"
-msgstr "+ Add pack"
-
 msgid "Ayarlar"
 msgstr "Settings"
 
@@ -24,7 +21,6 @@ msgstr "This section is coming soon."
 
 msgid "Bu paketin yeni bir sürümü var. Şimdi güncellemek ister misin?"
 msgstr "A new version of this pack is available. Update now?"
-
 
 msgid "Değiştir"
 msgstr "Change"
@@ -58,9 +54,6 @@ msgstr "Signing in…"
 
 msgid "Güncelle ve oyna"
 msgstr "Update and play"
-
-msgid "Güncelleme"
-msgstr "Update"
 
 msgid "Güncelleme var"
 msgstr "Update available"
@@ -101,9 +94,6 @@ msgstr "My own instance"
 msgid "Klasik"
 msgstr "Classic"
 
-msgid "Klasör"
-msgstr "Folder"
-
 msgid "Klasörü aç"
 msgstr "Open folder"
 
@@ -122,9 +112,6 @@ msgstr "Username"
 msgid "Kur"
 msgstr "Install"
 
-msgid "Kurulu ✓"
-msgstr "Installed ✓"
-
 msgid "Mevcut şifre"
 msgstr "Current password"
 
@@ -136,9 +123,6 @@ msgstr "Play"
 
 msgid "Oyun penceresi"
 msgstr "Game window"
-
-msgid "Paket"
-msgstr "Pack"
 
 msgid "Paket ekle"
 msgstr "Add pack"
@@ -188,7 +172,6 @@ msgstr "New password"
 msgid "Yeni şifre (tekrar)"
 msgstr "New password (again)"
 
-
 msgid "Yükseklik"
 msgstr "Height"
 
@@ -236,9 +219,6 @@ msgstr "Content"
 
 msgid "Şifre"
 msgstr "Password"
-
-msgid "Şifre değiştir"
-msgstr "Change password"
 
 msgid "Şifreyi değiştir"
 msgstr "Change password"
@@ -342,9 +322,6 @@ msgstr "Backups are off while the game is running or another task is busy."
 msgid "Yedekle"
 msgstr "Back up"
 
-msgid "Yedekleri aç"
-msgstr "Open backups"
-
 msgid "dünya silinmiş"
 msgstr "world deleted"
 
@@ -371,9 +348,6 @@ msgstr "Modpack version"
 
 msgid "Popüler"
 msgstr "Popular"
-
-msgid "Sürüm"
-msgstr "Version"
 
 msgid "Sürüm değişince paketin dosyaları yenisine eşitlenir; kendi eklediğin mod ve ayarlara dokunulmaz. Ayar dosyaları (config, options.txt...) yenisiyle değişir; eskisinin kopyası sürüm klasöründeki surum-yedekleri içine konur. Önce dünyaların yedeği alınır."
 msgstr "When the version changes, the pack's files are synced to the new one; mods you added yourself are left alone. Settings files (config, options.txt...) are replaced by the new ones; a copy of the old ones goes to surum-yedekleri in the instance folder. Your worlds are backed up first."
@@ -408,9 +382,6 @@ msgstr "search and install modpacks"
 msgid "İndirme"
 msgstr "Downloads"
 
-msgid "‹ Geri"
-msgstr "‹ Back"
-
 msgid "Bilgisayardan ekle"
 msgstr "Add from computer"
 
@@ -441,17 +412,8 @@ msgstr "Shaders"
 msgid "Yükleyici sürümü"
 msgstr "Loader version"
 
-msgid "kilitli"
-msgstr "locked"
-
 msgid "sürüm ve yükleyici seç"
 msgstr "pick version and loader"
-
-msgid "İçeriği aç"
-msgstr "Open content"
-
-msgid "‹ Listeye dön"
-msgstr "‹ Back to list"
 
 msgid "Bakım"
 msgstr "Maintenance"
@@ -470,9 +432,6 @@ msgstr "Update"
 
 msgid "Geri al"
 msgstr "Roll back"
-
-msgid "Dosyalar"
-msgstr "Files"
 
 msgid "Dosyaları doğrula"
 msgstr "Verify files"
@@ -572,3 +531,69 @@ msgstr "Volume"
 
 msgid "Radyo"
 msgstr "Radio"
+
+msgid "Arkadaşları sitede yönet ↗"
+msgstr "Manage friends on the site ↗"
+
+msgid "Bu paketin yeni bir sürümü var."
+msgstr "A new version of this pack is available."
+
+msgid "Geri"
+msgstr "Back"
+
+msgid "Klasörüyle birlikte silinsin mi? Bu geri alınamaz."
+msgstr "Delete it with its folder? This can't be undone."
+
+msgid "Kurulu"
+msgstr "Installed"
+
+msgid "Listeye dön"
+msgstr "Back to list"
+
+msgid "OYUN İÇİ SOHBET"
+msgstr "IN-GAME CHAT"
+
+msgid "PAKETLER"
+msgstr "PACKS"
+
+msgid "Paket ayarları"
+msgstr "Pack settings"
+
+msgid "Paketler yükleniyor…"
+msgstr "Loading packs…"
+
+msgid "RADYO"
+msgstr "RADIO"
+
+msgid "dünya yedekleri"
+msgstr "world backups"
+
+msgid "eksik ve bozuk dosyalar"
+msgstr "missing and broken files"
+
+msgid "modlar, dokular, shader'lar"
+msgstr "mods, resource packs, shaders"
+
+msgid "modpack sürümleri"
+msgstr "modpack versions"
+
+msgid "paketten"
+msgstr "from pack"
+
+msgid "vulu Packs'ten hazır bir paket kur ya da kendininkini oluştur."
+msgstr "Install a ready pack from vulu Packs or create your own."
+
+msgid "İstasyon seç"
+msgstr "Pick a station"
+
+msgid "ŞU AN ÇALIYOR"
+msgstr "NOW PLAYING"
+
+msgid "ŞİFRE DEĞİŞTİR"
+msgstr "CHANGE PASSWORD"
+
+msgid "♪ Radyo"
+msgstr "♪ Radio"
+
+msgid "♪ Şu an çalıyor"
+msgstr "♪ Now playing"

@@ -1,6 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip, Field } from "widgets.slint";
-import { Slider } from "std-widgets.slint";
+import { PrimaryButton, GhostButton, Chip, Field, Icon, SlimSlider, Caption } from "widgets.slint";
 
 export struct RadioRow {
     name: string,
@@ -21,7 +20,22 @@ export struct RadioView {
     volume: float,
 }
 
-/// Radyo katmanı: türler, arama, liste ve alttaki çalar.
+component RoundButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> big;
+    callback clicked();
+    width: root.big ? 40px : 30px; height: self.width; border-radius: self.width / 2;
+    background: root.big ? (t.has-hover ? Theme.accent-hi : Theme.accent) : t.has-hover ? Theme.card.brighter(10%) : transparent;
+    border-width: root.big ? 0px : 1px; border-color: Theme.rule;
+    animate background { duration: Theme.quick; }
+    accessible-role: button; accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Icon { name: root.icon; tint: root.big ? Theme.accent-ink : Theme.ink; size: root.big ? 15px : 14px; }
+    t := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+/// Radyo katmanı: üstte çalar, türler, arama ve liste.
 export component RadioBody inherits VerticalLayout {
     in property <RadioView> v;
     callback genre(string);
@@ -33,8 +47,31 @@ export component RadioBody inherits VerticalLayout {
     property <string> query;
     spacing: 8px;
     vertical-stretch: 1;
+    // çalar kartı
+    Rectangle {
+        height: 64px; border-radius: Theme.radius-lg;
+        background: @linear-gradient(120deg, #3a2716 0%, Theme.card 70%);
+        border-width: 1px; border-color: #3a2c1f;
+        HorizontalLayout {
+            padding-left: 14px; padding-right: 14px; spacing: 10px;
+            VerticalLayout {
+                alignment: center; spacing: 2px; horizontal-stretch: 1;
+                Caption { text: root.v.playing ? @tr("ŞU AN ÇALIYOR") : @tr("RADYO"); color: Theme.accent; }
+                Text { text: root.v.now; color: Theme.ink-bright; font-size: 15px; font-weight: 600; overflow: elide; }
+            }
+            RoundButton { y: (parent.height - self.height) / 2; icon: "left"; label: @tr("Önceki"); clicked => { root.step(-1); } }
+            RoundButton { y: (parent.height - self.height) / 2; big: true; icon: root.v.playing ? "pause" : "play"; label: root.v.playing ? @tr("Durdur") : @tr("Çal"); clicked => { root.toggle(); } }
+            RoundButton { y: (parent.height - self.height) / 2; icon: "right"; label: @tr("Sonraki"); clicked => { root.step(1); } }
+            Rectangle { width: 6px; }
+            Icon { name: "volume"; tint: Theme.muted; size: 15px; y: (parent.height - self.height) / 2; }
+            SlimSlider {
+                width: 96px; y: (parent.height - self.height) / 2; value: root.v.volume; label: @tr("Ses düzeyi");
+                changed(x) => { root.volume(x); }
+            }
+        }
+    }
     HorizontalLayout {
-        spacing: 6px;
+        spacing: 6px; height: 28px;
         for g[i] in root.v.genres: Chip { text: g; on: root.v.genre-ids[i] == root.v.genre; clicked => { root.query = ""; root.genre(root.v.genre-ids[i]); } }
         Rectangle { }
     }
@@ -43,36 +80,25 @@ export component RadioBody inherits VerticalLayout {
         changed text => { root.search(self.text); }
     }
     if root.v.loading: Text { text: @tr("Yükleniyor…"); color: Theme.muted; font-size: 13px; }
-    if root.v.msg != "": Text { text: root.v.msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+    if root.v.msg != "": Text { text: root.v.msg; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
     Flickable {
         vertical-stretch: 1;
         content-height: list.preferred-height;
         list := VerticalLayout {
             spacing: 2px;
             for r[i] in root.v.rows: Rectangle {
-                height: 36px; border-radius: 4px;
+                height: 34px; border-radius: 7px;
                 background: r.current ? Theme.accent-soft : rt.has-hover ? Theme.card : transparent;
                 accessible-role: button; accessible-label: r.name;
                 accessible-action-default => { root.pick(i); }
                 HorizontalLayout {
                     padding-left: 10px; padding-right: 10px; spacing: 8px;
-                    Text { text: r.name; color: Theme.ink; font-size: 13px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                    Text { text: r.detail; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 200px; }
+                    if r.current: Icon { name: "music"; tint: Theme.accent; size: 14px; y: (parent.height - self.height) / 2; }
+                    Text { text: r.name; color: r.current ? Theme.ink-bright : Theme.ink; font-size: 13px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    Text { text: r.detail; color: r.current ? Theme.accent : Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 200px; }
                 }
                 rt := TouchArea { clicked => { root.pick(i); } mouse-cursor: pointer; }
             }
-        }
-    }
-    HorizontalLayout {
-        spacing: 8px; height: 34px;
-        GhostButton { text: "‹"; width: 36px; accessible-label: @tr("Önceki"); clicked => { root.step(-1); } }
-        PrimaryButton { text: root.v.playing ? "■" : "▶"; width: 48px; accessible-label: root.v.playing ? @tr("Durdur") : @tr("Çal"); clicked => { root.toggle(); } }
-        GhostButton { text: "›"; width: 36px; accessible-label: @tr("Sonraki"); clicked => { root.step(1); } }
-        Text { text: root.v.now; color: Theme.ink; font-size: 13px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-        Slider {
-            width: 120px; minimum: 0; maximum: 100; value: root.v.volume;
-            accessible-label: @tr("Ses düzeyi");
-            changed(x) => { root.volume(x); }
         }
     }
 }

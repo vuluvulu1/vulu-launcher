@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { PrimaryButton, GhostButton, Check } from "widgets.slint";
+import { Icon } from "icons.slint";
 
 /// Kaldırma penceresi: oyun verisi varsayılan olarak korunur.
 export component UninstallWindow inherits Window {
@@ -20,14 +21,16 @@ export component UninstallWindow inherits Window {
     callback recheck();
     callback quit();
 
+    // masa lambası: köşeden süzülen loş ışık
+    Rectangle { background: @radial-gradient(circle, #2e2015 0%, Theme.paper 60%); }
     VerticalLayout {
         padding: 28px; spacing: 14px;
         HorizontalLayout {
             spacing: 14px;
             Image { source: @image-url("../../../crates/vulu-update/assets/vulu.png"); width: 40px; height: 40px; }
-            Text { text: @tr("vulu'yu kaldır"); font-family: Theme.serif; font-size: 22px; color: Theme.ink; vertical-alignment: center; }
+            Text { text: @tr("vulu'yu kaldır"); font-family: Theme.serif; font-size: 22px; font-weight: 600; color: Theme.ink-bright; vertical-alignment: center; }
         }
-        Rectangle { height: 1px; background: Theme.rule; }
+        Rectangle { height: 1px; background: Theme.line; }
         if !root.done: VerticalLayout {
             spacing: 12px;
             Text { text: @tr("vulu bu bilgisayardan kaldırılacak."); color: Theme.ink; font-size: 14px; wrap: word-wrap; }
@@ -37,7 +40,7 @@ export component UninstallWindow inherits Window {
                 Text { text: @tr("vulu şu an açık. Önce kapat, sonra tekrar dene."); color: Theme.accent; font-size: 13px; wrap: word-wrap; vertical-alignment: center; }
                 GhostButton { text: @tr("Tekrar dene"); clicked => { root.recheck(); } }
             }
-            if root.error != "": Text { text: root.error; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+            if root.error != "": Text { text: root.error; color: Theme.danger-soft; font-size: 13px; wrap: word-wrap; }
         }
         if root.done: Text { text: @tr("vulu kaldırıldı."); font-family: Theme.serif; font-size: 20px; color: Theme.ok; }
         Rectangle { vertical-stretch: 1; }

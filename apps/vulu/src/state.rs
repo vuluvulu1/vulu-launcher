@@ -519,6 +519,8 @@ pub struct UpdateOffer {
 #[derive(Debug, Clone)]
 #[allow(clippy::enum_variant_names)]
 pub enum Update {
+    /// Paket görselleri önbellekte (arayüz yükler; durum değişmez).
+    Art { folder: String, paths: crate::art::ArtPaths },
     /// Daha yeni bir sürüm var.
     UpdateAvailable { version: String, notes: String },
     UpdateProgress(f32),
@@ -1651,6 +1653,7 @@ impl Home {
 
     pub fn apply(&mut self, u: Update) {
         match u {
+            Update::Art { .. } => {}
             Update::Community(c) => self.apply_community(c),
             Update::Radio(r) => {
                 if let Some(c) = self.apply_radio(r) {

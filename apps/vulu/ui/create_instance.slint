@@ -17,15 +17,16 @@ component PickRow inherits Rectangle {
     in property <string> text;
     in property <bool> on;
     callback clicked();
-    height: 24px; border-radius: 3px;
-    background: root.on ? Theme.accent.with-alpha(0.25) : touch.has-hover ? Theme.paper-deep : Theme.card;
+    height: 28px; border-radius: 7px;
+    background: root.on ? Theme.accent-soft : touch.has-hover ? Theme.card.brighter(6%) : Theme.card;
+    border-width: 1px; border-color: root.on ? Theme.accent.with-alpha(0.7) : transparent;
     accessible-role: button; accessible-label: root.text; accessible-checked: root.on;
     accessible-action-default => { root.clicked(); }
-    Text { x: 8px; text: root.text; color: Theme.ink; font-size: 12px; vertical-alignment: center; }
+    Text { x: 10px; text: root.text; color: root.on ? Theme.ink-bright : Theme.ink; font-size: 12px; vertical-alignment: center; }
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
-/// Kendi instance'ını oluştur: ad, Minecraft sürümü, yükleyici ve yükleyici sürümü. İşlevsel, görünüş sonraki aşamada.
+/// Kendi instance'ını oluştur: ad, Minecraft sürümü, yükleyici ve yükleyici sürümü.
 export component CreateBody inherits VerticalLayout {
     in property <CreateView> v;
     in-out property <string> name;
@@ -38,12 +39,12 @@ export component CreateBody inherits VerticalLayout {
     init => { root.open(); }
 
     HorizontalLayout {
-        spacing: 6px; height: 34px;
+        spacing: 6px; height: 36px;
         Field { text <=> root.name; placeholder: @tr("Instance adı"); accepted => { root.submit(root.name); } }
-        PrimaryButton { width: 110px; height: 34px; text: @tr("Oluştur"); enabled: !root.v.busy; clicked => { root.submit(root.name); } }
+        PrimaryButton { width: 116px; icon: "plus"; text: @tr("Oluştur"); enabled: !root.v.busy; clicked => { root.submit(root.name); } }
     }
     HorizontalLayout {
-        spacing: 4px; height: 26px;
+        spacing: 4px; height: 28px;
         Text { text: @tr("Yükleyici"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
         Chip { text: "Vanilla"; on: root.v.loader == 0; clicked => { root.pick-loader(0); } }
         Chip { text: "Fabric"; on: root.v.loader == 1; clicked => { root.pick-loader(1); } }
@@ -78,6 +79,6 @@ export component CreateBody inherits VerticalLayout {
         }
     }
     if root.v.status != "": Text {
-        text: root.v.status; color: root.v.error ? Theme.danger : Theme.muted; font-size: 12px; wrap: word-wrap;
+        text: root.v.status; color: root.v.error ? Theme.danger-soft : Theme.muted; font-size: 12px; wrap: word-wrap;
     }
 }

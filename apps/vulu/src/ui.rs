@@ -228,20 +228,37 @@ pub fn cf_ver_view(h: &Home) -> CfVerView {
     CfVerView { files: file_rows(&c.versions), status: status.into(), error: c.versions_error.is_some(), enabled: h.cf_can_switch() }
 }
 
+/// Sol sütundaki kart: ad, alt satır, baş harf ve (önbellekteyse) paket görselleri.
+fn instance_row(i: &crate::state::InstanceView) -> InstanceRow {
+    let initial: String = i.name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
+    let mut row = InstanceRow {
+        name: i.name.clone().into(),
+        meta: i.meta_line.clone().into(),
+        update: i.update_available,
+        initial: initial.into(),
+        ..Default::default()
+    };
+    crate::art::fill(&i.folder, &mut row);
+    row
+}
+
 /// Durumu pencereye yazar.
 pub fn render(ui: &MainWindow, h: &Home) {
-    ui.set_screen(match h.screen {
+    // Geliştirme: VULU_DEV_SCREEN=<0|1|2> → o ekran gösterilir (oturumu kapatmadan görsel denetim)
+    static DEV_SCREEN: std::sync::OnceLock<Option<i32>> = std::sync::OnceLock::new();
+    let dev = *DEV_SCREEN.get_or_init(|| if cfg!(debug_assertions) { std::env::var("VULU_DEV_SCREEN").ok().and_then(|v| v.parse().ok()) } else { None });
+    ui.set_screen(dev.unwrap_or(match h.screen {
         Screen::Connecting => 0,
         Screen::Login => 1,
         Screen::Home => 2,
-    });
+    }));
     ui.set_login_error(h.login_error.clone().unwrap_or_default().into());
     ui.set_account(h.account.clone().unwrap_or_default().into());
     ui.set_online(h.online);
     let rows: Vec<InstanceRow> = h
         .instances
         .iter()
-        .map(|i| InstanceRow { name: i.name.clone().into(), meta: i.meta_line.clone().into(), update: i.update_available })
+        .map(instance_row)
         .collect();
     ui.set_instances(ModelRc::from(Rc::new(VecModel::from(rows))));
     ui.set_selected(h.selected as i32);
@@ -497,7 +514,7 @@ mod tests {
         ui.set_instances(slint::ModelRc::new(slint::VecModel::from(vec![InstanceRow {
             name: "vulu resmi".into(),
             meta: "26.3".into(),
-            update: false,
+            ..Default::default()
         }])));
         let clicks = Rc::new(RefCell::new(0));
         let c = clicks.clone();

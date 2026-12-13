@@ -9,28 +9,34 @@ export component LoginCard inherits Rectangle {
     property <string> user;
     property <string> pass;
     background: Theme.paper;
-    VerticalLayout {
-        alignment: center;
-        HorizontalLayout {
-            alignment: center;
-            VerticalLayout {
-                width: 300px;
-                spacing: 10px;
-                Text { text: "vulu"; font-family: Theme.serif; font-size: 42px; color: Theme.ink; horizontal-alignment: center; }
-                Text { text: @tr("Giriş yap, oyna."); color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
-                Field { label: @tr("Kullanıcı adı"); placeholder: @tr("kullanıcı adın"); text <=> root.user; accepted => { if (root.user != "" && root.pass != "") { root.login(root.user, root.pass); } } }
-                Field { label: @tr("Şifre"); placeholder: "••••••"; secret: true; text <=> root.pass; accepted => { if (root.user != "" && root.pass != "") { root.login(root.user, root.pass); } } }
-                if root.error != "": Text { text: root.error; color: Theme.danger; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }
-                PrimaryButton {
-                    text: root.busy ? @tr("Giriş yapılıyor…") : @tr("Giriş");
-                    enabled: !root.busy && root.user != "" && root.pass != "";
-                    clicked => { root.login(root.user, root.pass); }
-                }
-                HorizontalLayout {
-                    alignment: center; spacing: 4px;
-                    Text { text: @tr("Hesabın yok mu?"); color: Theme.muted; font-size: 13px; }
-                    Link { text: @tr("Kayıt ol"); clicked => { root.register(); } }
-                }
+    // masa lambası: üstten süzülen loş ışık
+    Rectangle { background: @radial-gradient(circle, #3a2716 0%, #221810 30%, Theme.paper 70%); }
+    card := Rectangle {
+        width: 340px; height: col.preferred-height;
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        border-radius: Theme.radius-lg;
+        background: #1b1612e6;
+        border-width: 1px; border-color: Theme.rule;
+        drop-shadow-blur: 30px; drop-shadow-color: #00000090; drop-shadow-offset-y: 10px;
+        col := VerticalLayout {
+            padding: 26px; padding-top: 22px; spacing: 10px;
+            Text { text: "vulu"; font-family: Theme.serif; font-size: 40px; font-weight: 600; color: Theme.ink-bright; horizontal-alignment: center; }
+            Text { text: @tr("Giriş yap, oyna."); color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
+            Rectangle { height: 4px; }
+            Field { label: @tr("Kullanıcı adı"); placeholder: @tr("kullanıcı adın"); text <=> root.user; accepted => { if (root.user != "" && root.pass != "") { root.login(root.user, root.pass); } } }
+            Field { label: @tr("Şifre"); placeholder: "••••••"; secret: true; text <=> root.pass; accepted => { if (root.user != "" && root.pass != "") { root.login(root.user, root.pass); } } }
+            if root.error != "": Text { text: root.error; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }
+            Rectangle { height: 2px; }
+            PrimaryButton {
+                height: 40px;
+                text: root.busy ? @tr("Giriş yapılıyor…") : @tr("Giriş");
+                enabled: !root.busy && root.user != "" && root.pass != "";
+                clicked => { root.login(root.user, root.pass); }
+            }
+            HorizontalLayout {
+                alignment: center; spacing: 4px;
+                Text { text: @tr("Hesabın yok mu?"); color: Theme.muted; font-size: 13px; }
+                Link { text: @tr("Kayıt ol"); clicked => { root.register(); } }
             }
         }
     }

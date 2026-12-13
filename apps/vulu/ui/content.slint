@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip } from "widgets.slint";
+import { PrimaryButton, GhostButton, Chip, RowCard, Icon } from "widgets.slint";
 import { CfBody, CfView } from "curseforge.slint";
 
 export struct ContentRowView {
@@ -31,7 +31,7 @@ export struct ContentView {
     has-stable-updates: bool,
 }
 
-/// Instance içeriği: sekmeler, aç-kapat, sil, CurseForge'dan ve bilgisayardan ekle. İşlevsel, görünüş sonraki aşamada.
+/// Instance içeriği: sekmeler, aç-kapat, sil, CurseForge'dan ve bilgisayardan ekle.
 export component ContentBody inherits VerticalLayout {
     in property <ContentView> v;
     in property <CfView> cf;
@@ -57,24 +57,28 @@ export component ContentBody inherits VerticalLayout {
     spacing: 6px;
 
     HorizontalLayout {
-        spacing: 4px; height: 30px;
-        Chip { text: @tr("Modlar"); on: root.v.tab == 0; clicked => { root.tab(0); } }
-        Chip { text: @tr("Kaynak paketleri"); on: root.v.tab == 1; clicked => { root.tab(1); } }
-        Chip { text: @tr("Shader'lar"); on: root.v.tab == 2; clicked => { root.tab(2); } }
+        spacing: 6px; height: 34px;
+        Chip { y: 3px; text: @tr("Modlar"); on: root.v.tab == 0; clicked => { root.tab(0); } }
+        Chip { y: 3px; text: @tr("Kaynak paketleri"); on: root.v.tab == 1; clicked => { root.tab(1); } }
+        Chip { y: 3px; text: @tr("Shader'lar"); on: root.v.tab == 2; clicked => { root.tab(2); } }
         Rectangle { }
-        if root.v.editable && !root.v.cf-open: GhostButton {
-            text: @tr("CurseForge'dan ekle"); enabled: root.v.cf-enabled && root.v.can-change; clicked => { root.cf-open(); }
+        if root.v.cf-open: GhostButton { icon: "left"; text: @tr("Listeye dön"); clicked => { root.cf-back(); } }
+    }
+    // eylemler ayrı satırda: sekmelerle aynı satıra sığmıyorlar
+    if !root.v.cf-open && (root.v.editable || root.v.has-stable-updates): HorizontalLayout {
+        spacing: 6px; height: 34px; alignment: end;
+        if root.v.editable: GhostButton {
+            icon: "search"; text: @tr("CurseForge'dan ekle"); enabled: root.v.cf-enabled && root.v.can-change; clicked => { root.cf-open(); }
         }
-        if root.v.editable && !root.v.cf-open: GhostButton {
-            text: @tr("Bilgisayardan ekle"); enabled: root.v.can-change; clicked => { root.add-local(); }
+        if root.v.editable: GhostButton {
+            icon: "folder"; text: @tr("Bilgisayardan ekle"); enabled: root.v.can-change; clicked => { root.add-local(); }
         }
-        if root.v.editable && !root.v.cf-open: GhostButton {
-            text: root.v.checking ? @tr("Denetleniyor…") : @tr("Güncellemeleri denetle"); enabled: root.v.can-change && !root.v.checking; clicked => { root.check-updates(); }
+        if root.v.editable: GhostButton {
+            icon: "refresh"; text: root.v.checking ? @tr("Denetleniyor…") : @tr("Güncellemeleri denetle"); enabled: root.v.can-change && !root.v.checking; clicked => { root.check-updates(); }
         }
-        if root.v.has-stable-updates && !root.v.cf-open: GhostButton {
-            text: @tr("Hepsini güncelle"); enabled: root.v.can-change; clicked => { root.update-all(); }
+        if root.v.has-stable-updates: GhostButton {
+            icon: "download"; text: @tr("Hepsini güncelle"); enabled: root.v.can-change; clicked => { root.update-all(); }
         }
-        if root.v.cf-open: GhostButton { text: @tr("‹ Listeye dön"); clicked => { root.cf-back(); } }
     }
 
     if root.v.cf-open: CfBody {
@@ -96,24 +100,30 @@ export component ContentBody inherits VerticalLayout {
         content-height: list.preferred-height;
         list := VerticalLayout {
             spacing: 3px;
-            for r[i] in root.v.rows: Rectangle {
-                height: 40px; border-radius: 3px; background: Theme.card;
+            for r[i] in root.v.rows: RowCard {
+                height: 44px; hoverable: false;
+                opacity: r.enabled ? 1 : 0.6;
                 HorizontalLayout {
-                    padding-left: 10px; padding-right: 8px; spacing: 6px;
+                    padding-left: 12px; padding-right: 6px; spacing: 6px;
                     VerticalLayout {
-                        alignment: center;
+                        alignment: center; spacing: 1px; horizontal-stretch: 1;
                         Text { text: r.title; color: r.enabled ? Theme.ink : Theme.muted; font-size: 13px; overflow: elide; }
-                        Text { text: r.update != "" ? r.meta + " · " + r.update : r.meta; color: r.update != "" ? Theme.accent : Theme.muted; font-size: 10px; overflow: elide; }
+                        Text { text: r.update != "" ? r.meta + " · " + r.update : r.meta; color: r.update != "" ? Theme.accent-edge : Theme.muted; font-size: 11px; overflow: elide; }
                     }
-                    if r.locked: Text { text: @tr("kilitli"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
-                    if r.update != "" && !r.locked: GhostButton { height: 28px; text: @tr("Güncelle"); enabled: root.v.can-change; clicked => { root.update(i); } }
-                    if r.can-rollback && !r.locked: GhostButton { height: 28px; text: @tr("Geri al"); enabled: root.v.can-change; clicked => { root.rollback(i); } }
-                    if !r.locked && root.v.editable: GhostButton {
-                        height: 28px; text: r.enabled ? @tr("Kapat") : @tr("Aç"); enabled: root.v.can-change; clicked => { root.toggle(i); }
+                    if r.locked: Rectangle {
+                        width: lk.preferred-width + 18px; height: 22px; y: (parent.height - self.height) / 2; border-radius: 11px;
+                        background: Theme.well; border-width: 1px; border-color: Theme.line;
+                        lk := Text { text: @tr("paketten"); color: Theme.muted; font-size: 11px; }
                     }
-                    if !r.locked && root.v.editable && r.confirm: GhostButton { height: 28px; text: @tr("Vazgeç"); clicked => { root.cancel-confirm(); } }
+                    if r.locked: Rectangle { width: 4px; }
+                    if r.update != "" && !r.locked: GhostButton { y: 6px; height: 30px; text: @tr("Güncelle"); tint: Theme.accent-edge; enabled: root.v.can-change; clicked => { root.update(i); } }
+                    if r.can-rollback && !r.locked: GhostButton { y: 6px; height: 30px; text: @tr("Geri al"); enabled: root.v.can-change; clicked => { root.rollback(i); } }
                     if !r.locked && root.v.editable: GhostButton {
-                        height: 28px; text: r.confirm ? @tr("Emin misin? Sil") : @tr("Sil"); tint: Theme.danger;
+                        y: 6px; height: 30px; text: r.enabled ? @tr("Kapat") : @tr("Aç"); enabled: root.v.can-change; clicked => { root.toggle(i); }
+                    }
+                    if !r.locked && root.v.editable && r.confirm: GhostButton { y: 6px; height: 30px; text: @tr("Vazgeç"); clicked => { root.cancel-confirm(); } }
+                    if !r.locked && root.v.editable: GhostButton {
+                        y: 6px; height: 30px; text: r.confirm ? @tr("Emin misin? Sil") : @tr("Sil"); tint: Theme.danger-soft;
                         enabled: root.v.can-change; clicked => { root.remove(i); }
                     }
                 }
@@ -121,12 +131,12 @@ export component ContentBody inherits VerticalLayout {
         }
     }
     if !root.v.cf-open && root.v.msg != "": Text {
-        text: root.v.msg; color: root.v.msg-ok ? Theme.ok : Theme.danger; font-size: 12px; wrap: word-wrap;
+        text: root.v.msg; color: root.v.msg-ok ? Theme.ok : Theme.danger-soft; font-size: 12px; wrap: word-wrap;
     }
     if !root.v.cf-open && root.job-active: HorizontalLayout {
         spacing: 8px; height: 30px;
         Text { text: root.job-text; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; }
-        GhostButton { text: @tr("İptal"); tint: Theme.danger; clicked => { root.cancel-job(); } }
+        GhostButton { text: @tr("İptal"); tint: Theme.danger-soft; clicked => { root.cancel-job(); } }
     }
-    if !root.v.cf-open && !root.job-active && root.job-error != "": Text { text: root.job-error; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+    if !root.v.cf-open && !root.job-active && root.job-error != "": Text { text: root.job-error; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
 }

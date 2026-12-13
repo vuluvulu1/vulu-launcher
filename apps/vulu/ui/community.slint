@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip, Link, Field } from "widgets.slint";
+import { PrimaryButton, GhostButton, Chip, Link, Field, Icon, RowCard, Caption } from "widgets.slint";
 
 export struct PersonRow {
     name: string,
@@ -58,13 +58,18 @@ component PersonList inherits Flickable {
         spacing: 2px;
         if root.rows.length == 0: Text { text: root.empty; color: Theme.muted; font-size: 13px; }
         for p in root.rows: Rectangle {
-            height: 40px; border-radius: 4px;
+            height: 46px; border-radius: 9px;
             background: pt.has-hover ? Theme.card : transparent;
             HorizontalLayout {
-                padding-left: 10px; padding-right: 10px; spacing: 10px;
+                padding-left: 8px; padding-right: 10px; spacing: 10px;
                 Rectangle {
-                    width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px;
-                    background: p.active ? Theme.accent : Theme.rule;
+                    width: 30px; height: 30px; y: (parent.height - self.height) / 2; border-radius: 8px;
+                    background: Theme.card.brighter(10%); border-width: 1px; border-color: Theme.line;
+                    Icon { name: "user"; tint: Theme.muted; size: 15px; }
+                    Rectangle {
+                        x: parent.width - 8px; y: parent.height - 8px; width: 10px; height: 10px; border-radius: 5px;
+                        background: p.active ? Theme.ok : Theme.faint; border-width: 2px; border-color: Theme.raised;
+                    }
                 }
                 VerticalLayout {
                     alignment: center; spacing: 1px;
@@ -94,7 +99,7 @@ export component CommunityBody inherits VerticalLayout {
         Chip { text: @tr("Kim oynuyor"); on: root.v.tab == 0; clicked => { root.set-tab(0); } }
         Chip { text: @tr("Arkadaşlar"); on: root.v.tab == 1; clicked => { root.set-tab(1); } }
         Rectangle { }
-        Link { text: @tr("Arkadaşları sitede yönet"); font-size: 12px; vertical-alignment: center;
+        Link { text: @tr("Arkadaşları sitede yönet ↗"); accessible-label: @tr("Arkadaşları sitede yönet"); font-size: 12px; vertical-alignment: center;
             clicked => { root.open-url("https://vuluvulu.com.tr/hesap/arkadaslar"); } }
     }
     if root.v.msg != "": Text { text: root.v.msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
@@ -127,44 +132,57 @@ export component ServersBody inherits VerticalLayout {
         VerticalLayout {
             width: 190px; spacing: 6px;
             Flickable {
-                vertical-stretch: 1;
+                vertical-stretch: 1; min-height: 96px;
                 content-height: sl.preferred-height;
                 sl := VerticalLayout {
                     spacing: 4px;
                     for s[i] in root.v.rows: Rectangle {
-                        height: 44px; border-radius: 4px;
-                        background: i == root.v.sel ? Theme.accent-soft : st.has-hover ? Theme.card : transparent;
-                        border-width: 1px; border-color: i == root.v.sel ? Theme.accent : transparent;
-                        accessible-role: button; accessible-label: s.name;
+                        height: 48px; border-radius: 10px;
+                        background: i == root.v.sel ? Theme.card : st.has-hover ? #1f1915 : transparent;
+                        border-width: 1px; border-color: i == root.v.sel ? Theme.accent.with-alpha(0.85) : transparent;
+                        animate background { duration: Theme.quick; }
+                        accessible-role: button; accessible-label: s.name; accessible-item-selected: i == root.v.sel;
                         accessible-action-default => { root.select(i); }
-                        VerticalLayout {
-                            padding-left: 10px; padding-right: 8px; alignment: center; spacing: 1px;
-                            Text { text: s.name; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
-                            Text { text: s.status; color: s.online ? Theme.muted : Theme.danger; font-size: 11px; }
+                        HorizontalLayout {
+                            padding-left: 10px; padding-right: 8px; spacing: 10px;
+                            Rectangle {
+                                width: 30px; height: 30px; y: (parent.height - self.height) / 2; border-radius: 8px;
+                                background: Theme.accent-soft;
+                                Icon { name: "server"; tint: Theme.accent-edge; size: 15px; }
+                            }
+                            VerticalLayout {
+                                alignment: center; spacing: 1px;
+                                Text { text: s.name; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
+                                HorizontalLayout {
+                                    spacing: 5px;
+                                    Rectangle { width: 6px; height: 6px; y: (parent.height - self.height) / 2; border-radius: 3px; background: s.online ? Theme.ok : Theme.danger; }
+                                    Text { text: s.status; color: s.online ? Theme.muted : Theme.danger-soft; font-size: 11px; overflow: elide; }
+                                }
+                            }
                         }
                         st := TouchArea { clicked => { root.select(i); } mouse-cursor: pointer; }
                     }
                 }
             }
-            Link { text: @tr("Yenile"); font-size: 12px; clicked => { root.refresh(); } }
+            GhostButton { height: 30px; icon: "refresh"; text: @tr("Yenile"); clicked => { root.refresh(); } }
         }
         VerticalLayout {
             spacing: 8px;
             HorizontalLayout {
                 spacing: 8px;
                 Text {
-                    text: root.v.rows[root.v.sel].name; color: Theme.ink; font-family: Theme.serif; font-size: 16px;
+                    text: root.v.rows[root.v.sel].name; color: Theme.ink-bright; font-family: Theme.serif; font-size: 20px; font-weight: 600;
                     vertical-alignment: center; overflow: elide;
                 }
-                PrimaryButton { text: @tr("Katıl"); enabled: root.v.can-join; width: 96px; clicked => { root.join(root.v.sel); } }
+                GhostButton { icon: "shortcut"; text: @tr("Masaüstüne kısayol"); accessible-label: @tr("Masaüstüne kısayol"); clicked => { root.shortcut(root.v.sel); } }
+                PrimaryButton { icon: "play"; text: @tr("Katıl"); enabled: root.v.can-join; width: 96px; clicked => { root.join(root.v.sel); } }
             }
-            HorizontalLayout {
-                Link { text: @tr("Masaüstüne kısayol"); font-size: 11px; clicked => { root.shortcut(root.v.sel); } }
-                Rectangle { }
+            if root.v.detail != "": Rectangle {
+                height: dt.preferred-height + 20px; border-radius: 10px; background: Theme.card; border-width: 1px; border-color: Theme.line;
+                dt := Text { x: 12px; width: parent.width - 24px; text: root.v.detail; color: Theme.ink-soft; font-size: 12px; wrap: word-wrap; }
             }
-            Text { text: root.v.detail; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
             if root.v.msg != "": Text { text: root.v.msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
-            if root.v.chat-on: Rectangle { height: 1px; background: Theme.rule; }
+            if root.v.chat-on: Caption { text: @tr("OYUN İÇİ SOHBET"); }
             if root.v.chat-on: Flickable {
                 vertical-stretch: 1;
                 content-height: cl.preferred-height;
@@ -173,9 +191,10 @@ export component ServersBody inherits VerticalLayout {
                 cl := VerticalLayout {
                     spacing: 2px;
                     if root.v.chat-more: Link { text: @tr("Daha eski"); font-size: 11px; clicked => { root.older(); } }
-                    for c in root.v.chat: Text {
-                        text: c.who == "" ? c.text : c.who + ": " + c.text;
-                        color: c.who == "" ? Theme.muted : Theme.ink; font-size: 12px; wrap: word-wrap;
+                    for c in root.v.chat: HorizontalLayout {
+                        spacing: 6px;
+                        if c.who != "": Text { text: c.who; color: Theme.accent-edge; font-size: 12px; font-weight: 600; vertical-alignment: top; }
+                        Text { text: c.text; color: c.who == "" ? Theme.muted : Theme.ink; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; }
                     }
                 }
             }
@@ -183,7 +202,7 @@ export component ServersBody inherits VerticalLayout {
             if root.v.chat-on: HorizontalLayout {
                 spacing: 6px;
                 Field { placeholder: @tr("Oyundakilere yaz…"); text <=> root.draft; accepted => { root.send(root.draft); } }
-                GhostButton { text: @tr("Gönder"); enabled: !root.v.chat-sending && root.draft != ""; clicked => { root.send(root.draft); } }
+                PrimaryButton { text: @tr("Gönder"); enabled: !root.v.chat-sending && root.draft != ""; clicked => { root.send(root.draft); } }
             }
         }
     }

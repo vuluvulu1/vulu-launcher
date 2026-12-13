@@ -25,7 +25,7 @@ export component MainWindow inherits Window {
     title: "vulu";
     icon: @image-url("../../../crates/vulu-update/assets/vulu.png");
     // Sabit boyut: Window'a width/height verilince yeniden boyutlandırılamaz.
-    width: 720px; height: 440px;
+    width: 880px; height: 540px;
     background: Theme.paper;
     default-font-size: 14px;
 
@@ -132,6 +132,8 @@ export component MainWindow inherits Window {
     in property <RadioView> radio;
     in property <string> radio-now;
     in property <bool> radio-playing;
+    /// ses düzeyi 0–100 (alt şerit)
+    in property <float> radio-level;
     callback radio-toggle();
     callback radio-genre(string);
     callback radio-pick(int);
@@ -255,12 +257,14 @@ export component MainWindow inherits Window {
         play => { root.play(); }
         select(i) => { root.select(i); }
         open-modal(m) => { root.open-modal(m); }
-        radio-now: root.radio-now; radio-playing: root.radio-playing;
+        radio-now: root.radio-now; radio-playing: root.radio-playing; volume: root.radio-level;
         radio-toggle => { root.radio-toggle(); }
+        set-volume(x) => { root.radio-volume(x); }
+        skin: root.skin; has-skin: root.has-skin;
     }
 
     if root.screen == 2 && root.banner-kind != 0: UpdateBanner {
-        x: 180px; y: root.height - 38px; width: root.width - 200px;
+        x: 232px; y: root.height - 50px - 44px; width: root.width - 244px;
         kind: root.banner-kind; text: root.banner-text; progress: root.banner-progress;
         notes: root.banner-notes; notes-open: root.banner-notes-open;
         toggle-notes => { root.toggle-notes(); }
@@ -297,7 +301,7 @@ export component MainWindow inherits Window {
         }
     }
 
-    Modal { open: root.modal == 1; title: @tr("Paket ekle"); card-width: 660px; card-height: 410px; close => { root.close-modal(); }
+    Modal { open: root.modal == 1; title: @tr("Paket ekle"); card-width: 760px; card-height: 500px; close => { root.close-modal(); }
         AddPackBody {
             packs: root.packs; job-active: root.job-active; job-pack: root.job-pack; job-text: root.job-text; job-error: root.job-error;
             cf: root.cf;
@@ -321,8 +325,12 @@ export component MainWindow inherits Window {
             cancel-job => { root.cancel-job(); }
         } }
     Modal {
-        open: root.modal == 2; card-width: 560px; card-height: 420px; close => { root.close-modal(); }
+        open: root.modal == 2; card-width: 600px; card-height: root.inst-update ? 470px : 410px; close => { root.close-modal(); }
         title: root.instances.length > 0 ? root.instances[root.selected].name : "Instance";
+        subtitle: root.instances.length > 0 ? root.instances[root.selected].meta : "";
+        // logolu paketlerin kapağında ad zaten yazılı: başlıkla çakışmasın
+        has-cover: root.instances.length > 0 && root.instances[root.selected].has-cover && !root.instances[root.selected].has-logo;
+        cover: root.instances.length > 0 ? root.instances[root.selected].cover : @image-url("");
         InstanceBody {
             update: root.inst-update; ram: root.inst-ram; busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
             cf: root.inst-cf; modpack-version: root.inst-modpack-version;
@@ -338,7 +346,7 @@ export component MainWindow inherits Window {
             cancel-job => { root.cancel-job(); }
             job-active: root.job-active; job-text: root.job-text; verify-msg: root.verify-msg; verify-ok: root.verify-ok;
         } }
-    Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 600px; card-height: 420px; close => { root.close-modal(); }
+    Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 700px; card-height: 510px; close => { root.close-modal(); }
         SettingsBody {
             ram: root.s-ram; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
             game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord;
@@ -356,7 +364,7 @@ export component MainWindow inherits Window {
             set-discord(d) => { root.set-discord(d); }
             open-url(u) => { root.open-url(u); }
         } }
-    Modal { open: root.modal == 4; title: @tr("Hesap"); card-width: 600px; card-height: 372px; close => { root.close-modal(); }
+    Modal { open: root.modal == 4; title: @tr("Hesap"); card-width: 680px; card-height: 372px; close => { root.close-modal(); }
         AccountBody {
             account: root.account; skin: root.skin; has-skin: root.has-skin; slim: root.skin-slim;
             msg: root.account-msg; msg-ok: root.account-ok; busy: root.account-busy;
@@ -368,14 +376,14 @@ export component MainWindow inherits Window {
         } }
     Modal { open: root.modal == 5; title: @tr("Duyuru"); card-height: root.ann-text == "" ? 160px : 320px; close => { root.close-modal(); }
         AnnounceBody { text: root.ann-text; author: root.ann-author; date: root.ann-date; } }
-    Modal { open: root.modal == 6; title: @tr("Konsol"); card-width: 660px; card-height: 390px; close => { root.close-modal(); }
+    Modal { open: root.modal == 6; title: @tr("Konsol"); card-width: 760px; card-height: 480px; close => { root.close-modal(); }
         ConsoleBody {
             text: root.console-text; open: root.modal == 6; open-logs => { root.open-logs(); }
             share-state: root.share-state; share-text: root.share-text;
             share-ask => { root.share-log-ask(); }
             share(y) => { root.share-log(y); }
         } }
-    Modal { open: root.modal == 12; title: @tr("Bakım"); card-width: 600px; card-height: 380px; close => { root.close-modal(); }
+    Modal { open: root.modal == 12; title: @tr("Bakım"); card-width: 700px; card-height: 470px; close => { root.close-modal(); }
         CareBody {
             vertical-stretch: 1;
             heading: root.care-heading; rows: root.care-rows; msg: root.care-msg; msg-ok: root.care-msg-ok; busy: root.care-busy;
@@ -385,13 +393,13 @@ export component MainWindow inherits Window {
             primary => { root.care-primary-clicked(); }
             close => { root.close-modal(); }
         } }
-    Modal { open: root.modal == 13; title: @tr("Topluluk"); card-width: 560px; card-height: 380px; close => { root.close-modal(); }
+    Modal { open: root.modal == 13; title: @tr("Topluluk"); card-width: 660px; card-height: 470px; close => { root.close-modal(); }
         CommunityBody {
             v: root.community;
             set-tab(i) => { root.community-tab(i); }
             open-url(u) => { root.open-url(u); }
         } }
-    Modal { open: root.modal == 15; title: @tr("Radyo"); card-width: 600px; card-height: 410px; close => { root.close-modal(); }
+    Modal { open: root.modal == 15; title: @tr("Radyo"); card-width: 700px; card-height: 500px; close => { root.close-modal(); }
         RadioBody {
             v: root.radio;
             genre(g) => { root.radio-genre(g); }
@@ -401,7 +409,7 @@ export component MainWindow inherits Window {
             search(q) => { root.radio-search(q); }
             volume(x) => { root.radio-volume(x); }
         } }
-    Modal { open: root.modal == 14; title: @tr("Sunucular"); card-width: 660px; card-height: 410px; close => { root.close-modal(); }
+    Modal { open: root.modal == 14; title: @tr("Sunucular"); card-width: 760px; card-height: 500px; close => { root.close-modal(); }
         ServersBody {
             v: root.servers; draft <=> root.chat-draft;
             select(i) => { root.select-server(i); }
@@ -411,7 +419,7 @@ export component MainWindow inherits Window {
             send(t) => { root.chat-send(t); }
             older => { root.chat-older(); }
         } }
-    Modal { open: root.modal == 7; title: @tr("Elle indirilecek dosyalar"); card-width: 560px; card-height: 340px; close => { root.close-modal(); }
+    Modal { open: root.modal == 7; title: @tr("Elle indirilecek dosyalar"); card-width: 660px; card-height: 430px; close => { root.close-modal(); }
         ManualBody {
             files: root.manual;
             open-url(u) => { root.open-url(u); }
@@ -420,7 +428,7 @@ export component MainWindow inherits Window {
         } }
     Modal { open: root.modal == 8; title: @tr("Güncelleme var"); card-height: 200px; close => { root.close-modal(); }
         UpdateBody { choose(u) => { root.update-choice(u); } } }
-    Modal { open: root.modal == 9; title: @tr("Yedekler"); card-width: 600px; card-height: 380px; close => { root.close-modal(); }
+    Modal { open: root.modal == 9; title: @tr("Yedekler"); card-width: 700px; card-height: 470px; close => { root.close-modal(); }
         BackupsBody {
             vertical-stretch: 1;
             worlds: root.worlds; selected: root.world-sel; backups: root.backup-rows; enabled: root.bk-enabled;
@@ -434,14 +442,14 @@ export component MainWindow inherits Window {
             cancel-job => { root.cancel-job(); }
             open-folder => { root.open-backups-folder(); }
         } }
-    Modal { open: root.modal == 10; title: @tr("Modpack sürümü"); card-width: 600px; card-height: 380px; close => { root.close-modal(); }
+    Modal { open: root.modal == 10; title: @tr("Modpack sürümü"); card-width: 700px; card-height: 470px; close => { root.close-modal(); }
         CfVersionsBody {
             vertical-stretch: 1;
             v: root.cf-ver; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
             choose(i) => { root.cf-switch(i); }
             cancel-job => { root.cancel-job(); }
         } }
-    Modal { open: root.modal == 11; title: @tr("İçerik"); card-width: 660px; card-height: 410px; close => { root.close-modal(); }
+    Modal { open: root.modal == 11; title: @tr("İçerik"); card-width: 760px; card-height: 500px; close => { root.close-modal(); }
         ContentBody {
             vertical-stretch: 1;
             v: root.content; cf: root.content-cf; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;

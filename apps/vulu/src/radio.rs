@@ -264,6 +264,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     // şerit her zaman; liste yalnız katman açıkken ve değişince
     ui.set_radio_now(now_text(h).into());
     ui.set_radio_playing(h.radio.playing || h.radio.starting);
+    ui.set_radio_level(f32::from(h.radio.volume));
     if h.modal == Modal::Radio {
         let r = &h.radio;
         let key = format!(
