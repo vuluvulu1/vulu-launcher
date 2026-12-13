@@ -21,7 +21,8 @@ pub fn run(paths: &Paths) -> Option<String> {
             return None;
         }
     };
-    if legacy_running(&src) {
+    // Köprü sürümü (C# 0.31) bu launcher'ı başlatıp hemen kapanır: kapanması birkaç saniye beklenir
+    if legacy_running(&src) && !wait_legacy_exit(&src, std::time::Duration::from_secs(8)) {
         tracing::info!("eski launcher açık: devralma sonraki açılışa kaldı");
         return Some(t(Msg::TakeoverWaiting).into());
     }
@@ -57,6 +58,18 @@ fn source(paths: &Paths) -> Option<Source> {
         return (root_given && from.is_absolute()).then(|| Source { data: from.clone(), game: from });
     }
     (!root_given && Paths::release().as_ref() == Some(paths)).then(Source::detect_legacy).flatten()
+}
+
+/// Eski launcher kapanana kadar en çok `limit` kadar bekler; kapandıysa true.
+fn wait_legacy_exit(src: &Source, limit: std::time::Duration) -> bool {
+    let start = std::time::Instant::now();
+    while start.elapsed() < limit {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if !legacy_running(src) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Eski launcher (ya da onun Java'sıyla açılmış oyun) çalışıyor mu.
