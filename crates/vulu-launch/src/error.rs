@@ -21,3 +21,28 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub(crate) fn io(path: &std::path::Path, source: std::io::Error) -> Error {
     Error::Io { path: path.display().to_string(), source }
 }
+
+/// Süreç başlatılamadı. Windows'un engellemesi (Akıllı Uygulama Denetimi 4551, grup ilkesi 1260, virüs koruması 225)
+/// "disk hatası" yerine ne olduğunu ve ne yapılacağını söyler.
+pub(crate) fn spawn_error(program: &std::path::Path, source: std::io::Error) -> Error {
+    if matches!(source.raw_os_error(), Some(4551 | 1260 | 225)) {
+        Error::Other(format!(
+            "Windows bu dosyanın çalışmasını engelledi (Akıllı Uygulama Denetimi ya da virüs koruması): {}. \
+             Windows Güvenliği → Uygulama ve tarayıcı denetimi'ne bak; virüs programın varsa vulu klasörünü istisnalara ekle.",
+            program.display()
+        ))
+    } else {
+        io(program, source)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn windows_block_is_explained() {
+        let e = super::spawn_error(std::path::Path::new("javaw.exe"), std::io::Error::from_raw_os_error(4551));
+        assert!(e.to_string().contains("engelledi"));
+        let e = super::spawn_error(std::path::Path::new("javaw.exe"), std::io::Error::from_raw_os_error(2));
+        assert!(e.to_string().starts_with("disk hatası"));
+    }
+}

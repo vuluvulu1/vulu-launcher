@@ -120,15 +120,15 @@ mod imp {
             let kb = std::fs::metadata(exe).map(|m| m.len().div_ceil(1024)).unwrap_or(0);
             key.set_value("EstimatedSize", &(kb.min(u32::MAX as u64) as u32))?;
 
-            if info.menu {
-                if let Some(l) = self.menu_lnk() {
-                    make_lnk(&l, exe)?;
-                }
+            if info.menu
+                && let Some(l) = self.menu_lnk()
+            {
+                make_lnk(&l, exe)?;
             }
-            if info.desktop {
-                if let Some(l) = self.desktop_lnk() {
-                    make_lnk(&l, exe)?;
-                }
+            if info.desktop
+                && let Some(l) = self.desktop_lnk()
+            {
+                make_lnk(&l, exe)?;
             }
             Ok(())
         }

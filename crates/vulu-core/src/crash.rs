@@ -31,6 +31,8 @@ pub enum Kind {
     RamHeap,
     Duplicate,
     Driver,
+    /// Windows bir dosyayı engelledi (Akıllı Uygulama Denetimi, uygulama denetimi ilkesi ya da virüs koruması).
+    Blocked,
     Unknown,
 }
 
@@ -46,6 +48,7 @@ impl Kind {
             Kind::RamHeap => "ram-heap",
             Kind::Duplicate => "duplicate",
             Kind::Driver => "driver",
+            Kind::Blocked => "blocked",
             Kind::Unknown => "unknown",
         }
     }
@@ -127,6 +130,11 @@ pub fn analyze(exit: ExitFacts, report: &str, log: &str, output: &str, class_own
     }
 
     let mut found: Vec<Finding> = vec![];
+    // Windows bir dosyayı (ör. LWJGL'in .dll'i) engelledi: asıl neden bu, diğer bulgular bunun sonucudur
+    if policy_blocked(&text) {
+        add(&mut found, Kind::Blocked, vec![], vec![]);
+        return found;
+    }
     // Eksik bağımlılık
     let mut missing: Vec<(String, String)> = vec![]; // (eksik, isteyen)
     static NEO: OnceLock<Regex> = OnceLock::new();
@@ -260,6 +268,21 @@ pub fn analyze(exit: ExitFacts, report: &str, log: &str, output: &str, class_own
         add(&mut found, Kind::Unknown, args, vec![]);
     }
     found
+}
+
+/// Windows'un "bu dosya engellendi" iletileri (İngilizce ve Türkçe sistem dili; Java'nın `UnsatisfiedLinkError`'ı bunları taşır).
+pub fn policy_blocked(text: &str) -> bool {
+    const SIGNS: &[&str] = &[
+        "application control policy has blocked",
+        "uygulama denetimi ilkesi",
+        "0x800711c7",
+        "blocked by group policy",
+        "grup ilkesi tarafından engellendi",
+        "contains a virus or potentially unwanted software",
+        "virüs ya da istenmeyebilecek yazılım",
+    ];
+    let lower = text.to_lowercase();
+    SIGNS.iter().any(|s| lower.contains(s))
 }
 
 /// Çökme raporundaki "Description:" satırı.
@@ -407,6 +430,14 @@ mod tests {
         // "is not installed" uyuşmazlık değil, eksik
         let t = "Mod zoomify requires yacl 3.0 or above\nCurrently, yacl is not installed";
         assert_eq!(kinds(&analyze(X1, "", "", t, None)), [Kind::Missing]);
+    }
+
+    #[test]
+    fn windows_policy_block_wins() {
+        let out = "java.lang.UnsatisfiedLinkError: C:\\Users\\a\\natives\\lwjgl.dll: An Application Control policy has blocked this file\nMixinApplyError";
+        assert_eq!(kinds(&analyze(X1, "", "", out, None)), [Kind::Blocked]);
+        assert!(policy_blocked("Uygulama Denetimi ilkesi bu dosyayı engelledi. (0x800711C7)"));
+        assert!(!policy_blocked("Stopping!"));
     }
 
     #[test]

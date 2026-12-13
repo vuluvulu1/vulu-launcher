@@ -155,6 +155,11 @@ pub fn run_setup(exe: &Path) -> anyhow::Result<()> {
             if !ui.get_can_install() {
                 return;
             }
+            // çalışan vulu.exe'nin üstüne yazılamaz (Windows): anlaşılmaz bir "erişim engellendi" yerine söylenir
+            if vulu_core::Paths::dev().is_some_and(|p| single::another_running(&p.data)) {
+                ui.set_error(t(Msg::CloseLauncherFirst).into());
+                return;
+            }
             ui.set_busy(true);
             ui.set_error("".into());
             let dir = typed_path(ui.get_path().as_str());

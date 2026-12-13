@@ -48,6 +48,9 @@ pub fn crash_event(dir: &Path, started: SystemTime, code: Option<i32>, tail: &Ve
 impl Running {
     pub fn spawn(cmd: &vulu_launch::args::Command, user: String, events: Events) -> Result<Self> {
         let mut child = vulu_launch::launch::spawn(cmd)?;
+        if let Some(pid) = child.id() {
+            vulu_core::game_marker::mark(&cmd.cwd, pid);
+        }
         let stdout = BufReader::new(child.stdout.take().context("stdout yok")?);
         let stderr = BufReader::new(child.stderr.take().context("stderr yok")?);
         let (tx, lines) = mpsc::unbounded_channel::<String>();
@@ -102,6 +105,7 @@ impl Running {
                                 (self.events)(Event::Log(format!("duman testi: pencere açıldı ({} ms), kapatılıyor", started_at.elapsed().as_millis())));
                                 tokio::time::sleep(Duration::from_secs(2)).await;
                                 let _ = self.child.kill().await;
+                                vulu_core::game_marker::clear(&self.dir);
                                 let missing: Vec<&String> = expect.iter().zip(&seen).filter(|(_, s)| !**s).map(|(e, _)| e).collect();
                                 if !missing.is_empty() {
                                     bail!("duman testi: beklenen satırlar görülmedi: {missing:?}");
@@ -114,11 +118,14 @@ impl Running {
                 },
                 _ = &mut deadline, if o.smoke => {
                     let _ = self.child.kill().await;
+                    vulu_core::game_marker::clear(&self.dir);
                     bail!("duman testi: 180 sn içinde pencere açılmadı");
                 }
             }
         }
-        let status = self.child.wait().await?;
+        let status = self.child.wait().await;
+        vulu_core::game_marker::clear(&self.dir);
+        let status = status?;
         if o.smoke {
             bail!("duman testi: oyun pencere açılmadan kapandı ({status})");
         }

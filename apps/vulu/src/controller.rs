@@ -378,8 +378,6 @@ struct Worker {
     presence_lock: tokio::sync::Mutex<()>,
     /// Launcher kapanıyor: artık durum bildirilmez.
     closing: std::sync::atomic::AtomicBool,
-    /// Elle indirilen CurseForge dosyalarının arandığı İndirilenler klasörü.
-    downloads: Option<std::path::PathBuf>,
     /// Radyo: çalar (ilk çalışta açılır), tür listesi önbelleği, vulu Radyo şarkı önbelleği.
     radio: std::sync::OnceLock<vulu_radio::player::Player>,
     radio_dir: vulu_radio::stations::Directory,
@@ -496,7 +494,6 @@ impl Worker {
             presence_lock: tokio::sync::Mutex::new(()),
             closing: std::sync::atomic::AtomicBool::new(false),
             // testler gerçek İndirilenler'e dokunmaz
-            downloads: if cfg!(test) { None } else { vulu_core::manual::downloads_dir() },
             radio: std::sync::OnceLock::new(),
             radio_dir: Default::default(),
             radio_songs: vulu_radio::songs::SongCache::new(radio_cache),
@@ -755,8 +752,20 @@ impl Worker {
             }
             Cmd::LoadPacks => self.load_packs().await,
             Cmd::DeleteInstance(folder) => {
-                if let Err(e) = self.store().delete(&folder) {
-                    tracing::error!("silinemedi ({folder}): {e}");
+                // oyun açıkken silinmez (launcher arada kapatılıp açıldıysa da): açık dünya bozulur
+                if self.game_open(&self.playing.lock().unwrap(), &folder) {
+                    self.send(Update::Notice(t(Msg::DeleteGameRunning).into()));
+                    return;
+                }
+                let name = self.store().try_load(&folder).map(|m| m.name);
+                match self.store().delete(&folder) {
+                    Err(e) => tracing::error!("silinemedi ({folder}): {e}"),
+                    Ok(()) if !cfg!(test) => {
+                        if let Some(n) = name {
+                            Self::remove_shortcuts(&n, &folder);
+                        }
+                    }
+                    Ok(()) => {}
                 }
                 self.refresh_instances().await;
             }
@@ -775,7 +784,8 @@ impl Worker {
             Cmd::RecheckManual(folder) => {
                 // İndirilenler'de bulunan doğru dosyalar yerine konur; instance'a elle konanlar da sayılır
                 let store = self.store();
-                let sources: Vec<std::path::PathBuf> = self.downloads.clone().into_iter().collect();
+                // her seferinde yeniden bulunur: klasör sonradan oluşmuş ya da değişmiş olabilir
+                let sources = if cfg!(test) { vec![] } else { vulu_core::manual::download_dirs() };
                 let r = tokio::task::spawn_blocking(move || vulu_core::manual::place(&store, &folder, &sources)).await;
                 let rows = match r {
                     Ok(Ok(rows)) => rows,
@@ -1065,7 +1075,8 @@ impl Worker {
         if let Err(why) = vulu_update::selftest::check(&staged, &latest.feed.version, vulu_update::selftest::TIMEOUT).await {
             tracing::warn!("yeni sürüm kendini sınamada tutmadı: {why}");
             let _ = std::fs::remove_file(&staged);
-            return Err(t(Msg::UpdateSelfTestFailed).into());
+            let blocked = why.starts_with(vulu_update::selftest::BLOCKED);
+            return Err(t(if blocked { Msg::UpdateBlocked } else { Msg::UpdateSelfTestFailed }).into());
         }
         let (exe, staged2) = (u.exe.clone(), staged.clone());
         let applied = tokio::task::spawn_blocking(move || vulu_update::swap::apply(&exe, &staged2)).await;
@@ -1315,11 +1326,16 @@ impl Worker {
         }
     }
 
+    /// Bu paketin oyunu açık mı: bu oturumda başlatılan ya da launcher yeniden açılmadan önce başlatılıp süren.
+    fn game_open(&self, playing: &[String], folder: &str) -> bool {
+        playing.iter().any(|f| f == folder) || (!cfg!(test) && vulu_core::game_marker::running(&self.store().path_of(folder)))
+    }
+
     /// Oyun ve iş yuvası kilitleri birlikte alınır. Reddedilirse (mesaj, başka iş sürüyor mu) döner.
     fn try_take_instance_job(&self, folder: &str, game_msg: Msg) -> Result<CancellationToken, (Msg, bool)> {
         let playing = self.playing.lock().unwrap();
         let mut job = self.job.lock().unwrap();
-        if playing.iter().any(|f| f == folder) {
+        if self.game_open(&playing, folder) {
             return Err((game_msg, job.is_some()));
         }
         if job.is_some() {
@@ -1598,7 +1614,7 @@ impl Worker {
         let (refusal, cancel) = {
             let playing = self.playing.lock().unwrap();
             let mut job = self.job.lock().unwrap();
-            if playing.iter().any(|f| f == folder) {
+            if self.game_open(&playing, folder) {
                 (Some(Msg::BackupGameRunning), None)
             } else if job.is_some() {
                 (Some(Msg::BackupBusy), None)
@@ -1827,10 +1843,26 @@ impl Worker {
             }
             _ => None,
         };
+        // büyük logo ya da JPEG de simge olabilsin: 256 px kareye sığdırılır
+        let icon = icon.and_then(|b| icon_png(&b));
         let icons = self.paths.data.join("shortcuts");
         let sc = vulu_update::shortcut::Shortcut { name, args, icon_png: icon.as_deref() };
         // birkaç küçük dosya: doğrudan yazılır
-        vulu_update::shortcut::create(&dir, &icons, &exe, &sc).map_err(|e| e.to_string())
+        let made = vulu_update::shortcut::create(&dir, &icons, &exe, &sc).map_err(|e| e.to_string())?;
+        // Linux: uygulama menüsünde de (masaüstünde simge göstermeyen ortamlar için)
+        if let Some(menu) = vulu_update::shortcut::menu_dir()
+            && let Err(e) = vulu_update::shortcut::create(&menu, &icons, &exe, &sc)
+        {
+            tracing::warn!("kısayol menüye eklenemedi: {e}");
+        }
+        Ok(made)
+    }
+
+    /// Silinen paketin kısayolları (masaüstü ve menü).
+    fn remove_shortcuts(name: &str, folder: &str) {
+        for dir in vulu_update::shortcut::desktop_dir().into_iter().chain(vulu_update::shortcut::menu_dir()) {
+            vulu_update::shortcut::remove_play(&dir, name, folder);
+        }
     }
 
     /// Radyo çaları; ilk çağrıda kaydedilen ses düzeyiyle açılır.
@@ -1873,6 +1905,12 @@ impl Worker {
             if self.backup_busy.load(std::sync::atomic::Ordering::SeqCst) {
                 drop(playing);
                 self.send(Update::PlayFailed(t(Msg::BackupBusyPlay).into()));
+                return;
+            }
+            // launcher yeniden açılmadan önce başlatılan oyun hâlâ açık: ikinci kopya aynı dünyayı bozar
+            if self.game_open(&playing, &folder) {
+                drop(playing);
+                self.send(Update::PlayFailed(t(Msg::GameAlreadyOpen).into()));
                 return;
             }
             playing.push(folder.clone());
@@ -2103,6 +2141,33 @@ fn check_error_text(e: &vulu_update::Error) -> String {
     }
 }
 
+
+/// Kısayol simgesi: görsel (PNG/JPEG, her boyut) şeffaf 256 px kareye ortalanıp sığdırılır.
+fn icon_png(bytes: &[u8]) -> Option<Vec<u8>> {
+    if vulu_update::shortcut::usable_icon(bytes) {
+        return Some(bytes.to_vec());
+    }
+    let img = image::load_from_memory(bytes).ok()?;
+    let fit = img.resize(256, 256, image::imageops::FilterType::Triangle).to_rgba8();
+    let mut canvas = image::RgbaImage::new(256, 256);
+    let (x, y) = ((256 - fit.width()) / 2, (256 - fit.height()) / 2);
+    image::imageops::overlay(&mut canvas, &fit, x as i64, y as i64);
+    let mut out = std::io::Cursor::new(Vec::new());
+    canvas.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
+#[cfg(test)]
+mod icon_tests {
+    #[test]
+    fn wide_logo_becomes_a_square_icon() {
+        let mut b = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(600, 150).write_to(&mut b, image::ImageFormat::Png).unwrap();
+        let icon = super::icon_png(b.get_ref()).unwrap();
+        assert_eq!(vulu_update::shortcut::png_size(&icon), Some((256, 256)));
+        assert!(super::icon_png(b"bozuk").is_none());
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

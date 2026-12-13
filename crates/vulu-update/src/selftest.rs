@@ -3,6 +3,9 @@
 use std::path::Path;
 use std::time::Duration;
 
+/// Windows yeni sürümü çalıştırmadı (Akıllı Uygulama Denetimi, grup ilkesi ya da virüs koruması): hata metni bununla başlar.
+pub const BLOCKED: &str = "windows engelledi";
+
 /// Sınamanın en uzun süresi.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -32,6 +35,7 @@ pub async fn check(staged: &Path, expected: &str, timeout: Duration) -> Result<(
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             }
+            Err(e) if matches!(e.raw_os_error(), Some(4551 | 1260 | 225)) => return Err(format!("{BLOCKED}: {e}")),
             Err(e) => return Err(format!("başlatılamadı: {e}")),
         };
         let out = match tokio::time::timeout(timeout, child.wait_with_output()).await {

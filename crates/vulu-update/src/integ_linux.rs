@@ -57,14 +57,35 @@ impl LinuxIntegration {
     }
 }
 
-/// `xdg-user-dir DESKTOP` çıktısı, klasör varsa.
+/// Masaüstü klasörü, varsa.
 pub fn xdg_desktop_dir() -> Option<PathBuf> {
-    let out = std::process::Command::new("xdg-user-dir").arg("DESKTOP").output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let p = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-    (p.is_absolute() && p.is_dir()).then_some(p)
+    user_dir("DESKTOP")
+}
+
+/// XDG kullanıcı klasörü (`DESKTOP`, `DOWNLOAD`…): önce `~/.config/user-dirs.dirs` (araç gerekmez, Türkçe adlar da
+/// gelir: "Masaüstü", "İndirilenler"), olmazsa `xdg-user-dir`. Klasör yoksa `None`.
+pub fn user_dir(key: &str) -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".config"));
+    let from_file = std::fs::read_to_string(config.join("user-dirs.dirs")).ok().and_then(|t| parse_user_dirs(&t, key, &home));
+    from_file.filter(|p| p.is_dir()).or_else(|| {
+        let out = std::process::Command::new("xdg-user-dir").arg(key).stderr(std::process::Stdio::null()).output().ok()?;
+        let p = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+        (out.status.success() && p.is_absolute() && p.is_dir()).then_some(p)
+    })
+}
+
+/// `user-dirs.dirs` satırı: `XDG_<KEY>_DIR="$HOME/…"` ya da mutlak yol. Ev klasörünün kendisi sayılmaz (kapalı demektir).
+pub fn parse_user_dirs(text: &str, key: &str, home: &std::path::Path) -> Option<PathBuf> {
+    let name = format!("XDG_{key}_DIR=");
+    let line = text.lines().map(str::trim).find(|l| l.starts_with(&name))?;
+    let v = line[name.len()..].trim().trim_matches('"');
+    let p = match v.strip_prefix("$HOME") {
+        Some(rest) => home.join(rest.trim_start_matches('/')),
+        None if v.starts_with('/') => PathBuf::from(v),
+        None => return None,
+    };
+    (p != home).then_some(p)
 }
 
 /// Desktop Entry `Exec` değeri için yolu tırnaklar: çift tırnak içine alır, `"`, `` ` ``, `$`, `\` kaçışlanır.
@@ -184,6 +205,17 @@ impl Integration for LinuxIntegration {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn reads_user_dirs_file() {
+        let home = std::path::Path::new("/home/ali");
+        let t = "# yorum\nXDG_DESKTOP_DIR=\"$HOME/Masaüstü\"\nXDG_DOWNLOAD_DIR=\"/mnt/veri/İndirilenler\"\nXDG_PROJECTS_DIR=\"$HOME/\"\n";
+        assert_eq!(super::parse_user_dirs(t, "DESKTOP", home), Some(home.join("Masaüstü")));
+        assert_eq!(super::parse_user_dirs(t, "DOWNLOAD", home), Some(PathBuf::from("/mnt/veri/İndirilenler")));
+        assert_eq!(super::parse_user_dirs(t, "PROJECTS", home), None, "ev klasörü kapalı demek");
+        assert_eq!(super::parse_user_dirs(t, "MUSIC", home), None);
+    }
+
     use super::*;
     use crate::feed::Channel;
 

@@ -20,7 +20,7 @@ pub fn spawn(cmd: &Command) -> Result<tokio::process::Child> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         c.creation_flags(CREATE_NO_WINDOW);
     }
-    c.spawn().map_err(|e| io(&cmd.program, e))
+    c.spawn().map_err(|e| crate::error::spawn_error(&cmd.program, e))
 }
 
 #[cfg(all(test, unix))]

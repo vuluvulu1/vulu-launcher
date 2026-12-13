@@ -276,7 +276,7 @@ async fn run_processor(p: &Processor, vars: &BTreeMap<String, String>, lib_dir: 
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let out = cmd.output().await.map_err(|e| io(java, e))?;
+    let out = cmd.output().await.map_err(|e| crate::error::spawn_error(java, e))?;
     if !out.status.success() {
         let log = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
         let tail: Vec<&str> = log.lines().rev().take(15).collect();

@@ -66,6 +66,9 @@ pub enum Msg {
     IssueLongPath,
     InstallFailed,
     UninstallFailed,
+    CloseLauncherFirst,
+    GameAlreadyOpen,
+    DeleteGameRunning,
     UpdateAvailable,
     UpdateWaiting,
     UpdateDownloading,
@@ -78,6 +81,7 @@ pub enum Msg {
     UpdateSigMissing,
     UpdateSigBad,
     UpdateSelfTestFailed,
+    UpdateBlocked,
     IssueNotAbsolute,
     /// "{} yedekleniyor" (dünya adı)
     BackingUp,
@@ -212,6 +216,9 @@ pub const ALL: &[Msg] = &[
     Msg::IssueLongPath,
     Msg::InstallFailed,
     Msg::UninstallFailed,
+    Msg::CloseLauncherFirst,
+    Msg::GameAlreadyOpen,
+    Msg::DeleteGameRunning,
     Msg::UpdateAvailable,
     Msg::UpdateWaiting,
     Msg::UpdateDownloading,
@@ -224,6 +231,7 @@ pub const ALL: &[Msg] = &[
     Msg::UpdateSigMissing,
     Msg::UpdateSigBad,
     Msg::UpdateSelfTestFailed,
+    Msg::UpdateBlocked,
     Msg::IssueNotAbsolute,
     Msg::BackingUp,
     Msg::BackupFailedUpdate,
@@ -377,6 +385,12 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         Msg::IssueLongPath => ("Yol çok uzun; Windows sınırına yaklaşıyor.", "The path is very long and close to the Windows limit."),
         Msg::InstallFailed => ("Kurulamadı", "Install failed"),
         Msg::UninstallFailed => ("Kaldırılamadı", "Uninstall failed"),
+        Msg::DeleteGameRunning => ("Oyun açıkken paket silinemez; önce oyunu kapat.", "A pack cannot be deleted while its game is running; close the game first."),
+        Msg::GameAlreadyOpen => ("Bu paketin oyunu zaten açık.", "This pack's game is already running."),
+        Msg::CloseLauncherFirst => (
+            "vulu şu an açık (tepside olabilir). Önce kapat, sonra yeniden dene.",
+            "vulu is running right now (maybe in the tray). Close it first, then try again.",
+        ),
         Msg::UpdateAvailable => ("vulu {} sürümü hazır", "vulu {} is ready"),
         Msg::UpdateWaiting => ("Oyun kapanınca güncellenecek", "Will update when the game closes"),
         Msg::UpdateDownloading => ("vulu {} indiriliyor", "Downloading vulu {}"),
@@ -393,6 +407,10 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         Msg::UpdateSigBad => (
             "Güncellemenin imzası geçersiz; dosyalar değiştirilmiş olabilir. Güvenlik için kurulmadı.",
             "The update signature is invalid; the files may have been tampered with. Not installed for your safety.",
+        ),
+        Msg::UpdateBlocked => (
+            "Windows yeni sürümü engelledi (Akıllı Uygulama Denetimi ya da virüs koruması); güncelleme iptal edildi. Yeni sürümü siteden kurabilirsin",
+            "Windows blocked the new version (Smart App Control or antivirus); update cancelled. You can install it from the website",
         ),
         Msg::UpdateSelfTestFailed => (
             "Yeni sürüm bu bilgisayarda çalışmadı; güncelleme iptal edildi",
@@ -583,6 +601,17 @@ pub fn crash_text_in(f: &vulu_core::crash::Finding, l: Lang) -> (String, String,
             p(
                 "Ekran kartı sürücünü (NVIDIA, AMD ya da Intel) güncelle. Shader kullanıyorsan geçici olarak kapat.",
                 "Update your graphics driver (NVIDIA, AMD or Intel). If you use shaders, turn them off for now.",
+            ),
+        ),
+        Kind::Blocked => (
+            p("Windows bir oyun dosyasını engelledi", "Windows blocked a game file"),
+            p(
+                "Akıllı Uygulama Denetimi ya da virüs koruması, oyunun açılması için gereken bir dosyayı (ör. LWJGL'in .dll'i) çalıştırmadı.",
+                "Smart App Control or antivirus did not let a file the game needs (e.g. an LWJGL .dll) run.",
+            ),
+            p(
+                "Windows Güvenliği → Uygulama ve tarayıcı denetimi'nden engeli gör; virüs programın varsa vulu klasörünü istisnalara ekle. Sonra Oyna'ya yeniden bas.",
+                "Check the block in Windows Security → App & browser control; if you use an antivirus, add the vulu folder to its exclusions. Then press Play again.",
             ),
         ),
         Kind::Unknown => (

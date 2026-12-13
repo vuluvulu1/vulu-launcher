@@ -48,6 +48,9 @@ pub fn png_to_ico(png: &[u8]) -> Option<Vec<u8>> {
 
 /// Dosya adı: harf, rakam, boşluk, `-`, `_`; en çok 60 karakter. "vulu" ile başlamıyorsa başına "vulu " eklenir: kullanıcının
 /// kendi kısayolunun (ör. "Firefox") üstüne yazılmaz, Windows'un ayrılmış adları (CON, NUL…) da oluşmaz.
+/// Launcher'ın kendi kısayol adları: paket kısayolu bunların üstüne yazmasın (silinirken de götürmesin).
+const RESERVED: &[&str] = &["vulu", "vulu launcher", "vulu-launcher"];
+
 pub fn file_stem(name: &str) -> String {
     let s: String = name
         .chars()
@@ -57,7 +60,7 @@ pub fn file_stem(name: &str) -> String {
     let s = s.trim().to_string();
     if s.is_empty() {
         "vulu".into()
-    } else if s.to_lowercase().starts_with("vulu") {
+    } else if s.to_lowercase().starts_with("vulu") && !RESERVED.contains(&s.to_lowercase().as_str()) {
         s
     } else {
         format!("vulu {s}")
@@ -74,6 +77,19 @@ pub fn desktop_dir() -> Option<PathBuf> {
     {
         let home = PathBuf::from(std::env::var_os("HOME")?);
         Some(crate::integ_linux::xdg_desktop_dir().unwrap_or_else(|| home.join("Desktop")))
+    }
+}
+
+/// Linux uygulama menüsü klasörü (`~/.local/share/applications`): kısayol menüde de çıksın (masaüstünde simge
+/// göstermeyen ortamlar için). Windows'ta yok.
+pub fn menu_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        None
+    }
+    #[cfg(unix)]
+    {
+        crate::integ_linux::LinuxIntegration::system().map(|l| l.data_home.join("applications"))
     }
 }
 
@@ -167,6 +183,28 @@ pub fn create(dir: &Path, icons: &Path, exe: &Path, sc: &Shortcut) -> Result<Pat
     }
 }
 
+/// Paketin `--play <klasör>` kısayolunu `dir`'den siler (paket silinince). Yalnız bu klasörü açan kısayol silinir:
+/// aynı adlı başka bir paketin kısayoluna dokunulmaz. Silindiyse `true`.
+pub fn remove_play(dir: &Path, name: &str, folder: &str) -> bool {
+    let stem = file_stem(name);
+    let mut removed = false;
+    for ext in ["desktop", "lnk"] {
+        let f = dir.join(format!("{stem}.{ext}"));
+        let Ok(bytes) = std::fs::read(&f) else { continue };
+        let ours = if ext == "desktop" {
+            String::from_utf8_lossy(&bytes).contains(&format!("\"--play\" {}", exec_arg(folder)))
+        } else {
+            // .lnk argümanları UTF-16 olarak saklar
+            let needle: Vec<u8> = format!("\"--play\" \"{folder}\"").encode_utf16().flat_map(u16::to_le_bytes).collect();
+            bytes.windows(needle.len()).any(|w| w == needle.as_slice())
+        };
+        if ours && std::fs::remove_file(&f).is_ok() {
+            removed = true;
+        }
+    }
+    removed
+}
+
 #[cfg(windows)]
 fn write_lnk(lnk: &Path, exe: &Path, sc: &Shortcut, icon: Option<&Path>) -> Result<()> {
     let mut sl = mslnk::ShellLink::new(exe).map_err(std::io::Error::other)?;
@@ -188,6 +226,26 @@ fn write_lnk(_lnk: &Path, _exe: &Path, _sc: &Shortcut, _icon: Option<&Path>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pack_never_takes_the_launchers_own_name() {
+        assert_eq!(file_stem("vulu"), "vulu vulu");
+        assert_eq!(file_stem("vulu Launcher"), "vulu vulu Launcher");
+        assert_eq!(file_stem("vulu resmi"), "vulu resmi");
+    }
+
+    #[test]
+    fn removes_only_the_shortcut_of_that_pack() {
+        let d = tempfile::tempdir().unwrap();
+        let (desk, icons) = (d.path().join("desk"), d.path().join("icons"));
+        let exe = Path::new("/opt/vulu/vulu");
+        let args = ["--play".to_string(), "benim-paket".to_string()];
+        let f = create(&desk, &icons, exe, &Shortcut { name: "Benim paket", args: &args, icon_png: None }).unwrap();
+        assert!(!remove_play(&desk, "Benim paket", "baska-klasor"), "başka paketin kısayolu");
+        assert!(f.exists());
+        assert!(remove_play(&desk, "Benim paket", "benim-paket"));
+        assert!(!f.exists());
+    }
 
     fn png(w: u32, h: u32) -> Vec<u8> {
         let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
