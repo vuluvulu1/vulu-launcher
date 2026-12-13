@@ -144,6 +144,10 @@ done
 for f in $feeds; do
     case "$f" in *.sig) ;; *) up "$OUT/$f" "$f" ;; esac
 done
+# Kararlı sürüm: sitedeki indirme düğmelerinin (vulu-api /download/*) sabit adları yeni sürüme bağlanır
+if [ $BETA -eq 0 ]; then
+    ssh "$SERVER" "cd '$VULU_RS_DIR' && ln -sfn 'vulu-$VERSION.exe' vulu.exe && ln -sfn 'vulu-$VERSION-x86_64' vulu-x86_64"
+fi
 pre=""; [ $BETA -eq 0 ] || pre="--prerelease"
 # shellcheck disable=SC2086
 gh release create "v$VERSION" $(for f in $assets $feeds; do printf '%s ' "$OUT/$f"; done) \
