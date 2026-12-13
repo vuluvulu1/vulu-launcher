@@ -212,6 +212,14 @@ impl FormState {
         }
     }
 
+    /// Rol listesi değişince seçimi kimliğe göre taşır; listede kalmayan seçili rol bilinmeyenlerde korunur.
+    pub fn remap_roles(&mut self, old: &[Role], new: &[Role]) {
+        let mut chosen: Vec<String> = old.iter().zip(&self.roles_on).filter(|(_, on)| **on).map(|(r, _)| r.id.clone()).collect();
+        chosen.extend(std::mem::take(&mut self.unknown_roles));
+        self.roles_on = new.iter().map(|r| chosen.contains(&r.id)).collect();
+        self.unknown_roles = unknown(&chosen, new);
+    }
+
     pub fn toggle_role(&mut self, i: usize) {
         if let Some(v) = self.roles_on.get_mut(i) {
             *v = !*v;
@@ -388,6 +396,14 @@ mod tests {
         assert_eq!(f.to_form(&roles()).unwrap().roles, Some(vec!["r1".to_string(), "r2".to_string()]));
         f.set_everyone(true);
         assert_eq!(f.to_form(&roles()).unwrap().roles, Some(vec![]));
+
+        // Rol listesi değişince seçim kimliğe göre kalır
+        f.everyone = false;
+        let mut g = f.clone();
+        let new = vec![Role { id: "r2".into(), name: "Ekip".into(), color: String::new() }, Role { id: "r3".into(), name: "Yeni".into(), color: String::new() }];
+        g.remap_roles(&roles(), &new);
+        assert_eq!(g.roles_on, [true, false]);
+        assert_eq!(g.to_form(&new).unwrap().roles, Some(vec!["r2".to_string(), "r1".to_string()]));
     }
 
     #[test]

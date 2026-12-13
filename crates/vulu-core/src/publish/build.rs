@@ -243,34 +243,42 @@ pub async fn build(
         let mut manual_later: HashMap<String, PackMod> = HashMap::new();
 
         let fps: Vec<u32> = hashes.values().map(|h| h.1).collect();
-        match curseforge::match_fingerprints(src.net, &fps).await {
-            Ok(files) => {
-                let by_sha1: HashMap<String, &CfFile> = files.iter().filter_map(|f| Some((f.sha1()?, f))).collect();
-                let hits: Vec<(String, &CfFile)> = left
-                    .iter()
-                    .filter_map(|rel| Some((rel.clone(), *by_sha1.get(&hashes.get(rel)?.0)?)))
-                    .collect();
-                let projects = projects(src.net, hits.iter().map(|(_, f)| f.mod_id).collect()).await;
-                for (rel, file) in hits {
-                    let project = projects.get(&file.mod_id);
-                    let base = PackMod {
-                        title: project.map_or_else(|| file.display_name.clone(), |p| p.name.clone()),
-                        version_number: file.display_name.clone(),
-                        r#type: type_of_folder(&rel).unwrap_or("mod").into(),
-                        icon_url: project.and_then(CfMod::icon),
-                        ..Default::default()
-                    };
-                    let entry = cf_entry(file, project, &rel, base);
-                    if entry.manual {
-                        manual_later.insert(rel, entry);
-                        continue;
-                    }
-                    built.mods.push(entry);
-                    linked.insert(key(&rel));
-                    left.retain(|r| r != &rel);
+        // Ulaşılamazsa yayın durur: yalnız elle inebilen (dağıtımı kapalı) dosyalar zip'e gömülmesin
+        let files = curseforge::match_fingerprints(src.net, &fps)
+            .await
+            .map_err(|e| Error::Invalid(format!("CurseForge'a ulaşılamadı, paket şimdi paylaşılamıyor; sonra tekrar dene ({e}).")))?;
+        {
+            // sha1 varsa sha1 tutmalı; yoksa parmak izi ve boyut
+            let same = |f: &CfFile, h: &(String, u32, u64)| match f.sha1() {
+                Some(s) => s == h.0,
+                None => f.file_fingerprint == h.1 && f.file_length == h.2,
+            };
+            let hits: Vec<(String, &CfFile)> = left
+                .iter()
+                .filter_map(|rel| {
+                    let h = hashes.get(rel)?;
+                    Some((rel.clone(), files.iter().find(|f| same(f, h))?))
+                })
+                .collect();
+            let projects = projects(src.net, hits.iter().map(|(_, f)| f.mod_id).collect()).await;
+            for (rel, file) in hits {
+                let project = projects.get(&file.mod_id);
+                let base = PackMod {
+                    title: project.map_or_else(|| file.display_name.clone(), |p| p.name.clone()),
+                    version_number: file.display_name.clone(),
+                    r#type: type_of_folder(&rel).unwrap_or("mod").into(),
+                    icon_url: project.and_then(CfMod::icon),
+                    ..Default::default()
+                };
+                let entry = cf_entry(file, project, &rel, base);
+                if entry.manual {
+                    manual_later.insert(rel, entry);
+                    continue;
                 }
+                built.mods.push(entry);
+                linked.insert(key(&rel));
+                left.retain(|r| r != &rel);
             }
-            Err(e) => built.warnings.push(format!("CurseForge'da arama yapılamadı, dosyalar pakete gömülecek: {e}")),
         }
 
         if !left.is_empty() {

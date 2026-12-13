@@ -78,10 +78,10 @@ pub fn shared_by_default(name: &str) -> bool {
 
 fn note(name: &str) -> Option<&'static str> {
     match name.to_ascii_lowercase().as_str() {
-        "resourcepacks" => Some("Bulunanlar bağlantı olur · açık olanlar kuranlarda da açık gelir"),
-        "shaderpacks" => Some("Bulunanlar bağlantı olur · seçili shader config/ ile gider"),
+        "resourcepacks" => Some("İndirilenler kutu kapalı da olsa bağlantı olur · açık olanlar kuranlarda da açık gelir"),
+        "shaderpacks" => Some("İndirilenler kutu kapalı da olsa bağlantı olur · seçili shader config/ ile gider"),
         "options.txt" => Some("Kişisel ayarlar; genelde paylaşılmaz · tuş atamaları zaten pakete ayrıca girer"),
-        "mods" => Some("Bulunanlar bağlantı olur"),
+        "mods" => Some("İndirilenler kutu kapalı da olsa bağlantı olur"),
         _ => None,
     }
 }

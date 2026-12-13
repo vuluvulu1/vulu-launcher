@@ -127,7 +127,8 @@ impl Ctx {
 /// Onay bekleyen iş.
 enum Pending {
     /// `checked`: denetim yapıldı (onay denetim bulgusu içindi); değilse onaydan sonra denetlenir.
-    Publish { folder: String, form: Box<Form>, checked: bool },
+    /// `stale_ok`: yerel kayıt gerideyken yayın bu sunucu revizyonu için onaylandı (arada yenisi gelirse yeniden sorulur).
+    Publish { folder: String, form: Box<Form>, checked: bool, stale_ok: Option<u32> },
     Delete { pack: String },
 }
 
@@ -284,10 +285,16 @@ fn load(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWindow, status: O
                     Ok(p) => a.packs = p,
                     Err(e) => warn = Some(format!("Paketler alınamadı: {e}")),
                 }
+                let old_roles = std::mem::take(&mut a.roles);
                 a.roles = roles.unwrap_or_else(|e| {
-                    warn.get_or_insert(format!("Roller alınamadı ({e}); yalnız \"Herkes\" seçilebilir."));
+                    warn.get_or_insert(format!("Roller alınamadı ({e}); paketlerin rolleri korunur."));
                     vec![]
                 });
+                // Taslaktaki rol seçimi kimliğe göre yeni listeye taşınır (rol silinmiş ya da sıra değişmiş olabilir)
+                let new_roles = a.roles.clone();
+                if let Some(d) = a.draft.as_mut() {
+                    d.remap_roles(&old_roles, &new_roles);
+                }
                 a.instances = instances;
                 a.rows = state::rows(&a.packs, &a.instances, &a.roles);
                 a.selected = keep.and_then(|k| a.rows.iter().position(|r| same_item(&r.item, &k)));
@@ -312,12 +319,36 @@ fn same_item(a: &Item, b: &Item) -> bool {
     (fa.is_some() && fa == fb) || (pa.is_some() && pa == pb) || a == b
 }
 
-/// Denetim: bulgu varsa onay sorulur, yoksa doğrudan yayınlanır.
-fn check_then_publish(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWindow, folder: String, form: Form) {
-    let (dir, loader) = APP.with(|a| {
+/// Yerel kayıt sunucudaki revizyonun gerisinde: eski içerik sessizce yeni revizyon olmasın, onay sorulur.
+fn ask_stale(ui: &AdminWindow, folder: String, form: Form, local: u32, server: u32, checked: bool) {
+    ui.set_confirm_title("Yerel kayıt eski revizyonda".into());
+    ui.set_confirm_text(
+        format!(
+            "{} ({folder}) rev {local} kaydında, sunucuda rev {server} var (başka yerden yayınlanmış). Yerel içerik rev {} olarak yayınlanırsa sunucudaki son değişiklikler gider. Yine de yayınlansın mı?",
+            form.name,
+            server + 1
+        )
+        .into(),
+    );
+    ui.set_confirm_yes_text("Yine de yayınla".into());
+    ui.set_confirm_danger(true);
+    ui.set_issues(model(vec![]));
+    APP.with(|a| a.borrow_mut().pending = Some(Pending::Publish { folder, form: Box::new(form), checked, stale_ok: Some(server) }));
+    set_status(ui, "Onay bekleniyor.", false);
+}
+
+/// Yayının başı ("Güncelle" ve form): eldeki listeye göre revizyon farkı, sonra denetim; bulgu varsa onay sorulur.
+fn check_then_publish(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWindow, folder: String, form: Form, stale_ok: Option<u32>) {
+    let (dir, loader, revs) = APP.with(|a| {
         let a = a.borrow();
-        (a.store().path_of(&folder), a.instance(&folder).map(|m| m.loader.clone()).unwrap_or_default())
+        let m = a.instance(&folder);
+        let revs = form.update.as_deref().and_then(|id| Some((m?.shared_pack_revision, a.pack(id)?.revision)));
+        (a.store().path_of(&folder), m.map(|m| m.loader.clone()).unwrap_or_default(), revs)
     });
+    if let Some((local, server)) = revs.filter(|(l, s)| l != s && stale_ok != Some(*s)) {
+        ask_stale(ui, folder, form, local, server, false);
+        return;
+    }
     set_status(ui, "Denetleniyor…", false);
     let rt2 = rt.clone();
     let c = ctx.clone();
@@ -327,7 +358,7 @@ fn check_then_publish(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWin
         async move { tokio::task::spawn_blocking(move || publish::check::run(&dir, &loader)).await.unwrap_or_default() },
         move |ui, issues| {
             if issues.is_empty() {
-                do_publish(&rt2, &c, ui, folder, form);
+                do_publish(&rt2, &c, ui, folder, form, stale_ok);
                 return;
             }
             ui.set_confirm_title("Denetimde bulgu var".into());
@@ -337,33 +368,60 @@ fn check_then_publish(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWin
             ui.set_confirm_yes_text("Yine de yayınla".into());
             ui.set_confirm_danger(false);
             ui.set_issues(model(issues.into_iter().map(|i| IssueRow { title: i.title.into(), detail: i.detail.into() }).collect()));
-            APP.with(|a| a.borrow_mut().pending = Some(Pending::Publish { folder, form: Box::new(form), checked: true }));
+            APP.with(|a| a.borrow_mut().pending = Some(Pending::Publish { folder, form: Box::new(form), checked: true, stale_ok }));
             set_status(ui, "Onay bekleniyor.", false);
         },
     );
 }
 
-fn do_publish(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWindow, folder: String, form: Form) {
+/// Yayın sonucu: yapıldı ya da sunucu bu arada ilerlemiş (onay gerekir).
+enum Outcome {
+    Done(Box<SharedPack>),
+    Stale { local: u32, server: u32 },
+}
+
+fn do_publish(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWindow, folder: String, form: Form, stale_ok: Option<u32>) {
     let c = ctx.clone();
     let store = APP.with(|a| a.borrow().store());
     let weak = ui.as_weak();
     let rt2 = rt.clone();
     let c2 = ctx.clone();
     let folder2 = folder.clone();
+    let form2 = form.clone();
     spawn(
         rt,
         ui,
         async move {
             c.ensure_admin().await?;
+            // Liste saatler önce alınmış olabilir: paket yayından hemen önce sunucudan yeniden okunur
+            let meta = store.get(&folder2)?;
+            match (&form.update, &meta.shared_pack_id) {
+                (Some(id), _) => {
+                    let Some(p) = packs::get(&c.net, id).await? else {
+                        return Err(Fail::from("Paket sunucuda yok (kaldırılmış olabilir); listeyi yenile.".to_string()));
+                    };
+                    if p.revision != meta.shared_pack_revision && stale_ok != Some(p.revision) {
+                        return Ok(Outcome::Stale { local: meta.shared_pack_revision, server: p.revision });
+                    }
+                }
+                // Bağlı instance'tan yeni paket: liste alınamadığı için "yerel" görünmüş olabilir, bağ kopmasın
+                (None, Some(id)) => {
+                    if let Some(p) = packs::get(&c.net, id).await? {
+                        return Err(Fail::from(format!("Bu instance zaten {} paketine bağlı; yeni paket yerine onu güncelle (listeyi yenile).", p.name)));
+                    }
+                }
+                (None, None) => {}
+            }
             let log = move |line: &str| {
                 let line = line.to_string();
                 let _ = weak.upgrade_in_event_loop(move |ui| set_status(&ui, &line, false));
             };
             let src = publish::Sources { net: &c.net, modrinth: &c.modrinth };
-            Ok(publish::publish(&src, &store, &folder2, form, &log).await?)
+            Ok(Outcome::Done(Box::new(publish::publish(&src, &store, &folder2, form, &log).await?)))
         },
-        move |ui, r: Result<SharedPack, Fail>| match r {
-            Ok(p) => {
+        move |ui, r: Result<Outcome, Fail>| match r {
+            Ok(Outcome::Stale { local, server }) => ask_stale(ui, folder, form2, local, server, true),
+            Ok(Outcome::Done(p)) => {
                 APP.with(|a| {
                     let mut a = a.borrow_mut();
                     if a.draft.as_ref().is_some_and(|d| d.folder == folder) {
@@ -507,6 +565,7 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
                     let mut a = a.borrow_mut();
                     a.root = dir;
                     a.selected = None;
+                    a.draft = None; // başka kökte aynı adlı instance'a eski taslak uygulanmasın
                 });
                 load(&rt2, &c2, ui, None);
             },
@@ -518,27 +577,11 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
             let a = a.borrow();
             let Some(Item::Linked { pack, folder }) = a.item() else { return None };
             let (p, m) = (a.pack(pack)?, a.instance(folder)?);
-            Some((folder.clone(), publish::update_form(p, m, ui.get_note().as_str()), m.shared_pack_revision, p.revision))
+            Some((folder.clone(), publish::update_form(p, m, ui.get_note().as_str())))
         });
-        let Some((folder, form, local, server)) = job else { return };
-        if local == server {
-            check_then_publish(&rt, &ctx, &ui, folder, form);
-            return;
+        if let Some((folder, form)) = job {
+            check_then_publish(&rt, &ctx, &ui, folder, form, None);
         }
-        // Paket başka yerden güncellenmiş: eski içerik sessizce yeni revizyon olmasın
-        ui.set_confirm_title("Yerel kayıt eski revizyonda".into());
-        ui.set_confirm_text(
-            format!(
-                "{} ({folder}) rev {local} kaydında, sunucuda rev {server} var (başka yerden yayınlanmış). Yerel içerik rev {} olarak yayınlanırsa sunucudaki son değişiklikler gider. Yine de yayınlansın mı?",
-                form.name,
-                server + 1
-            )
-            .into(),
-        );
-        ui.set_confirm_yes_text("Yine de yayınla".into());
-        ui.set_confirm_danger(true);
-        ui.set_issues(model(vec![]));
-        APP.with(|a| a.borrow_mut().pending = Some(Pending::Publish { folder, form: Box::new(form), checked: false }));
     });
 
     on!(on_open_form, |ui, rt, ctx| {
@@ -674,7 +717,7 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
                     let mut a = a.borrow_mut();
                     a.draft = a.form.take();
                 });
-                check_then_publish(&rt, &ctx, &ui, folder, form);
+                check_then_publish(&rt, &ctx, &ui, folder, form, None);
             }
             Some((_, Err(e))) => ui.set_form_msg(e.into()),
             None => {}
@@ -699,6 +742,9 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
     });
 
     on!(on_roles_save, |ui, rt, ctx| {
+        if APP.with(|a| a.borrow().busy) {
+            return;
+        }
         let r = APP.with(|a| {
             let a = a.borrow();
             let r = a.roles_dlg.as_ref()?;
@@ -753,9 +799,12 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
     });
 
     on!(on_confirm_yes, |ui, rt, ctx| {
+        if APP.with(|a| a.borrow().busy) {
+            return; // onay kaybolmasın: iş bitince yeniden basılır
+        }
         match APP.with(|a| a.borrow_mut().pending.take()) {
-            Some(Pending::Publish { folder, form, checked: true }) => do_publish(&rt, &ctx, &ui, folder, *form),
-            Some(Pending::Publish { folder, form, checked: false }) => check_then_publish(&rt, &ctx, &ui, folder, *form),
+            Some(Pending::Publish { folder, form, checked: true, stale_ok }) => do_publish(&rt, &ctx, &ui, folder, *form, stale_ok),
+            Some(Pending::Publish { folder, form, checked: false, stale_ok }) => check_then_publish(&rt, &ctx, &ui, folder, *form, stale_ok),
             Some(Pending::Delete { pack }) => {
                 let c = ctx.clone();
                 let (rt2, c2) = (rt.clone(), ctx.clone());

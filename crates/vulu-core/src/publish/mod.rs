@@ -164,11 +164,19 @@ pub fn normalize(meta: &InstanceMeta, dir: &Path, mut form: Form) -> Result<Form
     {
         return Err(Error::Invalid("Instance'ın sürüm bilgisi geçersiz; sunucu kabul etmez.".into()));
     }
+    // Sunucudaki yazım diskle harf farkı taşıyabilir (Windows'ta yayınlanmış "Config"): diskteki gerçek ad kullanılır
+    let on_disk: Vec<String> = std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).collect())
+        .unwrap_or_default();
     let mut includes: Vec<String> = Vec::new();
     for i in form.includes.iter().map(|i| i.trim()) {
+        let i = on_disk.iter().find(|d| d.as_str() == i).or_else(|| on_disk.iter().find(|d| d.eq_ignore_ascii_case(i))).map_or(i, |d| d.as_str());
         if entries::valid_include(dir, i) && !includes.iter().any(|x| x.eq_ignore_ascii_case(i)) {
             includes.push(i.to_string());
         }
+    }
+    if includes.len() > 100 {
+        return Err(Error::Invalid("En çok 100 girdi seçilebilir (sunucu fazlasını keser).".into()));
     }
     form.includes = includes;
     if !RAM_OPTIONS_GB.contains(&form.ram_gb) {

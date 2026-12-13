@@ -394,3 +394,60 @@ async fn symlinked_content_is_neither_linked_nor_zipped() {
     assert_eq!(zip_names(&std::fs::read(&zip).unwrap()), ["config/c.toml"]);
     assert_eq!(api.hits(), 0, "bağ olan içerik için CurseForge'a hiç sorulmadı");
 }
+
+#[tokio::test]
+async fn fingerprint_outage_stops_publish_and_sha1less_records_match_by_fingerprint() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = InstanceStore::new(tmp.path());
+    let meta = store.create_custom("P", "26.3", "fabric", Some("0.17.2")).unwrap();
+    let dir = store.path_of(&meta.folder);
+    put(&dir.join("mods/kapali.jar"), b"KAPALI");
+    let modrinth = modrinth::Modrinth::with_base(Net::new().unwrap(), "http://127.0.0.1:9");
+    let form = || Form { name: "P".into(), includes: vec!["mods".into()], roles: Some(vec![]), ..Default::default() };
+
+    // Parmak izi araması hata verirse takip edilmeyen dosya gömülmez, yayın durur
+    let api = serve(|_, path| if path == "/api/curseforge/fingerprints" { Reply::status(502, "{}") } else { Reply::json("{}") }).await;
+    let net1 = net(api.port);
+    let err = publish(&Sources { net: &net1, modrinth: &modrinth }, &store, &meta.folder, form(), &|_| {}).await.unwrap_err();
+    assert!(err.to_string().contains("CurseForge'a ulaşılamadı"), "{err}");
+    assert!(!api.seen.lock().unwrap().iter().any(|s| s.path.starts_with("/api/packs")));
+
+    // sha1'i olmayan kayıt parmak izi ve boyutla eşleşir; yalnız elle inebiliyorsa elle girdisi olur, zip'e girmez
+    let fp = crate::curseforge::fingerprint(b"KAPALI");
+    let api = serve_body(move |_, path, _| match path {
+        "/api/curseforge/fingerprints" => Reply::json(
+            &serde_json::json!({ "data": { "exactMatches": [{ "file": {
+                "id": 300, "modId": 30, "displayName": "k", "fileName": "kapali.jar", "fileLength": 6, "downloadUrl": null,
+                "hashes": [], "fileFingerprint": fp
+            }}]}})
+            .to_string(),
+        ),
+        "/api/curseforge/mods" => Reply::json(r#"{"data":[{"id":30,"name":"Kapalı","slug":"kapali","classId":6}]}"#),
+        p if p.starts_with("/api/packs/files") => Reply::json(r#"{"fileId":"f"}"#),
+        "/api/packs" => Reply::json(r#"{"id":"p3","name":"P","revision":1}"#),
+        _ => Reply::status(404, "{}"),
+    })
+    .await;
+    let net2 = net(api.port);
+    let mr = serve(|_, _| Reply::json("{}")).await;
+    let modrinth = modrinth::Modrinth::with_base(Net::new().unwrap(), &format!("http://127.0.0.1:{}", mr.port));
+    publish(&Sources { net: &net2, modrinth: &modrinth }, &store, &meta.folder, form(), &|_| {}).await.unwrap();
+    let seen = api.seen.lock().unwrap().clone();
+    let body: serde_json::Value = serde_json::from_str(&seen.iter().find(|s| s.path == "/api/packs").unwrap().body).unwrap();
+    assert_eq!(body["mods"][0]["manual"].as_bool(), Some(true), "{body:#}");
+    let zip = seen.iter().find(|s| s.path == "/api/packs/files?kind=overrides").unwrap();
+    assert!(!zip_names(&zip.raw).iter().any(|n| n.contains("kapali")));
+}
+
+#[test]
+fn includes_take_the_on_disk_spelling() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = InstanceStore::new(tmp.path());
+    let meta = store.create_custom("P", "26.3", "fabric", Some("0.17.2")).unwrap();
+    let dir = store.path_of(&meta.folder);
+    put(&dir.join("config/a.toml"), b"a");
+    put(&dir.join("KubeJS/s.js"), b"s");
+    let form = Form { name: "P".into(), includes: vec!["Config".into(), "kubejs".into(), "yok".into()], roles: Some(vec![]), ..Default::default() };
+    let f = normalize(&meta, &dir, form).unwrap();
+    assert_eq!(f.includes, ["config", "KubeJS", "yok"]);
+}

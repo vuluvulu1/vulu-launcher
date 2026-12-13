@@ -204,6 +204,9 @@ pub struct CfFile {
     pub file_date: String,
     #[serde(default = "yes")]
     pub is_available: bool,
+    /// CurseForge parmak izi (MurmurHash2); parmak izi aramasında sha1'i olmayan kaydı eşlemek için.
+    #[serde(default)]
+    pub file_fingerprint: u32,
 }
 
 fn yes() -> bool {

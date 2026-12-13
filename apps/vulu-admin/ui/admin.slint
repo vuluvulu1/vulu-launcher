@@ -317,7 +317,7 @@ export component AdminWindow inherits Window {
         HorizontalLayout {
             spacing: 8px; alignment: end;
             GhostButton { text: "Vazgeç"; clicked => { root.confirm-no(); } }
-            GhostButton { text: root.confirm-yes-text; tint: root.confirm-danger ? Theme.danger : Theme.accent; clicked => { root.confirm-yes(); } }
+            GhostButton { text: root.confirm-yes-text; tint: root.confirm-danger ? Theme.danger : Theme.accent; enabled: !root.busy; clicked => { root.confirm-yes(); } }
         }
     }
 }

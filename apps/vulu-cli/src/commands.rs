@@ -143,17 +143,25 @@ pub async fn pack_publish(ctx: &Ctx, o: PublishOpts) -> Result<()> {
 
     let form = publish::normalize(&meta, &dir, form)?;
     let tmp = std::env::temp_dir().join(format!("vulu-dry-{}.zip", std::process::id()));
-    let zip = o.out.clone().unwrap_or(tmp.clone());
-    let existed = zip.exists();
+    // `--out` önce yanına yazılır, başarıda yerine taşınır: hata olursa var olan dosya bozulmaz
+    let zip = o.out.as_ref().map_or(tmp.clone(), |out| out.with_extension("zip.part"));
     let built = publish::prepare(&src, &meta, &dir, &form.includes, &zip, &log).await;
     let built = match built {
         Ok(b) => b,
         Err(e) => {
-            if !existed {
-                let _ = std::fs::remove_file(&zip); // yarım zip kalmasın (önceden var olan dosyaya dokunulmaz)
-            }
+            let _ = std::fs::remove_file(&zip); // yarım zip kalmasın
             return Err(e.into());
         }
+    };
+    let zip = match &o.out {
+        Some(out) => {
+            if let Err(e) = std::fs::rename(&zip, out) {
+                let _ = std::fs::remove_file(&zip);
+                return Err(e).with_context(|| format!("{} yazılamadı", out.display()));
+            }
+            out.clone()
+        }
+        None => zip,
     };
     for w in &built.warnings {
         eprintln!("uyarı: {w}");
