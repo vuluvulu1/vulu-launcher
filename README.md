@@ -21,9 +21,11 @@ Eski C# sürümü ayrı repoda kalır.
 
 F0 hazırlık · F1 başlatma motoru · F2 çekirdek servisler · F3 arayüz MVP · F4 kurulum ve güncelleme ·
 F5 CurseForge ve mod araçları · F6 topluluk ve küçükler · F7 vulu Admin · F8 beta ve geçiş ·
-**F9 arayüz çalışmaları** (UI/UX son hâline getirilir). Repo bütün aşamalar bitince GitHub'a gönderilir.
+**F9 arayüz çalışmaları** (UI/UX son hâline getirilir).
 
-**Durum (2026-12-13):** F0–F7 ve F9 tamam (ölçüm ve notlar: `docs/olcumler/f*.md`). Sıradaki: F8.
+**Durum (2026-12-14):** bütün aşamalar tamam; **0.31.0 yayında** (ilk yayın). Eski C# launcher'ın son sürümü 0.31.0
+(köprü) kullanıcıları buraya geçirir. Ölçüm ve notlar: `docs/olcumler/f*.md`, yayın: `docs/olcumler/f8.md`.
+Windows sürümü henüz gerçek bir Windows bilgisayarda denenmedi ve imzasız (Authenticode yok).
 
 ## Derleme
 
@@ -42,10 +44,13 @@ Fedora'da gerekenler: `clang lld llvm fontconfig-devel freetype-devel libxkbcomm
 tools/publish-release.sh --version 0.40.0 --notes-file notlar.md --local   # imzalı yerel yayın: artifacts/release/
 tools/local-test.sh                                                        # http://127.0.0.1:5319
 VULU_UPDATE_FEED=http://127.0.0.1:5319/latest/vulu-linux.json sh tools/install.sh
-curl -fsSL https://vuluvulu.com.tr/releases/rs/install.sh | sh             # canlı (F8'den sonra)
+curl -fsSL https://vuluvulu.com.tr/releases/rs/install.sh | sh             # canlı kurulum (Linux)
+VULU_ALLOW_PUBLISH=1 VULU_RS_DIR=/srv/vulu-releases/rs \
+  tools/publish-release.sh --version X --notes-file docs/surumler/X.md --publish   # canlı yayın: VDS + GitHub
 ```
 
-`--publish` F8'e kadar `VULU_ALLOW_PUBLISH=1` olmadan reddedilir. Derleme `VULU_VERSION=<sürüm>` ile yapılır
+İndirme: Windows https://vuluvulu.com.tr/api/download/windows, Linux tek satır komut yukarıda (site: /launcher).
+`--publish` yanlışlıkla çalıştırmaya karşı `VULU_ALLOW_PUBLISH=1` olmadan reddedilir. Derleme `VULU_VERSION=<sürüm>` ile yapılır
 (çalışan sürümün tek kaynağı `vulu-core::VERSION`). Uçtan uca yerel deneme sonuçları: `docs/olcumler/f4.md`.
 
 ## Lisans
