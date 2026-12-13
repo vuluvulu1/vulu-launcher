@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Icon, IconButton, Link, Pill, PrimaryButton, SlimSlider, Caption } from "widgets.slint";
+import { Icon, IconButton, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, InnerFrame, Diamond } from "widgets.slint";
 
 export struct InstanceRow {
     name: string,
@@ -52,11 +52,12 @@ component PackCard inherits Rectangle {
             Text { text: root.item.name; color: root.current ? Theme.ink-bright : Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
             Text { text: root.item.meta; color: Theme.muted; font-size: 11px; overflow: elide; }
         }
-        if root.item.update: Rectangle {
-            width: 8px; height: 8px; y: (parent.height - self.height) / 2; border-radius: 4px; background: Theme.accent;
-            accessible-role: none;
+        if root.item.update: Diamond {
+            y: (parent.height - self.height) / 2; size: 9px; ring: transparent;
         }
     }
+    // seçili kart: OYNA gibi çift çerçeve
+    if root.current: InnerFrame { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; radius: 7px; tint: Theme.accent.with-alpha(0.28); }
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
@@ -174,7 +175,7 @@ export component HomeScreen inherits Rectangle {
         background: Theme.side;
         Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
         Text { x: 16px; y: 12px; height: 30px; text: "vulu"; font-family: Theme.serif; font-size: 22px; font-weight: 600; color: Theme.ink-bright; vertical-alignment: center; }
-        Caption { x: 17px; y: 50px; text: @tr("PAKETLER"); }
+        Heading { x: 16px; y: 48px; width: parent.width - 32px; text: @tr("PAKETLER"); }
         Flickable {
             x: 10px; y: 70px; width: parent.width - 20px; height: parent.height - self.y - 58px;
             content-height: list.preferred-height;
@@ -186,9 +187,10 @@ export component HomeScreen inherits Rectangle {
                 }
                 add := Rectangle {
                     height: 36px; border-radius: 10px;
-                    border-width: 1px; border-color: at.has-hover ? Theme.muted : Theme.rule;
+                    border-width: 1px; border-color: at.has-hover ? Theme.accent.with-alpha(0.55) : Theme.rule;
                     background: at.has-hover ? Theme.card : transparent;
                     animate background, border-color { duration: Theme.quick; }
+                    InnerFrame { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; radius: 7px; tint: at.has-hover ? Theme.accent.with-alpha(0.22) : Theme.line.with-alpha(0.7); }
                     accessible-role: button; accessible-label: @tr("Paket ekle");
                     accessible-action-default => { root.open-modal(1); }
                     HorizontalLayout {
@@ -323,12 +325,15 @@ export component HomeScreen inherits Rectangle {
                 padding-left: 14px; padding-right: 16px; spacing: 11px;
                 Rectangle {
                     width: 30px; height: 30px; y: (parent.height - self.height) / 2; border-radius: 15px;
-                    background: pt.has-hover ? Theme.accent-hi : Theme.accent;
+                    // küçük mühür: koyu zemin, kehribar çift halka
+                    background: pt.has-hover ? #3f2b16 : #2a1e12;
+                    border-width: 1px; border-color: pt.has-hover ? Theme.accent-edge : Theme.accent.with-alpha(0.85);
                     animate background { duration: Theme.quick; }
                     accessible-role: button;
                     accessible-label: root.radio-playing ? @tr("Durdur") : @tr("Çal");
                     accessible-action-default => { root.radio-toggle(); }
-                    Icon { name: root.radio-playing ? "pause" : "play"; tint: Theme.accent-ink; size: 13px; x: root.radio-playing ? 8.5px : 9.5px; }
+                    InnerFrame { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; radius: 12px; tint: Theme.accent.with-alpha(0.3); }
+                    Icon { name: root.radio-playing ? "pause" : "play"; tint: #e8b878; size: 12px; x: root.radio-playing ? 9px : 10px; }
                     pt := TouchArea { clicked => { root.radio-toggle(); } mouse-cursor: pointer; }
                 }
                 rn := Rectangle {

@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Field, PrimaryButton, Link } from "widgets.slint";
+import { Field, PrimaryButton, Link, CardFrame, Flourish } from "widgets.slint";
 
 export component LoginCard inherits Rectangle {
     in property <string> error;
@@ -18,11 +18,12 @@ export component LoginCard inherits Rectangle {
         background: #1b1612e6;
         border-width: 1px; border-color: Theme.rule;
         drop-shadow-blur: 30px; drop-shadow-color: #00000090; drop-shadow-offset-y: 10px;
+        CardFrame { }
         col := VerticalLayout {
             padding: 26px; padding-top: 22px; spacing: 10px;
             Text { text: "vulu"; font-family: Theme.serif; font-size: 40px; font-weight: 600; color: Theme.ink-bright; horizontal-alignment: center; }
             Text { text: @tr("Giriş yap, oyna."); color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
-            Rectangle { height: 4px; }
+            Flourish { }
             Field { label: @tr("Kullanıcı adı"); placeholder: @tr("kullanıcı adın"); text <=> root.user; accepted => { if (root.user != "" && root.pass != "") { root.login(root.user, root.pass); } } }
             Field { label: @tr("Şifre"); placeholder: "••••••"; secret: true; text <=> root.pass; accepted => { if (root.user != "" && root.pass != "") { root.login(root.user, root.pass); } } }
             if root.error != "": Text { text: root.error; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }

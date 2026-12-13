@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { IconButton } from "widgets.slint";
+import { IconButton, CardFrame, Rule } from "widgets.slint";
 
 /// Aynı pencerede açılan katman: arka plan kararır, kart büyüyerek belirir. Esc ve dışa tıklama kapatır.
 /// `has-cover`: başlık paketin kapak resminin üstünde (alt yazı `subtitle`).
@@ -45,8 +45,9 @@ export component Modal inherits Rectangle {
                 }
                 IconButton { icon: "close"; label: @tr("Kapat"); solid: root.has-cover; y: root.has-cover ? -22px : 0px; clicked => { root.close(); } }
             }
-            if !root.has-cover: Rectangle { height: 1px; background: Theme.line; }
+            if !root.has-cover: Rule { }
             @children
         }
+        CardFrame { }
     }
 }
