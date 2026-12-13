@@ -29,10 +29,13 @@ png = "0.18"
 # paket görsellerini küçültmek için (Slint zaten aynı sürümü png+jpeg ile derliyor)
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # jar içindeki mod simgesi ve sunucu simgesi (base64) için; çalışma alanında zaten derleniyor
+serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true
 zip.workspace = true
 futures-util.workspace = true
+# mesaj saatleri yerel saatle (Slint zaten chrono derliyor)
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 discord-rich-presence = "1.1.0"
 

@@ -159,6 +159,7 @@ export component HomeScreen inherits Rectangle {
     callback select(int);
     callback open-modal(int);
     in property <string> radio-now;
+    in property <int> dm-unread;
     in property <bool> radio-playing;
     in property <float> volume;
     callback radio-toggle();
@@ -258,7 +259,11 @@ export component HomeScreen inherits Rectangle {
         HorizontalLayout {
             x: parent.width - self.preferred-width - 12px; y: 12px; height: 32px; spacing: 6px;
             Pill { y: 1px; icon: "server"; text: @tr("Sunucular"); clicked => { root.open-modal(14); } }
-            Pill { y: 1px; icon: "people"; text: @tr("Topluluk"); clicked => { root.open-modal(13); } }
+            Pill {
+                y: 1px; icon: "people"; text: @tr("Topluluk"); dot: root.dm-unread > 0;
+                accessible-description: root.dm-unread > 0 ? @tr("{} okunmamış mesaj", root.dm-unread) : "";
+                clicked => { root.open-modal(13); }
+            }
             IconButton { icon: "bell"; label: @tr("Duyuru"); dot: root.has-unseen; solid: true; clicked => { root.open-modal(5); } }
         }
 

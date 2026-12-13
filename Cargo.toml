@@ -36,7 +36,20 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 tempfile = "3"
 lzma-rs = "0.3"
 regex = "1"
-p256 = { version = "0.13", features = ["ecdsa", "pkcs8", "pem"] }
+p256 = { version = "0.13", features = ["ecdsa", "ecdh", "pkcs8", "pem"] }
+# uçtan uca şifreli mesajlar (eski launcher ile aynı şema: ECDH P-256 + HKDF + AES-256-GCM, yedek PBKDF2)
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "getrandom"] }
+hkdf = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2-10 = { package = "sha2", version = "0.10" }
+
+# mesaj anahtarı yedeği (PBKDF2 310 000 tur) geliştirme derlemesinde de birkaç saniye sürmesin
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
 
 [profile.release]
 lto = "fat"

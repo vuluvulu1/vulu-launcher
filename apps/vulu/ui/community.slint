@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip, Link, Field, Icon, RowCard, Caption, Thumb } from "widgets.slint";
+import { PrimaryButton, GhostButton, Chip, Link, Field, Icon, RowCard, Caption, Thumb, IconButton } from "widgets.slint";
 
 export struct PersonRow {
     name: string,
@@ -8,6 +8,34 @@ export struct PersonRow {
     friend: bool,
     /// oyunda (kim oynuyor) ya da çevrimiçi (arkadaşlar)
     active: bool,
+    /// tıklayınca sohbet açılır (arkadaş ya da yazışılan kişi)
+    can-dm: bool,
+    /// okunmamış mesaj sayısı
+    unread: int,
+}
+
+export struct DmRow {
+    mine: bool,
+    text: string,
+    /// "20:41" ya da "12.12 20:41"
+    time: string,
+    read: bool,
+}
+
+/// Açık sohbet.
+export struct DmView {
+    open: bool,
+    peer: string,
+    detail: string,
+    rows: [DmRow],
+    loading: bool,
+    /// bu cihazda anahtar yok: şifre istenir
+    need-pass: bool,
+    unlocking: bool,
+    unlock-msg: string,
+    msg: string,
+    sending: bool,
+    can-send: bool,
 }
 
 export struct CommunityView {
@@ -55,13 +83,21 @@ export struct ServersView {
 component PersonList inherits Flickable {
     in property <[PersonRow]> rows;
     in property <string> empty;
+    callback open(string);
+    // içerik kadar değil, kalan yüksekliğin hepsi (Flickable yoksa içeriğe göre büyür)
+    max-height: 10000px;
     content-height: list.preferred-height;
     list := VerticalLayout {
         spacing: 2px;
         if root.rows.length == 0: Text { text: root.empty; color: Theme.muted; font-size: 13px; }
         for p in root.rows: Rectangle {
             height: 46px; border-radius: 9px;
-            background: pt.has-hover ? Theme.card : transparent;
+            background: pt.has-hover && p.can-dm ? Theme.card : transparent;
+            accessible-role: button;
+            accessible-enabled: p.can-dm;
+            accessible-label: p.name;
+            accessible-description: p.unread > 0 ? @tr("{} okunmamış mesaj", p.unread) : p.detail;
+            accessible-action-default => { if (p.can-dm) { root.open(p.name); } }
             HorizontalLayout {
                 padding-left: 8px; padding-right: 10px; spacing: 10px;
                 Rectangle {
@@ -83,20 +119,132 @@ component PersonList inherits Flickable {
                     }
                     Text { text: p.detail; color: Theme.muted; font-size: 11px; overflow: elide; }
                 }
+                // okunmamış: küçük kehribar mühür
+                if p.unread > 0: Rectangle {
+                    y: (parent.height - self.height) / 2; height: 20px; width: max(20px, un.preferred-width + 12px);
+                    border-radius: 10px; background: #2e2114; border-width: 1px; border-color: Theme.accent;
+                    un := Text { text: p.unread > 99 ? "99+" : p.unread; color: #e8b878; font-size: 11px; font-weight: 700; }
+                }
+                if p.can-dm && p.unread == 0 && pt.has-hover: Rectangle {
+                    width: 20px;
+                    Icon { name: "chat"; tint: Theme.accent; size: 15px; }
+                }
             }
-            pt := TouchArea { }
+            pt := TouchArea { enabled: p.can-dm; clicked => { root.open(p.name); } mouse-cursor: p.can-dm ? pointer : default; }
         }
+    }
+}
+
+/// Bir kişiyle sohbet: başlık (geri, ad, durum), mesajlar (benimkiler sağda, okundu işaretiyle), yazı alanı. Bu
+/// cihazda anahtar yoksa önce şifre sorulur.
+component DmPane inherits VerticalLayout {
+    in property <DmView> v;
+    in-out property <string> draft;
+    in-out property <string> pass;
+    callback back();
+    callback send(string);
+    callback unlock(string);
+    spacing: 8px;
+    vertical-stretch: 1;
+    HorizontalLayout {
+        spacing: 8px; height: 34px;
+        IconButton { y: 1px; icon: "left"; label: @tr("Geri"); tint: Theme.ink-soft; clicked => { root.back(); } }
+        VerticalLayout {
+            alignment: center; spacing: 0px; horizontal-stretch: 1;
+            Text { text: root.v.peer; color: Theme.ink-bright; font-family: Theme.serif; font-size: 17px; font-weight: 600; overflow: elide; }
+            Text { text: root.v.detail; color: Theme.muted; font-size: 11px; overflow: elide; }
+        }
+        HorizontalLayout {
+            spacing: 4px; horizontal-stretch: 0;
+            Icon { y: (parent.height - self.height) / 2; name: "lock"; tint: Theme.faint; size: 12px; }
+            Text { text: @tr("uçtan uca şifreli"); color: Theme.faint; font-size: 11px; vertical-alignment: center; }
+        }
+    }
+    Rectangle { height: 1px; background: Theme.line; }
+    if root.v.need-pass: VerticalLayout {
+        vertical-stretch: 1; alignment: center; spacing: 10px; padding-left: 90px; padding-right: 90px;
+        Text {
+            text: @tr("Mesajların bu cihazda kilitli. Açmak için vulu şifreni bir kez gir; sonra sormaz.");
+            color: Theme.ink-soft; font-size: 13px; wrap: word-wrap; horizontal-alignment: center;
+        }
+        Field { placeholder: @tr("Şifre"); secret: true; text <=> root.pass; accepted => { root.unlock(root.pass); } }
+        if root.v.unlock-msg != "": Text { text: root.v.unlock-msg; color: Theme.danger-soft; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: center;
+            PrimaryButton { icon: "lock"; text: root.v.unlocking ? @tr("Açılıyor…") : @tr("Mesajları aç"); enabled: !root.v.unlocking && root.pass != ""; clicked => { root.unlock(root.pass); } }
+        }
+    }
+    if !root.v.need-pass: Flickable {
+        // kalan yüksekliğin hepsini alsın (yerleşim küçültür)
+        vertical-stretch: 1; min-height: 80px;
+        // içerik kadar değil, kalan yüksekliğin hepsi
+        max-height: 10000px;
+        // az mesaj varsa da alta yaslanır; en yeni mesaj altta görünür
+        content-height: max(self.height, ml.preferred-height);
+        content-y: min(0px, self.height - ml.preferred-height);
+        ml := VerticalLayout {
+            height: max(parent.height, self.preferred-height);
+            alignment: end; spacing: 6px; padding-right: 4px;
+            if root.v.loading: Text { text: @tr("Yükleniyor…"); color: Theme.muted; font-size: 12px; }
+            if !root.v.loading && root.v.rows.length == 0: Text {
+                text: @tr("Henüz mesaj yok. İlk mesajı sen yaz."); color: Theme.muted; font-size: 12px; horizontal-alignment: center;
+            }
+            for m in root.v.rows: HorizontalLayout {
+                alignment: m.mine ? end : start;
+                Rectangle {
+                    // balon: benimkiler koyu kehribar plaka, onunkiler kart
+                    horizontal-stretch: 0;
+                    width: min(380px, max(tx.preferred-width, meta.preferred-width) + 22px);
+                    height: bl.preferred-height;
+                    border-radius: 9px;
+                    background: m.mine ? #2e2114 : Theme.card;
+                    border-width: 1px; border-color: m.mine ? Theme.accent.with-alpha(0.55) : Theme.line;
+                    accessible-role: list-item;
+                    accessible-label: (m.mine ? @tr("Sen") : root.v.peer) + ": " + m.text;
+                    accessible-description: m.time + (m.mine && m.read ? " · " + @tr("okundu") : "");
+                    bl := VerticalLayout {
+                        padding: 9px; padding-top: 6px; padding-bottom: 5px; spacing: 2px;
+                        tx := Text { text: m.text; color: m.mine ? #f0d5ae : Theme.ink; font-size: 13px; wrap: word-wrap; accessible-role: none; }
+                        meta := HorizontalLayout {
+                            alignment: end; spacing: 4px;
+                            Text { text: m.time; color: m.mine ? Theme.accent.with-alpha(0.7) : Theme.faint; font-size: 10px; accessible-role: none; }
+                            if m.mine: Text { text: m.read ? "✓✓" : "✓"; color: m.read ? Theme.accent-edge : Theme.faint; font-size: 10px; accessible-role: none; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.v.msg != "": Text { text: root.v.msg; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
+    if !root.v.need-pass: HorizontalLayout {
+        spacing: 6px;
+        Field { placeholder: @tr("Mesaj yaz…"); text <=> root.draft; accepted => { if (root.v.can-send) { root.send(root.draft); } } }
+        PrimaryButton { icon: "send"; text: @tr("Gönder"); enabled: root.v.can-send && !root.v.sending && root.draft != ""; clicked => { root.send(root.draft); } }
     }
 }
 
 /// Topluluk: kim oynuyor ve arkadaşlar. Arkadaşlık istekleri sitede.
 export component CommunityBody inherits VerticalLayout {
     in property <CommunityView> v;
+    in property <DmView> dm;
+    in-out property <string> dm-draft;
+    in-out property <string> dm-pass;
     callback set-tab(int);
     callback open-url(string);
+    callback dm-open(string);
+    callback dm-back();
+    callback dm-send(string);
+    callback dm-unlock(string);
     spacing: 8px;
     vertical-stretch: 1;
-    HorizontalLayout {
+    if root.dm.open: DmPane {
+        vertical-stretch: 1;
+        v: root.dm; draft <=> root.dm-draft; pass <=> root.dm-pass;
+        back => { root.dm-back(); }
+        send(t) => { root.dm-send(t); }
+        unlock(p) => { root.dm-unlock(p); }
+    }
+    if !root.dm.open: HorizontalLayout {
         spacing: 6px;
         Chip { text: @tr("Kim oynuyor"); on: root.v.tab == 0; clicked => { root.set-tab(0); } }
         Chip { text: @tr("Arkadaşlar"); on: root.v.tab == 1; clicked => { root.set-tab(1); } }
@@ -104,11 +252,11 @@ export component CommunityBody inherits VerticalLayout {
         Link { text: @tr("Arkadaşları sitede yönet ↗"); accessible-label: @tr("Arkadaşları sitede yönet"); font-size: 12px; vertical-alignment: center;
             clicked => { root.open-url("https://vuluvulu.com.tr/hesap/arkadaslar"); } }
     }
-    if root.v.msg != "": Text { text: root.v.msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
-    if root.v.loading: Text { text: @tr("Yükleniyor…"); color: Theme.muted; font-size: 13px; }
-    if root.v.tab == 0: PersonList { vertical-stretch: 1; rows: root.v.people; empty: root.v.loading ? "" : @tr("Şu an kimse çevrimiçi değil."); }
-    if root.v.tab == 1: PersonList { vertical-stretch: 1; rows: root.v.friends; empty: root.v.loading ? "" : @tr("Henüz arkadaşın yok."); }
-    if root.v.tab == 1 && root.v.incoming != "": Text { text: root.v.incoming; color: Theme.muted; font-size: 12px; }
+    if !root.dm.open && root.v.msg != "": Text { text: root.v.msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+    if !root.dm.open && root.v.loading: Text { text: @tr("Yükleniyor…"); color: Theme.muted; font-size: 13px; }
+    if !root.dm.open && root.v.tab == 0: PersonList { vertical-stretch: 1; rows: root.v.people; empty: root.v.loading ? "" : @tr("Şu an kimse çevrimiçi değil."); open(n) => { root.dm-open(n); } }
+    if !root.dm.open && root.v.tab == 1: PersonList { vertical-stretch: 1; rows: root.v.friends; empty: root.v.loading ? "" : @tr("Henüz arkadaşın yok."); open(n) => { root.dm-open(n); } }
+    if !root.dm.open && root.v.tab == 1 && root.v.incoming != "": Text { text: root.v.incoming; color: Theme.muted; font-size: 12px; }
 }
 
 /// Sunucular: solda liste ve durum, sağda ayrıntı, Katıl ve (varsa) sohbet.
@@ -182,7 +330,7 @@ export component ServersBody inherits VerticalLayout {
             if root.v.msg != "": Text { text: root.v.msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
             if root.v.chat-on: Caption { text: @tr("OYUN İÇİ SOHBET"); }
             if root.v.chat-on: Flickable {
-                vertical-stretch: 1;
+                vertical-stretch: 1; max-height: 10000px;
                 content-height: cl.preferred-height;
                 // en alttaki (yeni) satırlar görünsün
                 content-y: min(0px, self.height - cl.preferred-height);

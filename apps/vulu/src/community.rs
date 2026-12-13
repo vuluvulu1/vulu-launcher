@@ -372,20 +372,38 @@ pub fn community_view(h: &Home) -> CommunityView {
     let me = h.account.as_deref().unwrap_or("");
     let mut people: Vec<&Presence> = c.people.iter().filter(|p| !p.username.eq_ignore_ascii_case(me)).collect();
     people.sort_by_key(|p| (!p.friend, p.state != "playing", p.username.to_lowercase()));
+    // mesaj: arkadaşlara ve daha önce yazışılan kişilere (cevap yazılabilsin)
+    let talked = |n: &str| h.dm.peers.iter().any(|p| p.eq_ignore_ascii_case(n));
+    let unread = |n: &str| h.dm.unread.iter().find(|(p, _)| p.eq_ignore_ascii_case(n)).map_or(0, |(_, c)| *c as i32);
     let people: Vec<PersonRow> = people
         .iter()
-        .map(|p| PersonRow { name: p.username.clone().into(), detail: presence_detail(p).into(), friend: p.friend, active: p.state == "playing" })
+        .map(|p| PersonRow {
+            name: p.username.clone().into(),
+            detail: presence_detail(p).into(),
+            friend: p.friend,
+            active: p.state == "playing",
+            can_dm: p.friend || talked(&p.username),
+            unread: unread(&p.username),
+        })
         .collect();
+    // arkadaşlar sekmesi: arkadaşlar ve arkadaş olmayan yazışılan kişiler
+    let is_friend = |n: &str| c.friends.friends.iter().any(|f| f.eq_ignore_ascii_case(n));
+    let others = h.dm.peers.iter().filter(|p| !is_friend(p) && !p.eq_ignore_ascii_case(me));
     let mut friends: Vec<PersonRow> = c
         .friends
         .friends
         .iter()
-        .map(|f| match c.people.iter().find(|p| p.username.eq_ignore_ascii_case(f)) {
-            Some(p) => PersonRow { name: f.clone().into(), detail: presence_detail(p).into(), friend: true, active: true },
-            None => PersonRow { name: f.clone().into(), detail: t(Msg::PresenceOffline).into(), friend: true, active: false },
+        .chain(others)
+        .map(|f| {
+            let friend = is_friend(f);
+            let (detail, active) = match c.people.iter().find(|p| p.username.eq_ignore_ascii_case(f)) {
+                Some(p) => (presence_detail(p), true),
+                None => (t(Msg::PresenceOffline).to_string(), false),
+            };
+            PersonRow { name: f.clone().into(), detail: detail.into(), friend, active, can_dm: true, unread: unread(f) }
         })
         .collect();
-    friends.sort_by_key(|r| (!r.active, r.name.to_lowercase()));
+    friends.sort_by_key(|r| (r.unread == 0, !r.active, r.name.to_lowercase()));
     let incoming = c.friends.incoming.len();
     CommunityView {
         tab: c.tab as i32,
@@ -475,7 +493,7 @@ thread_local! {
 }
 
 /// Son çizilen görünümün anahtarı: (katman, değişiklik sayacı, OYNA kilitli mi, hesap).
-type DrawKey = (Modal, u64, bool, Option<String>);
+type DrawKey = (Modal, u64, u64, bool, Option<String>);
 
 thread_local! {
     static DRAWN: std::cell::RefCell<Option<DrawKey>> = const { std::cell::RefCell::new(None) };
@@ -483,7 +501,7 @@ thread_local! {
 
 pub fn render(ui: &MainWindow, h: &Home) {
     // Görünüm yalnız katman açıkken ve bir şey değişince yeniden kurulur (oyun çıktısının her satırında değil)
-    let key = (h.modal, h.community.rev, h.play_locked(), h.account.clone());
+    let key = (h.modal, h.community.rev, h.dm.rev, h.play_locked(), h.account.clone());
     let open = matches!(h.modal, Modal::Community | Modal::Servers);
     if open && DRAWN.with(|d| d.borrow().as_ref() != Some(&key)) {
         ui.set_community(community_view(h));

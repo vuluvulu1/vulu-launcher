@@ -197,6 +197,8 @@ export component Pill inherits Rectangle {
     in property <string> text;
     in property <string> icon;
     in property <bool> enabled: true;
+    /// okunmamış işareti (sağ üstte küçük elmas)
+    in property <bool> dot: false;
     callback clicked();
     height: 30px;
     width: label.preferred-width + (root.icon != "" ? 44px : 26px);
@@ -215,6 +217,7 @@ export component Pill inherits Rectangle {
         if root.icon != "": Icon { name: root.icon; tint: Theme.ink-soft; size: 14px; y: (parent.height - self.height) / 2; }
         label := Text { text: root.text; color: Theme.ink; font-size: 12px; vertical-alignment: center; }
     }
+    if root.dot: Diamond { x: parent.width - 9px; y: -2px; size: 11px; tint: Theme.accent-edge; ring: Theme.paper; }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 

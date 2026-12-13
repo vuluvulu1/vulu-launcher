@@ -28,6 +28,15 @@ use crate::state::{
 pub enum Cmd {
     Login { user: String, pass: String },
     Logout,
+    /// Birkaç komut birden (her biri tek başına gönderilmiş gibi işlenir).
+    Many(Vec<Cmd>),
+    /// Direkt mesajlar: sohbeti aç, açık sohbeti bildir (gelenler okundu sayılır), gönder, bu cihazda anahtarı
+    /// şifreyle aç, kurulamayan anahtarı yeniden dene.
+    DmOpen(String),
+    DmFocus(Option<String>),
+    DmSend { peer: String, text: String },
+    DmUnlock { password: String },
+    DmRetry,
     /// `server`: açılınca bağlanılacak sunucu (Katıl).
     Play { folder: String, update: bool, server: Option<String> },
     /// Eksik bağımlılık uyarısına rağmen oyna.
@@ -363,6 +372,8 @@ struct Worker {
     playing_now: Mutex<Option<PresenceBody>>,
     /// Durum değişti: bildirim döngüsü beklemeden çalışır.
     presence_wake: tokio::sync::Notify,
+    /// Direkt mesajlar (anahtar, yoklama).
+    dm: Arc<crate::dms::DmClient>,
     /// Bütün durum istekleri bununla sıralanır: çıkıştaki silme, yoldaki bir bildirimden sonra gider.
     presence_lock: tokio::sync::Mutex<()>,
     /// Launcher kapanıyor: artık durum bildirilmez.
@@ -428,8 +439,21 @@ pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink, updater: Op
 /// Komut döngüsü: dosya yazan kısa komutlar sırayla (gönderildiği sırada) işlenir, uzun işler ayrı görevde.
 async fn run_loop(w: Arc<Worker>, mut rx: mpsc::UnboundedReceiver<Cmd>) {
     while let Some(cmd) = rx.recv().await {
+        let cmds = match cmd {
+            Cmd::Many(v) => v,
+            c => vec![c],
+        };
+        for cmd in cmds {
+            dispatch(&w, cmd).await;
+        }
+    }
+}
+
+async fn dispatch(w: &Arc<Worker>, cmd: Cmd) {
+    {
         let w = w.clone();
-        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob) {
+        // açık sohbet hemen bildirilir: ardından gelen yükleme okundu işaretini buna göre koyar
+        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::DmFocus(_)) {
             w.handle(cmd).await;
         } else {
             tokio::spawn(async move { w.handle(cmd).await });
@@ -449,6 +473,7 @@ impl Shutdown {
 impl Worker {
     fn new(paths: Paths, net: Net, sink: Sink, updater: Option<Updater>) -> Arc<Self> {
         let radio_cache = paths.data.join("cache").join("radio");
+        let dm = crate::dms::DmClient::new(net.clone(), sink.clone(), paths.data.join("dm-keys.json"));
         Arc::new(Worker {
             paths,
             net,
@@ -467,6 +492,7 @@ impl Worker {
             sources: Mutex::new(Default::default()),
             playing_now: Mutex::new(None),
             presence_wake: tokio::sync::Notify::new(),
+            dm,
             presence_lock: tokio::sync::Mutex::new(()),
             closing: std::sync::atomic::AtomicBool::new(false),
             // testler gerçek İndirilenler'e dokunmaz
@@ -527,7 +553,10 @@ impl Worker {
         let forced_offline = std::env::var_os("VULU_FORCE_OFFLINE").is_some();
         let result = if forced_offline { None } else { Some(self.auth().resume().await) };
         match result {
-            Some(Ok(acc)) => self.logged_in(acc.username).await,
+            Some(Ok(acc)) => {
+                self.logged_in(acc.username.clone()).await;
+                self.dm.resume(&self.auth(), &acc.username).await;
+            }
             Some(Err(e)) if !is_offline_error(&e) => {
                 let msg = match e {
                     vulu_auth::Error::NotLoggedIn => None,
@@ -610,10 +639,30 @@ impl Worker {
     async fn handle(self: Arc<Self>, cmd: Cmd) {
         match cmd {
             Cmd::Login { user, pass } => match self.auth().login(&user, &pass).await {
-                Ok(acc) => self.logged_in(acc.username).await,
+                Ok(acc) => {
+                    self.logged_in(acc.username.clone()).await;
+                    self.dm.login(&self.auth(), &acc.username, &pass).await;
+                }
                 Err(e) => self.send(Update::NeedLogin(Some(auth_error_text(&e)))),
             },
+            Cmd::Many(list) => {
+                for c in list {
+                    Box::pin(self.clone().handle(c)).await;
+                }
+            }
+            Cmd::DmOpen(peer) => self.dm.open(&peer).await,
+            Cmd::DmFocus(peer) => self.dm.focus(peer),
+            Cmd::DmSend { peer, text } => self.dm.send_text(&peer, &text).await,
+            Cmd::DmUnlock { password } => {
+                let Some(user) = self.user.lock().unwrap().clone() else { return };
+                self.dm.unlock(&self.auth(), &user, &password).await;
+            }
+            Cmd::DmRetry => {
+                let Some(user) = self.user.lock().unwrap().clone() else { return };
+                self.dm.resume(&self.auth(), &user).await;
+            }
             Cmd::Logout => {
+                self.dm.stop();
                 self.leave_presence().await;
                 if let Err(e) = self.auth().logout().await {
                     tracing::warn!("çıkış: {e}");
@@ -794,6 +843,14 @@ impl Worker {
             Cmd::LoadProfile => self.load_profile().await,
             Cmd::ChangePassword { current, new } => {
                 let r = self.auth().change_password(&current, &new).await.map(|_| t(Msg::PasswordChanged).to_string());
+                // mesaj anahtarının yedeği yeni şifreyle (eski mesajlar okunur kalır)
+                let user = self.user.lock().unwrap().clone();
+                if r.is_ok()
+                    && let Some(user) = user
+                    && let Err(e) = self.auth().dm_rewrap(&user, &current, &new).await
+                {
+                    tracing::warn!("mesaj anahtarı yeni şifreyle kilitlenemedi: {e}");
+                }
                 self.account_done(r, false).await;
             }
             Cmd::PickSkin { slim } => {

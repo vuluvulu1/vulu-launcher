@@ -37,7 +37,8 @@ export component Modal inherits Rectangle {
         VerticalLayout {
             padding: 20px; padding-top: root.has-cover ? 40px : 16px; spacing: 12px;
             HorizontalLayout {
-                spacing: 8px;
+                // başlık satırı boş yüksekliği paylaşmasın: hepsi gövdeye
+                spacing: 8px; vertical-stretch: 0;
                 VerticalLayout {
                     alignment: center; spacing: 1px;
                     Text { text: root.title; font-family: Theme.serif; font-size: root.has-cover ? 22px : 20px; font-weight: 600; color: Theme.ink-bright; overflow: elide; }

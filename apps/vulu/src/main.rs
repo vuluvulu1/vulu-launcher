@@ -3,6 +3,7 @@
 
 mod art;
 mod community;
+mod dms;
 mod radio;
 mod controller;
 mod discord;
@@ -48,6 +49,7 @@ thread_local! {
     static DEV_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// İkinci kopyadan gelen işi (kısayol) çalışan kopyaya veren işlev.
     static ACTION_SINK: RefCell<Option<ActionSink>> = const { RefCell::new(None) };
+    static DEV_DM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DEV_MODAL: std::cell::Cell<Option<i32>> =
         std::cell::Cell::new(std::env::var("VULU_DEV_MODAL").ok().and_then(|v| v.parse().ok()));
 }
@@ -310,6 +312,11 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 if let (Some(c), Some(tx)) = (deferred, tx.get()) {
                     let _ = tx.send(c);
                 }
+                // mesajlar: açık sohbet ve anahtar durumu işçiye bildirilir
+                let dm = h.borrow_mut().dm_sync();
+                if let (Some(c), Some(tx)) = (dm, tx.get()) {
+                    let _ = tx.send(c);
+                }
                 // kısayoldan gelen iş: giriş yapılıp liste gelince
                 let action = h.borrow_mut().take_action();
                 if let (Some(c), Some(tx)) = (action, tx.get()) {
@@ -321,6 +328,14 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                     && let Some(ui) = w.upgrade()
                 {
                     ui.invoke_open_modal(m);
+                }
+                // Geliştirme: VULU_DEV_DM=<1 sohbet|2 not ve rozet|3 şifre> → örnek mesaj görünümü (görsel denetim)
+                if cfg!(debug_assertions)
+                    && !h.borrow().instances.is_empty()
+                    && let Some(k) = std::env::var("VULU_DEV_DM").ok().and_then(|v| v.parse().ok())
+                    && !DEV_DM.with(|c| c.replace(true))
+                {
+                    dms::dev_demo(&mut h.borrow_mut(), k);
                 }
                 // Geliştirme: VULU_DEV_CLOSE=1 → liste gelince bir kez kapatma isteği (tepsi denemesi)
                 // (VULU_DEV_CLOSE_EMPTY=1: paketsiz kurulumda da; güncelleme denemesinde çıkış yolunu sınamak için)
@@ -374,6 +389,9 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             HOME.with(|h| {
                 let cmd = f(&mut h.borrow_mut());
                 if let Some(c) = cmd {
+                    let _ = tx.send(c);
+                }
+                if let Some(c) = h.borrow_mut().dm_sync() {
                     let _ = tx.send(c);
                 }
                 if let Some(ui) = weak.upgrade() {
@@ -766,6 +784,34 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         let act = act.clone();
         ui.on_chat_older(move || act(&|h| h.on_chat_older()));
     }
+    // direkt mesajlar
+    {
+        let act = act.clone();
+        ui.on_dm_open(move |n| act(&|h| h.on_dm_open(&n)));
+    }
+    {
+        let act = act.clone();
+        ui.on_dm_back(move || act(&|h| h.on_dm_back()));
+    }
+    {
+        let act = act.clone();
+        ui.on_dm_send(move |t| act(&|h| h.on_dm_send(&t)));
+    }
+    {
+        let act = act.clone();
+        let weak = ui.as_weak();
+        ui.on_dm_unlock(move |p| {
+            // şifre arayüzde kalmaz
+            if let Some(ui) = weak.upgrade() {
+                ui.set_dm_pass("".into());
+            }
+            act(&|h| h.on_dm_unlock(&p));
+        });
+    }
+    {
+        let act = act.clone();
+        ui.on_dm_toast_clicked(move || act(&|h| h.on_dm_toast()));
+    }
     // Açık katmanın yoklaması (kim oynuyor 45 sn, sohbet 3 sn)
     let poll = slint::Timer::default();
     {
@@ -774,6 +820,13 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             // katman kapalıyken arayüz boşuna yeniden çizilmez
             if HOME.with(|h| matches!(h.borrow().modal, Modal::Community | Modal::Servers)) {
                 act(&|h| h.on_tick());
+            }
+            // yeni mesaj notu birkaç saniye sonra kaybolur
+            if HOME.with(|h| h.borrow().dm.toast.is_some()) {
+                act(&|h| {
+                    h.on_dm_clock();
+                    None
+                });
             }
             // elle indirilecek dosyalar açıkken İndirilenler taranır
             if HOME.with(|h| h.borrow().modal == Modal::Manual) {

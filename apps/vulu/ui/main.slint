@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { Icon } from "icons.slint";
 import { LoginCard } from "login.slint";
 import { HomeScreen, InstanceRow } from "home.slint";
 import { Modal } from "modal.slint";
@@ -15,11 +16,11 @@ import { AnnounceBody } from "announce.slint";
 import { ConsoleBody } from "console.slint";
 import { CareBody, CareRow } from "care.slint";
 import { UpdateBanner } from "update_banner.slint";
-import { CommunityBody, ServersBody, CommunityView, ServersView, PersonRow, ServerRow, ChatRow } from "community.slint";
+import { CommunityBody, ServersBody, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow } from "community.slint";
 import { RadioBody, RadioView, RadioRow } from "radio.slint";
 import { SetupWindow } from "setup.slint";
 import { UninstallWindow } from "uninstall.slint";
-export { Theme, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, RadioView, RadioRow }
+export { Theme, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -184,6 +185,18 @@ export component MainWindow inherits Window {
     callback servers-refresh();
     callback chat-send(string);
     callback chat-older();
+    // direkt mesajlar
+    in property <DmView> dm;
+    in-out property <string> dm-draft;
+    in-out property <string> dm-pass;
+    in property <int> dm-unread;
+    in property <string> dm-toast-from;
+    in property <string> dm-toast-text;
+    callback dm-open(string);
+    callback dm-back();
+    callback dm-send(string);
+    callback dm-unlock(string);
+    callback dm-toast-clicked();
     // duyuru, konsol
     in property <string> ann-text;
     in property <string> ann-author;
@@ -257,10 +270,34 @@ export component MainWindow inherits Window {
         play => { root.play(); }
         select(i) => { root.select(i); }
         open-modal(m) => { root.open-modal(m); }
-        radio-now: root.radio-now; radio-playing: root.radio-playing; volume: root.radio-level;
+        radio-now: root.radio-now; radio-playing: root.radio-playing; volume: root.radio-level; dm-unread: root.dm-unread;
         radio-toggle => { root.radio-toggle(); }
         set-volume(x) => { root.radio-volume(x); }
         skin: root.skin; has-skin: root.has-skin;
+    }
+
+    // yeni mesaj notu: sağ altta, radyo şeridinin üstünde; tıklayınca sohbet açılır, birkaç saniyede kaybolur
+    if root.screen == 2 && root.dm-toast-from != "" && root.modal != 13: Rectangle {
+        width: 300px; height: tl.preferred-height;
+        x: root.width - self.width - 14px; y: root.height - 50px - self.height - 12px;
+        border-radius: 8px; background: #1d150df2;
+        border-width: 1px; border-color: tt.has-hover ? Theme.accent-edge : Theme.accent.with-alpha(0.8);
+        drop-shadow-blur: 18px; drop-shadow-color: #00000090; drop-shadow-offset-y: 4px;
+        accessible-role: button;
+        accessible-label: @tr("Yeni mesaj: {}", root.dm-toast-from);
+        accessible-description: root.dm-toast-text;
+        accessible-action-default => { root.dm-toast-clicked(); }
+        Rectangle { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; border-radius: 5px; border-width: 1px; border-color: Theme.accent.with-alpha(0.25); }
+        tl := HorizontalLayout {
+            padding: 11px; spacing: 10px;
+            Icon { y: 2px; name: "chat"; tint: #e8b878; size: 16px; }
+            VerticalLayout {
+                spacing: 2px;
+                Text { text: root.dm-toast-from; color: #e8b878; font-size: 12px; font-weight: 700; overflow: elide; }
+                Text { text: root.dm-toast-text; color: Theme.ink; font-size: 12px; overflow: elide; }
+            }
+        }
+        tt := TouchArea { clicked => { root.dm-toast-clicked(); } mouse-cursor: pointer; }
     }
 
     if root.screen == 2 && root.banner-kind != 0: UpdateBanner {
@@ -434,9 +471,13 @@ export component MainWindow inherits Window {
         } }
     Modal { open: root.modal == 13; title: @tr("Topluluk"); card-width: 660px; card-height: 470px; close => { root.close-modal(); }
         CommunityBody {
-            v: root.community;
+            v: root.community; dm: root.dm; dm-draft <=> root.dm-draft; dm-pass <=> root.dm-pass;
             set-tab(i) => { root.community-tab(i); }
             open-url(u) => { root.open-url(u); }
+            dm-open(n) => { root.dm-open(n); }
+            dm-back => { root.dm-back(); }
+            dm-send(t) => { root.dm-send(t); }
+            dm-unlock(p) => { root.dm-unlock(p); }
         } }
     Modal { open: root.modal == 15; title: @tr("Radyo"); card-width: 700px; card-height: 500px; close => { root.close-modal(); }
         RadioBody {

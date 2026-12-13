@@ -438,6 +438,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
         }
     });
     crate::community::render(ui, h);
+    crate::dms::render(ui, h);
     crate::radio::render(ui, h);
     let (share_state, share_text) = match &h.log_share {
         crate::state::LogShare::Idle => (0, String::new()),
@@ -528,6 +529,20 @@ mod tests {
         el(&ui, "Username");
         slint::select_bundled_translation("").unwrap();
         el(&ui, "Giriş");
+    }
+
+    /// Sohbet açıkken yazı alanı kartın dibinde durur (mesaj alanı boş yüksekliği alır).
+    #[test]
+    fn dm_input_sits_at_the_bottom_of_the_card() {
+        let ui = window();
+        ui.set_screen(2);
+        ui.set_modal(13);
+        let rows: Vec<crate::DmRow> = (0..3).map(|i| crate::DmRow { mine: i % 2 == 0, text: format!("mesaj {i}").into(), time: "20:41".into(), read: true }).collect();
+        ui.set_dm(crate::DmView { open: true, peer: "ali".into(), can_send: true, rows: slint::ModelRc::from(std::rc::Rc::new(slint::VecModel::from(rows))), ..Default::default() });
+        let field = el(&ui, "Mesaj yaz…");
+        let (y, h) = (field.absolute_position().y, field.size().height);
+        // kart 470 px, pencerede ortalı: alt kenarı ~505; alan altta (iç boşluk 20 px)
+        assert!(y + h > 470.0, "yazı alanı yukarıda kaldı: y={y}");
     }
 
     #[test]

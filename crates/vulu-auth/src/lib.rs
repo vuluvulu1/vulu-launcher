@@ -8,6 +8,7 @@ mod profile;
 mod session;
 mod store;
 pub mod community;
+pub mod dm;
 
 pub use profile::{Announcement, Me, announcement, check_skin, me, reset_skin, set_skin_model, skin_png, upload_skin};
 pub use session::{GameSession, SkinState, agent_args, game_session};
@@ -200,6 +201,8 @@ impl<S: SecretStore> Auth<S> {
     }
 
     fn forget(&self, username: &str) -> Result<()> {
+        // mesaj anahtarı da gider (bir sonraki girişte yedeği şifreyle açılır)
+        self.store.delete(&dm::store_key(username))?;
         self.store.delete(&user_key(username))?;
         if username != CURRENT {
             self.store.delete(username)?;

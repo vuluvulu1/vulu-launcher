@@ -589,6 +589,7 @@ pub enum Update {
     CfContentResults { key: CfContentKey, result: Result<(Vec<CfRow>, u32), String> },
     /// Topluluk / sunucular / sohbet cevapları.
     Community(crate::community::CommunityUpdate),
+    Dm(crate::dms::DmUpdate),
     /// Günlük paylaşımı: bağlantı ya da hata metni.
     LogShared(Result<String, String>),
     /// Bildirim şeridinde gösterilecek metin.
@@ -682,6 +683,7 @@ pub struct Home {
     /// Son dosya doğrulamanın sonucu: (başarılı mı, özet).
     pub verify_msg: Option<(bool, String)>,
     pub community: crate::community::CommunityState,
+    pub dm: crate::dms::DmState,
     pub radio: crate::radio::RadioState,
     /// Katıl'dan gelen oyna akışı: oyun açılınca bağlanılacak sunucu (güncelleme sorusu arada kalabilir).
     pub join_server: Option<String>,
@@ -755,6 +757,7 @@ impl Default for Home {
             care: CareState::default(),
             verify_msg: None,
             community: Default::default(),
+            dm: Default::default(),
             radio: Default::default(),
             join_server: None,
             log_share: LogShare::Idle,
@@ -1676,6 +1679,7 @@ impl Home {
         match u {
             Update::Art { .. } | Update::Icons(_) => {}
             Update::Community(c) => self.apply_community(c),
+            Update::Dm(d) => self.apply_dm(d),
             Update::Radio(r) => {
                 if let Some(c) = self.apply_radio(r) {
                     self.radio.followup = Some(c);
@@ -1725,6 +1729,7 @@ impl Home {
             Update::Updated(v) => self.notice = Some(t(Msg::UpdatedNotice).replace("{}", &v)),
             Update::NeedLogin(err) => {
                 self.community = Default::default();
+                self.reset_dm();
                 // radyo yalnız ana ekranda yönetilir: girişe dönünce susar
                 if self.radio.playing || self.radio.starting {
                     self.radio.followup = self.radio_stop();
@@ -1739,6 +1744,7 @@ impl Home {
             Update::LoggedIn { user, online, can_offline } => {
                 if self.account.as_deref() != Some(user.as_str()) {
                     self.community = Default::default();
+                    self.reset_dm();
                 }
                 self.screen = Screen::Home;
                 self.account = Some(user);

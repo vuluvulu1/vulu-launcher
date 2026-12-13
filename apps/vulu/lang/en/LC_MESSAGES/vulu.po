@@ -597,3 +597,33 @@ msgstr "Backup folder"
 
 msgid "Yeni sürüm var"
 msgstr "New version available"
+
+msgid "Açılıyor…"
+msgstr "Unlocking…"
+
+msgid "Henüz mesaj yok. İlk mesajı sen yaz."
+msgstr "No messages yet. Write the first one."
+
+msgid "Mesaj yaz…"
+msgstr "Write a message…"
+
+msgid "Mesajları aç"
+msgstr "Unlock messages"
+
+msgid "Mesajların bu cihazda kilitli. Açmak için vulu şifreni bir kez gir; sonra sormaz."
+msgstr "Your messages are locked on this device. Enter your vulu password once to unlock them; it won't ask again."
+
+msgid "Sen"
+msgstr "You"
+
+msgid "Yeni mesaj: {}"
+msgstr "New message: {}"
+
+msgid "okundu"
+msgstr "read"
+
+msgid "uçtan uca şifreli"
+msgstr "end-to-end encrypted"
+
+msgid "{} okunmamış mesaj"
+msgstr "Unread messages: {}"
