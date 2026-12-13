@@ -13,8 +13,8 @@ Eski C# sürümü ayrı repoda kalır.
 | `crates/vulu-core` | Ayarlar, yollar, instance deposu, vulu Packs, API istemcisi |
 | `crates/vulu-update` | İmzalı manifest, range-zip, dosya değiştirme |
 | `apps/vulu` | Masaüstü uygulaması (Slint), tek ikili dosya |
-| `apps/vulu-cli` | Başlıksız araç (launch / verify / publish) |
-| `apps/vulu-admin` | *(F7'de eklenecek)* süssüz admin uygulaması: paket güncelleme ve yayınlama |
+| `apps/vulu-cli` | Başlıksız araç (launch / verify / pack publish) |
+| `apps/vulu-admin` | vulu Admin: paket güncelleme ve yayınlama (yalnız admin, oyunculara dağıtılmaz) |
 | `tools/vulu-sign` | Sürüm imzalayıcı — mevcut anahtarı kullanır, **asla yeni anahtar üretmez** |
 
 ## Aşamalar
@@ -23,14 +23,15 @@ F0 hazırlık · F1 başlatma motoru · F2 çekirdek servisler · F3 arayüz MVP
 F5 CurseForge ve mod araçları · F6 topluluk ve küçükler · F7 vulu Admin · F8 beta ve geçiş ·
 **F9 arayüz çalışmaları** (UI/UX son hâline getirilir). Repo bütün aşamalar bitince GitHub'a gönderilir.
 
-**Durum (2026-12-13):** F0–F6 tamam (ölçüm ve notlar: `docs/olcumler/f*.md`). Sıradaki: F7.
+**Durum (2026-12-13):** F0–F7 tamam (ölçüm ve notlar: `docs/olcumler/f*.md`). Sıradaki: F8.
 
 ## Derleme
 
 ```bash
 cargo test --workspace
 cargo run -p vulu                       # Linux
-tools/build-windows.sh                  # Windows (cargo-xwin, x86_64-pc-windows-msvc)
+cargo run -p vulu-admin                 # vulu Admin (Linux)
+tools/build-windows.sh                  # Windows: vulu, vulu-cli, vulu-admin (cargo-xwin, x86_64-pc-windows-msvc)
 ```
 
 Fedora'da gerekenler: `clang lld llvm fontconfig-devel freetype-devel libxkbcommon-devel wayland-devel libX11-devel libxcb-devel mesa-libGL-devel mesa-libEGL-devel`, ayrıca `cargo install cargo-xwin`.
