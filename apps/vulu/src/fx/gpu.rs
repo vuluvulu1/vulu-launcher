@@ -168,6 +168,11 @@ pub fn warm() -> Result<Rc<Gpu>, FxError> {
     install(result)
 }
 
+/// Tekil kurulu mu (bekletmeden). `overlay::start` buna bakar; kurulu değilse engelleyici `warm()` yoluna girilmez.
+pub fn installed() -> bool {
+    available() && SLOT.with(|s| s.borrow().is_some())
+}
+
 /// Bütün `Gpu`yu bir işçi iş parçacığında kurar, sonra arayüz iş parçacığındaki tekile koyar.
 /// Zaten hazırsa ya da kuruluyorsa bir şey yapmaz. Slint olay döngüsü gerektirir (testlerde çağrılmaz).
 pub fn warm_in_background() {

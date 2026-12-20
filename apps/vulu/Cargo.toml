@@ -23,7 +23,7 @@ p256.workspace = true
 anyhow.workspace = true
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "unstable-winit-030"] }
 tokio.workspace = true
 png = "0.18"
 # paket görsellerini küçültmek için (Slint zaten aynı sürümü png+jpeg ile derliyor)
@@ -65,4 +65,4 @@ wgpu = { version = "=30.0.2", default-features = false, features = ["wgsl", "vul
 # paket geçişi efekti (fx::gpu): DX12
 wgpu = { version = "=30.0.2", default-features = false, features = ["wgsl", "dx12"] }
 tray-icon = "0.28"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

@@ -4,6 +4,9 @@ pub mod decide;
 pub mod emboss;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod gpu;
+#[cfg(any(windows, target_os = "linux"))]
+pub mod overlay;
+pub mod sys;
 
 /// Koridor shader'ı (WGSL). Bağlamalar `koridor.wgsl` başındaki açıklamada.
 pub const KORIDOR_WGSL: &str = include_str!("koridor.wgsl");

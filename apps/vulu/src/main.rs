@@ -155,6 +155,18 @@ pub fn app_paths() -> Option<Paths> {
     Paths::app(dev)
 }
 
+/// Slint'in winit arka ucunu, ilk pencereden önce, efekt penceresinin işleyicisiyle kurar (tasarım §3).
+/// Çizici seçilmez: varsayılan yazılım çizicisi, `gpu` özelliğinde femtovg (ve `SLINT_BACKEND` ile verilen) aynen kalır.
+fn select_backend() {
+    let selector = slint::BackendSelector::new().backend_name("winit".into());
+    #[cfg(any(windows, target_os = "linux"))]
+    let selector = selector.with_winit_custom_application_handler(fx::overlay::Handler::default());
+    if let Err(e) = selector.select() {
+        // efekt penceresi olmadan sürer (efekt hiç başlamaz, sade geçiş)
+        tracing::warn!("Slint arka ucu kurulamadı: {e}");
+    }
+}
+
 fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     let started = Instant::now();
     let paths = app_paths().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
@@ -193,6 +205,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
 
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
 
+    select_backend();
     // Açılış penceresi önce: imza yazılırken çekirdek hazırlanır
     let splash = SplashWindow::new()?;
     if cfg!(windows) {
