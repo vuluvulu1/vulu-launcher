@@ -6779,6 +6779,7 @@ dependencies = [
  "i-slint-backend-testing",
  "image",
  "ksni",
+ "naga",
  "p256",
  "png",
  "rand_core",

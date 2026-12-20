@@ -47,6 +47,7 @@ sha1.workspace = true
 hex.workspace = true
 sha2.workspace = true
 rand_core = { version = "0.6", features = ["getrandom"] }
+naga = { version = "=30.0.2", default-features = false, features = ["wgsl-in"] }
 
 [build-dependencies]
 slint-build = "1.19"
