@@ -7,6 +7,7 @@ mod dms;
 mod radio;
 mod controller;
 mod discord;
+mod fx;
 mod logging;
 mod messages;
 mod modes;

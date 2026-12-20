@@ -43,6 +43,9 @@ pub struct Settings {
     /// Radyo ses düzeyi 0–100 (varsayılan 40). C# adı.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music_volume: Option<i64>,
+    /// Paket geçiş efekti (varsayılan açık).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_fx: Option<bool>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -77,6 +80,10 @@ impl Settings {
 
     pub fn discord_enabled(&self) -> bool {
         self.discord_presence.unwrap_or(true)
+    }
+
+    pub fn pack_fx_enabled(&self) -> bool {
+        self.pack_fx.unwrap_or(true)
     }
 
     pub fn music_volume(&self) -> u8 {
@@ -169,6 +176,15 @@ mod tests {
         assert_eq!(odd.presence_mode(), "full");
         let v: Settings = serde_json::from_str(r#"{"musicVolume":140}"#).unwrap();
         assert_eq!((v.music_volume(), d.music_volume()), (100, 40));
+    }
+
+    #[test]
+    fn pack_fx_defaults_on() {
+        assert!(Settings::default().pack_fx_enabled());
+        let off: Settings = serde_json::from_str(r#"{"packFx":false}"#).unwrap();
+        assert!(!off.pack_fx_enabled());
+        let raw = serde_json::to_value(Settings::default()).unwrap();
+        assert!(raw.get("packFx").is_none() && raw.get("pack_fx").is_none(), "{raw}");
     }
 
     #[test]
