@@ -37,6 +37,8 @@ export component MainWindow inherits Window {
     in property <bool> login-busy;
     in property <[InstanceRow]> instances;
     in-out property <int> selected;
+    /// sade paket geçişi sayacı; Rust artırınca sahne 300ms ile belirir
+    in-out property <int> scene-tick;
     in property <string> account;
     in property <bool> online: true;
     in property <bool> has-unseen;
@@ -261,6 +263,7 @@ export component MainWindow inherits Window {
         register => { root.register(); }
     }
     home := HomeScreen {
+        scene-tick: root.scene-tick;
         y: root.screen == 2 && root.entered ? 0 : 24px;
         opacity: root.screen == 2 && root.entered ? 1 : 0;
         visible: self.opacity > 0.01;

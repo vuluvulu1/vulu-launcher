@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Icon, IconButton, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, InnerFrame, Diamond } from "widgets.slint";
+import { Icon, IconButton, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot } from "widgets.slint";
 
 export struct InstanceRow {
     name: string,
@@ -19,51 +19,45 @@ export struct InstanceRow {
 /// Paketin simgesi; yoksa baş harfi.
 export component PackIcon inherits Rectangle {
     in property <InstanceRow> item;
-    width: 40px; height: 40px;
-    border-radius: 8px;
+    width: 36px; height: 36px;
+    border-radius: 6px;
     clip: true;
-    background: Theme.accent-soft;
-    border-width: root.item.has-icon ? 0px : 1px; border-color: Theme.accent.with-alpha(0.35);
+    background: Theme.card;
+    border-width: root.item.has-icon ? 0px : 1px; border-color: Theme.rule;
     if root.item.has-icon: Image { width: parent.width; height: parent.height; source: root.item.icon; image-fit: ImageFit.cover; accessible-role: none; }
-    if !root.item.has-icon: Text { text: root.item.initial; font-family: Theme.serif; font-size: root.height * 0.5; font-weight: 600; color: Theme.accent-edge; accessible-role: none; }
+    if !root.item.has-icon: Text { text: root.item.initial; font-size: root.height * 0.42; font-weight: 600; color: Theme.ink-soft; accessible-role: none; }
 }
 
-/// Sol sütundaki paket kartı.
+/// Sol sütundaki paket satırı.
 component PackCard inherits Rectangle {
     in property <InstanceRow> item;
     in property <bool> current;
     callback clicked();
-    height: 58px;
-    border-radius: 10px;
-    clip: true;
-    background: root.current ? Theme.card : touch.has-hover ? #1c1713 : transparent;
-    border-width: 1px;
-    border-color: root.current ? Theme.accent.with-alpha(0.85) : touch.has-hover ? Theme.line : transparent;
-    animate background, border-color { duration: Theme.quick; }
+    height: 52px;
+    border-radius: Theme.radius;
+    background: root.current ? Theme.card : touch.has-hover ? #181818 : transparent;
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.item.name;
     accessible-item-selected: root.current;
     accessible-action-default => { root.clicked(); }
+    // seçili satır: solda ince turuncu çizgi
+    if root.current: Rectangle { x: 0; y: 14px; width: 2px; height: parent.height - 28px; border-radius: 1px; background: Theme.accent; }
     HorizontalLayout {
         padding-left: 9px; padding-right: 10px; spacing: 10px;
         PackIcon { item: root.item; y: (parent.height - self.height) / 2; }
         VerticalLayout {
             alignment: center; spacing: 2px;
-            Text { text: root.item.name; color: root.current ? Theme.ink-bright : Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
+            Text { text: root.item.name; color: root.current ? Theme.ink-bright : Theme.ink; font-size: 13px; font-weight: root.current ? 600 : 400; overflow: elide; }
             Text { text: root.item.meta; color: Theme.muted; font-size: 11px; overflow: elide; }
         }
-        if root.item.update: Diamond {
-            y: (parent.height - self.height) / 2; size: 9px; ring: transparent;
-        }
+        if root.item.update: Dot { y: (parent.height - self.height) / 2; }
     }
-    // seçili kart: OYNA gibi çift çerçeve
-    if root.current: InnerFrame { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; radius: 7px; tint: Theme.accent.with-alpha(0.28); }
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
-/// Oyna düğmesi, "ex libris" plakası: çift çerçeveli koyu plaka, italik serif yazı, iki yanda süs çizgisi, üstte ve
-/// altta küçük elmas. Dolgu kehribar değil; çerçeve ve yazı ışır, üstüne gelince plaka içten ısınır. İş sürerken iç
-/// çerçeve soldan sağa mürekkeple dolar. kind: 0 oyna, 1 hazırlanıyor, 2 oyunda, 3 hata, 4 çevrimdışı kapalı.
+/// Oyna düğmesi: dolu turuncu, sade. İş sürerken düğme koyulaşır, altında ilerleme çizgisi dolar.
+/// kind: 0 oyna, 1 hazırlanıyor, 2 oyunda, 3 hata, 4 çevrimdışı kapalı.
 export component PlayButton inherits Rectangle {
     in property <int> kind;
     in property <string> text;
@@ -71,74 +65,38 @@ export component PlayButton inherits Rectangle {
     callback clicked();
     property <bool> active: root.kind == 0 || root.kind == 3;
     property <bool> hot: root.active && touch.has-hover;
-    property <color> edge: root.kind == 3 ? Theme.danger-soft : root.active || root.kind == 1 ? Theme.accent : Theme.faint;
-    width: 292px; height: 76px;
-    // dış halka: ince koyu kehribar çizgi, plakayla arasında boşluk
-    border-radius: 9px;
-    border-width: 1px; border-color: root.edge.with-alpha(root.active ? 0.55 : 0.3);
-    drop-shadow-blur: root.active ? (root.hot ? 34px : 24px) : 0px;
-    drop-shadow-offset-y: 10px;
-    drop-shadow-color: root.edge.with-alpha(root.hot ? 0.42 : 0.28);
-    animate drop-shadow-blur, drop-shadow-color { duration: Theme.slow; }
+    width: 240px; height: 54px;
+    border-radius: Theme.radius-lg;
+    clip: true;
+    background: root.kind == 0 ? (touch.pressed ? Theme.accent-lo : root.hot ? Theme.accent-hi : Theme.accent)
+        : root.kind == 3 ? (root.hot ? Theme.card.brighter(10%) : Theme.card)
+        : Theme.card;
+    border-width: root.kind == 3 ? 1px : 0px; border-color: Theme.danger.with-alpha(0.7);
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: @tr("Oyna");
     // düğmenin o anki hali (Tekrar dene, Oyunda, Hazırlanıyor)
     accessible-description: root.kind == 0 ? "" : label.text;
     accessible-enabled: root.active;
     accessible-action-default => { if (root.active) { root.clicked(); } }
-
-    plate := Rectangle {
-        x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px;
-        border-radius: 6px;
-        border-width: 1px; border-color: root.edge.with-alpha(root.active ? (root.hot ? 1 : 0.85) : 0.5);
-        background: touch.pressed && root.active ? @linear-gradient(180deg, #1d150d 0%, #2a1e12 100%)
-            : root.hot ? @linear-gradient(180deg, #3d2a16 0%, #261a0f 100%)
-            : @linear-gradient(180deg, #2a1e12 0%, #1b140d 100%);
-        animate background { duration: Theme.quick; }
-        clip: true;
-        // iş sürerken mürekkep dolgusu (oranı belirsizse kayan parça)
-        if root.kind == 1: Rectangle {
-            property <float> t: Math.mod(animation-tick() / 1600ms, 1);
-            x: root.progress >= 0 ? 0px : (parent.width + self.width) * self.t - self.width;
-            width: root.progress >= 0 ? parent.width * root.progress : parent.width * 0.35;
-            background: @linear-gradient(90deg, #c08a4a10 0%, #c08a4a55 100%);
-            animate width { duration: 200ms; }
-        }
-        // iç ince çerçeve
-        Rectangle {
-            x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
-            border-radius: 3px; border-width: 1px; border-color: root.edge.with-alpha(0.3);
-        }
-        HorizontalLayout {
-            alignment: center; spacing: 14px;
-            if root.kind == 0: Rectangle {
-                width: 34px; height: 1px; y: (parent.height - 1px) / 2;
-                background: @linear-gradient(90deg, #c08a4a00 0%, root.edge 100%);
-            }
-            label := Text {
-                text: root.kind == 0 || root.kind == 4 ? @tr("Oyna") : root.kind == 1 ? @tr("Hazırlanıyor") : root.text;
-                font-family: Theme.serif; font-italic: true; font-weight: 600;
-                font-size: root.kind == 0 ? 30px : 20px;
-                letter-spacing: 0.5px;
-                vertical-alignment: center;
-                color: root.kind == 3 ? Theme.danger-soft
-                    : root.kind == 2 || root.kind == 4 ? Theme.muted
-                    : root.hot ? #f3c98c : #e8b878;
-                animate color { duration: Theme.quick; }
-            }
-            if root.kind == 0: Rectangle {
-                width: 34px; height: 1px; y: (parent.height - 1px) / 2;
-                background: @linear-gradient(90deg, root.edge 0%, #c08a4a00 100%);
-            }
-        }
+    // iş sürerken ilerleme çizgisi (oranı belirsizse kayan parça)
+    if root.kind == 1: Rectangle {
+        property <float> t: Math.mod(animation-tick() / 1600ms, 1);
+        y: parent.height - 3px; height: 3px;
+        x: root.progress >= 0 ? 0px : (parent.width + self.width) * self.t - self.width;
+        width: root.progress >= 0 ? parent.width * root.progress : parent.width * 0.35;
+        background: Theme.accent;
+        animate width { duration: 200ms; }
     }
-    // üst ve alt elmas (koyu halkalı)
-    for top in [true, false]: Path {
-        x: (parent.width - 11px) / 2; y: top ? 0.5px : parent.height - 11.5px; width: 11px; height: 11px;
-        viewbox-width: 11; viewbox-height: 11;
-        commands: "M5.5 0L11 5.5L5.5 11L0 5.5z";
-        fill: root.edge.with-alpha(root.active || root.kind == 1 ? 1 : 0.5);
-        stroke: #17130f; stroke-width: 2px;
+    label := Text {
+        text: root.kind == 0 || root.kind == 4 ? @tr("Oyna") : root.kind == 1 ? @tr("Hazırlanıyor") : root.text;
+        font-weight: 700;
+        font-size: root.kind == 0 ? 17px : 14px;
+        letter-spacing: root.kind == 0 ? 0.5px : 0px;
+        color: root.kind == 0 ? Theme.accent-ink
+            : root.kind == 3 ? Theme.danger-soft
+            : root.kind == 1 ? Theme.ink
+            : Theme.muted;
     }
     touch := TouchArea { enabled: root.active; clicked => { root.clicked(); } mouse-cursor: root.active ? pointer : default; }
 }
@@ -164,6 +122,29 @@ export component HomeScreen inherits Rectangle {
     in property <float> volume;
     callback radio-toggle();
     callback set-volume(float);
+    /// sade paket geçişi: Rust her istediğinde bir artırır
+    in property <int> scene-tick;
+    // sahne içeriği girişi (0 → 1); hep 0'a atlar, geri solmaz
+    property <float> enter: 1;
+    // true iken enter animasyonsuz atlar
+    property <bool> snap: false;
+    animate enter { duration: root.snap ? 0ms : 300ms; easing: ease-out; }
+    changed scene-tick => {
+        // önce animasyonsuz 0'a atla; zamanlayıcı bir sonraki turda 300ms ile 1'e götürür
+        root.snap = true;
+        root.enter = 0;
+        enter-timer.running = true;
+    }
+    // tek atımlık: sürekli çalışmaz, boştayken yeniden çizim yok
+    enter-timer := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => {
+            enter-timer.running = false;
+            root.snap = false;
+            root.enter = 1;
+        }
+    }
     property <int> count: root.instances.length;
     property <InstanceRow> cur: root.count > 0 ? root.instances[root.selected] : { name: "", meta: "", update: false };
     property <length> side-w: 220px;
@@ -175,29 +156,27 @@ export component HomeScreen inherits Rectangle {
         x: 0; y: 0; width: root.side-w; height: root.height;
         background: Theme.side;
         Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
-        Text { x: 16px; y: 12px; height: 30px; text: "vulu"; font-family: Theme.serif; font-size: 22px; font-weight: 600; color: Theme.ink-bright; vertical-alignment: center; }
-        Heading { x: 16px; y: 48px; width: parent.width - 32px; text: @tr("PAKETLER"); }
+        Text { x: 18px; y: 12px; height: 30px; text: "vulu"; font-family: Theme.serif; font-size: 21px; font-weight: 600; color: Theme.ink-bright; vertical-alignment: center; }
+        Heading { x: 18px; y: 50px; height: 14px; text: @tr("PAKETLER"); }
         Flickable {
-            x: 10px; y: 70px; width: parent.width - 20px; height: parent.height - self.y - 58px;
+            x: 10px; y: 72px; width: parent.width - 20px; height: parent.height - self.y - 58px;
             content-height: list.preferred-height;
             list := VerticalLayout {
-                spacing: 6px;
+                spacing: 2px;
                 for r[i] in root.instances: PackCard {
                     item: r; current: i == root.selected;
                     clicked => { root.select(i); }
                 }
                 add := Rectangle {
-                    height: 36px; border-radius: 10px;
-                    border-width: 1px; border-color: at.has-hover ? Theme.accent.with-alpha(0.55) : Theme.rule;
+                    height: 36px; border-radius: Theme.radius;
                     background: at.has-hover ? Theme.card : transparent;
-                    animate background, border-color { duration: Theme.quick; }
-                    InnerFrame { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; radius: 7px; tint: at.has-hover ? Theme.accent.with-alpha(0.22) : Theme.line.with-alpha(0.7); }
+                    animate background { duration: Theme.quick; }
                     accessible-role: button; accessible-label: @tr("Paket ekle");
                     accessible-action-default => { root.open-modal(1); }
                     HorizontalLayout {
-                        alignment: center; spacing: 6px;
+                        padding-left: 12px; spacing: 8px;
                         Icon { name: "plus"; tint: Theme.muted; size: 14px; y: (parent.height - self.height) / 2; }
-                        Text { text: @tr("Paket ekle"); color: Theme.ink-soft; font-size: 12px; vertical-alignment: center; }
+                        Text { text: @tr("Paket ekle"); color: at.has-hover ? Theme.ink : Theme.muted; font-size: 12.5px; vertical-alignment: center; }
                     }
                     at := TouchArea { clicked => { root.open-modal(1); } mouse-cursor: pointer; }
                 }
@@ -236,20 +215,67 @@ export component HomeScreen inherits Rectangle {
     stage := Rectangle {
         x: root.side-w; y: 0; width: root.width - root.side-w; height: root.height;
         clip: true;
-        // kapak yoksa: ortada loş bir lamba ışığı
-        Rectangle { background: @radial-gradient(circle, #4a311c 0%, #2a1d13 35%, Theme.paper 75%); }
-        // logolu paketlerin kapağında ad zaten yazılıdır: o zaman sahne loş ışıkla kalır, logo öne çıkar
+        // paketin kendine ait içerik (kapak, logo, ad, oyna): geçişte yalnız bu belirir
+        pack := Rectangle {
+            width: parent.width; height: parent.height;
+            opacity: root.enter;
+        // logolu paketlerin kapağında ad zaten yazılıdır: o zaman sahne düz kalır, logo öne çıkar
         if root.cur.has-cover && !root.cur.has-logo: Image {
             width: parent.width; height: parent.height; source: root.cur.cover; image-fit: ImageFit.cover; accessible-role: none;
-            opacity: 0.6;
+            opacity: 0.35;
         }
-        Rectangle {
-            background: @linear-gradient(180deg, #17130f99 0%, #17130f00 28%, #17130f00 52%, #17130ff2 92%);
+            if root.count > 0: VerticalLayout {
+                x: 20px; width: parent.width - 40px; y: 56px + (1 - root.enter) * 8px; height: parent.height - 56px - root.bar-h - 8px;
+                alignment: center; spacing: 0px;
+                // logo ya da ad
+                if root.cur.has-logo: HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        source: root.cur.logo; height: 96px; width: min(440px, self.height * root.cur.logo.width / max(1, root.cur.logo.height));
+                        image-fit: ImageFit.contain; accessible-role: image; accessible-label: root.cur.name;
+                    }
+                }
+                // uzun adlar küçülür ve en çok iki satıra kırılır
+                if !root.cur.has-logo: Text {
+                    text: root.cur.name; font-size: root.cur.name.character-count > 18 ? 26px : 34px; font-weight: 700; color: Theme.ink-bright;
+                    horizontal-alignment: center; wrap: word-wrap; overflow: elide;
+                    max-height: root.cur.name.character-count > 18 ? 72px : 48px;
+                }
+                Rectangle { height: 8px; }
+                HorizontalLayout {
+                    alignment: center; spacing: 8px; height: 20px;
+                    Text { text: root.cur.meta; color: Theme.ink-soft; font-size: 12.5px; vertical-alignment: center; }
+                    if root.cur.update: Rectangle {
+                        width: upd.preferred-width + 16px; height: 20px; border-radius: 4px; background: Theme.accent-soft;
+                        upd := Text { text: @tr("Güncelleme var"); color: Theme.accent-edge; font-size: 11px; }
+                    }
+                }
+                Rectangle { height: 28px; }
+                // sabit yükseklik: düğme çubuğa dönüşürken yerleşim oynamasın
+                Rectangle {
+                    height: 54px;
+                    PlayButton {
+                        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                        kind: root.play-kind; text: root.play-text; progress: root.play-progress;
+                        clicked => { root.play(); }
+                    }
+                }
+                Rectangle { height: 10px; }
+                Text {
+                    min-height: 34px;
+                    text: root.play-status; color: root.play-kind == 3 ? Theme.danger-soft : Theme.ink-soft; font-size: 12.5px;
+                    horizontal-alignment: center; vertical-alignment: top; wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Pill { icon: "dots"; text: @tr("Paket ayarları"); clicked => { root.open-modal(11); } }
+                }
+            }
         }
 
         if !root.online: Rectangle {
-            x: 14px; y: 14px; width: off.preferred-width + 34px; height: 26px; border-radius: 13px;
-            background: #110e0bcc; border-width: 1px; border-color: Theme.rule;
+            x: 14px; y: 14px; width: off.preferred-width + 34px; height: 26px; border-radius: Theme.radius;
+            background: Theme.card;
             HorizontalLayout {
                 padding-left: 10px; spacing: 7px;
                 Rectangle { width: 7px; height: 7px; y: (parent.height - self.height) / 2; border-radius: 4px; background: Theme.faint; }
@@ -264,81 +290,31 @@ export component HomeScreen inherits Rectangle {
                 accessible-description: root.dm-unread > 0 ? @tr("{} okunmamış mesaj", root.dm-unread) : "";
                 clicked => { root.open-modal(13); }
             }
-            IconButton { icon: "bell"; label: @tr("Duyuru"); dot: root.has-unseen; solid: true; clicked => { root.open-modal(5); } }
+            IconButton { icon: "bell"; label: @tr("Duyuru"); dot: root.has-unseen; clicked => { root.open-modal(5); } }
         }
 
         if root.count == 0: VerticalLayout {
             y: 60px; height: parent.height - 60px - root.bar-h; alignment: center; spacing: 12px;
-            Text { text: @tr("Henüz paket yok."); font-family: Theme.serif; font-size: 24px; color: Theme.ink-bright; horizontal-alignment: center; }
+            Text { text: @tr("Henüz paket yok."); font-size: 20px; font-weight: 600; color: Theme.ink-bright; horizontal-alignment: center; }
             Text { text: @tr("vulu Packs'ten hazır bir paket kur ya da kendininkini oluştur."); color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
             HorizontalLayout { alignment: center; PrimaryButton { width: 170px; icon: "plus"; text: @tr("Paket ekle"); clicked => { root.open-modal(1); } } }
-        }
-
-        if root.count > 0: VerticalLayout {
-            x: 20px; width: parent.width - 40px; y: 56px; height: parent.height - 56px - root.bar-h - 8px;
-            alignment: center; spacing: 0px;
-            // logo ya da ad
-            if root.cur.has-logo: HorizontalLayout {
-                alignment: center;
-                Image {
-                    source: root.cur.logo; height: 96px; width: min(440px, self.height * root.cur.logo.width / max(1, root.cur.logo.height));
-                    image-fit: ImageFit.contain; accessible-role: image; accessible-label: root.cur.name;
-                }
-            }
-            if !root.cur.has-logo: Text {
-                text: root.cur.name; font-family: Theme.serif; font-size: 50px; font-weight: 600; color: Theme.ink-bright;
-                horizontal-alignment: center; overflow: elide;
-            }
-            Rectangle { height: 12px; }
-            HorizontalLayout {
-                alignment: center; spacing: 8px; height: 20px;
-                Text { text: root.cur.meta; color: Theme.ink-soft; font-size: 12.5px; vertical-alignment: center; }
-                if root.cur.update: Rectangle {
-                    width: upd.preferred-width + 16px; height: 20px; border-radius: 10px; background: Theme.accent-soft;
-                    border-width: 1px; border-color: Theme.accent.with-alpha(0.4);
-                    upd := Text { text: @tr("Güncelleme var"); color: Theme.accent-edge; font-size: 11px; }
-                }
-            }
-            Rectangle { height: 28px; }
-            // sabit yükseklik: düğme çubuğa dönüşürken yerleşim oynamasın
-            Rectangle {
-                height: 76px;
-                PlayButton {
-                    x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-                    kind: root.play-kind; text: root.play-text; progress: root.play-progress;
-                    clicked => { root.play(); }
-                }
-            }
-            Rectangle { height: 10px; }
-            Text {
-                min-height: 34px;
-                text: root.play-status; color: root.play-kind == 3 ? Theme.danger-soft : Theme.ink-soft; font-size: 12.5px;
-                horizontal-alignment: center; vertical-alignment: top; wrap: word-wrap;
-            }
-            HorizontalLayout {
-                alignment: center;
-                Pill { icon: "dots"; text: @tr("Paket ayarları"); clicked => { root.open-modal(11); } }
-            }
         }
 
         // ── alt şerit: radyo ──
         Rectangle {
             y: parent.height - root.bar-h; height: root.bar-h;
-            background: #110e0bd9;
-            Rectangle { y: 0; height: 1px; background: Theme.rule.with-alpha(0.7); }
+            background: Theme.side;
+            Rectangle { y: 0; height: 1px; background: Theme.line; }
             HorizontalLayout {
                 padding-left: 14px; padding-right: 16px; spacing: 11px;
                 Rectangle {
                     width: 30px; height: 30px; y: (parent.height - self.height) / 2; border-radius: 15px;
-                    // küçük mühür: koyu zemin, kehribar çift halka
-                    background: pt.has-hover ? #3f2b16 : #2a1e12;
-                    border-width: 1px; border-color: pt.has-hover ? Theme.accent-edge : Theme.accent.with-alpha(0.85);
+                    background: pt.has-hover ? Theme.card.brighter(15%) : Theme.card;
                     animate background { duration: Theme.quick; }
                     accessible-role: button;
                     accessible-label: root.radio-playing ? @tr("Durdur") : @tr("Çal");
                     accessible-action-default => { root.radio-toggle(); }
-                    InnerFrame { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; radius: 12px; tint: Theme.accent.with-alpha(0.3); }
-                    Icon { name: root.radio-playing ? "pause" : "play"; tint: #e8b878; size: 12px; x: root.radio-playing ? 9px : 10px; }
+                    Icon { name: root.radio-playing ? "pause" : "play"; tint: Theme.ink; size: 12px; x: root.radio-playing ? 9px : 10px; }
                     pt := TouchArea { clicked => { root.radio-toggle(); } mouse-cursor: pointer; }
                 }
                 rn := Rectangle {
