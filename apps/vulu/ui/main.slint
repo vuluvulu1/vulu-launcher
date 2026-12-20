@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon } from "icons.slint";
+import { WindowControls } from "window_controls.slint";
 import { LoginCard } from "login.slint";
 import { HomeScreen, InstanceRow } from "home.slint";
 import { Modal } from "modal.slint";
@@ -27,6 +28,8 @@ export component MainWindow inherits Window {
     icon: @image-url("../../../crates/vulu-update/assets/vulu.png");
     // Sabit boyut: Window'a width/height verilince yeniden boyutlandırılamaz.
     width: 880px; height: 540px;
+    // Windows başlık çubuğu yok: üst bar launcher'ın kendisi (sürükleme + küçült/kapat)
+    no-frame: true;
     background: Theme.paper;
     default-font-size: 14px;
 
@@ -244,10 +247,22 @@ export component MainWindow inherits Window {
     callback close-modal();
     /// Katman değişti (Rust durumu eşitler).
     callback modal-changed(int);
+    // özel üst bar
+    callback win-drag();
+    callback win-minimize();
+    callback win-close();
 
     public function focus-keys() { keys.focus(); }
     open-modal(m) => { root.modal = m; keys.focus(); root.modal-changed(m); }
     close-modal => { root.modal = 0; root.modal-changed(0); }
+
+    // üst şerit: boş yerinden tutulup sürüklenir (üstündeki düğmeler tıklamayı kendileri alır)
+    TouchArea {
+        y: 0; height: 44px;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.win-drag(); }
+        }
+    }
 
     if root.screen == 0: Rectangle {
         Text { text: @tr("Bağlanıyor…"); color: Theme.muted; font-size: 14px; }
@@ -515,4 +530,13 @@ export component MainWindow inherits Window {
         } }
     Modal { open: root.modal == 8; title: @tr("Güncelleme var"); card-height: 200px; close => { root.close-modal(); }
         UpdateBody { choose(u) => { root.update-choice(u); } } }
+
+    // pencere düğmeleri: her ekranın ve katmanın üstünde
+    WindowControls {
+        x: root.width - self.width - 10px; y: 12px;
+        minimize => { root.win-minimize(); }
+        close => { root.win-close(); }
+    }
+    // çerçevesiz pencerenin ince kenarı
+    Rectangle { border-width: 1px; border-color: Theme.line; }
 }

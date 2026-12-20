@@ -636,3 +636,6 @@ msgstr "end-to-end encrypted"
 
 msgid "{} okunmamış mesaj"
 msgstr "Unread messages: {}"
+
+msgid "Simge durumuna küçült"
+msgstr "Minimize"

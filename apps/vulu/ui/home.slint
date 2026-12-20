@@ -291,7 +291,8 @@ export component HomeScreen inherits Rectangle {
             }
         }
         HorizontalLayout {
-            x: parent.width - self.preferred-width - 12px; y: 12px; height: 32px; spacing: 6px;
+            // sağda pencere düğmelerine yer (WindowControls, main.slint)
+            x: parent.width - self.preferred-width - 92px; y: 12px; height: 32px; spacing: 6px;
             Pill { y: 1px; icon: "server"; text: @tr("Sunucular"); clicked => { root.open-modal(14); } }
             Pill {
                 y: 1px; icon: "people"; text: @tr("Topluluk"); dot: root.dm-unread > 0;

@@ -7,6 +7,7 @@ mod dms;
 mod radio;
 mod controller;
 mod discord;
+mod chrome;
 mod fx;
 mod logging;
 mod messages;
@@ -183,6 +184,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             discord::send(discord::DMsg::Hidden(false));
             let _ = w.upgrade_in_event_loop(move |ui| {
                 let _ = ui.show();
+                chrome::round_corners(ui.window());
                 ui.window().request_redraw();
                 // kısayoldan gelen iş: çalışan kopyada yapılır
                 ACTION_SINK.with(|s| {
@@ -468,6 +470,27 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             match weak.upgrade() {
                 Some(ui) => fx::trigger::on_select(&ui, pick, apply),
                 None => apply(),
+            }
+        });
+    }
+    // özel üst bar: sürükle, küçült, kapat (kapatma tepsi kuralından geçer)
+    {
+        let w = ui.as_weak();
+        ui.on_win_drag(move || {
+            if let Some(ui) = w.upgrade() {
+                chrome::drag(ui.window());
+            }
+        });
+        let w = ui.as_weak();
+        ui.on_win_minimize(move || {
+            if let Some(ui) = w.upgrade() {
+                ui.window().set_minimized(true);
+            }
+        });
+        let w = ui.as_weak();
+        ui.on_win_close(move || {
+            if let Some(ui) = w.upgrade() {
+                ui.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
             }
         });
     }
@@ -1013,6 +1036,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                             discord::send(discord::DMsg::Hidden(false));
                             let _ = w.upgrade_in_event_loop(|ui| {
                                 let _ = ui.show();
+                chrome::round_corners(ui.window());
                             });
                         });
                         let on_quit: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(|| {
@@ -1056,6 +1080,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 if let Some(ui) = uw.upgrade() {
                     ui.set_entered(false);
                     let _ = ui.show();
+                chrome::round_corners(ui.window());
                     // pencere göründü: birkaç sn ayakta kalırsa yeni sürüm sağlıklı sayılır
                     if health.is_some() {
                         HEALTH_PENDING.with(|p| p.set(true));
