@@ -925,6 +925,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_set_pack_fx(move |v| act(&|h| h.on_settings(|f| f.pack_fx = v)));
+    }
+    {
+        let act = act.clone();
         ui.on_pick_java(move || act(&|_| Some(Cmd::PickJava)));
     }
     // Hesap

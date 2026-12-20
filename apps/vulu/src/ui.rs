@@ -383,6 +383,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_s_fullscreen(f.fullscreen);
     ui.set_s_language(f.language.clone().into());
     ui.set_s_tray(f.tray);
+    ui.set_s_pack_fx(f.pack_fx);
     ui.set_s_beta(f.beta);
     ui.set_s_presence(f.presence.clone().into());
     ui.set_s_discord(f.discord);

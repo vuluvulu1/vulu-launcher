@@ -2801,6 +2801,7 @@ mod tests {
         w.clone().handle(Cmd::SaveSettings(form.clone())).await;
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(w.paths.settings()).unwrap()).unwrap();
         assert_eq!(v["theme"], "neon");
+            pack_fx: false,
         assert_eq!(v["uiScale"], 1.25);
         assert_eq!(v["defaultRamGb"], 8);
         assert_eq!(v["javaMode"], "custom");

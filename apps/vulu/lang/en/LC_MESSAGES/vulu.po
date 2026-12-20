@@ -154,6 +154,15 @@ msgstr "Open in browser"
 msgid "Tepside kal"
 msgstr "Stay in tray"
 
+msgid "Paket geçişi"
+msgstr "Pack transition"
+
+msgid "Efektli"
+msgstr "Effects"
+
+msgid "Sade"
+msgstr "Simple"
+
 msgid "Varsayılan RAM"
 msgstr "Default RAM"
 

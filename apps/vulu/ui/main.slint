@@ -127,6 +127,7 @@ export component MainWindow inherits Window {
     in property <bool> s-fullscreen;
     in property <string> s-language: "tr";
     in property <bool> s-tray;
+    in property <bool> s-pack-fx: true;
     in property <bool> s-beta;
     in property <string> s-presence: "full";
     in property <bool> s-discord: true;
@@ -163,6 +164,7 @@ export component MainWindow inherits Window {
     callback set-fullscreen(bool);
     callback set-language(string);
     callback set-tray(bool);
+    callback set-pack-fx(bool);
     // hesap
     in property <image> skin;
     in property <bool> has-skin;
@@ -280,20 +282,19 @@ export component MainWindow inherits Window {
     if root.screen == 2 && root.dm-toast-from != "" && root.modal != 13: Rectangle {
         width: 300px; height: tl.preferred-height;
         x: root.width - self.width - 14px; y: root.height - 50px - self.height - 12px;
-        border-radius: 8px; background: #1d150df2;
-        border-width: 1px; border-color: tt.has-hover ? Theme.accent-edge : Theme.accent.with-alpha(0.8);
-        drop-shadow-blur: 18px; drop-shadow-color: #00000090; drop-shadow-offset-y: 4px;
+        border-radius: Theme.radius; background: Theme.raised;
+        border-width: 1px; border-color: tt.has-hover ? Theme.faint : Theme.rule;
+        drop-shadow-blur: 16px; drop-shadow-color: #00000080; drop-shadow-offset-y: 4px;
         accessible-role: button;
         accessible-label: @tr("Yeni mesaj: {}", root.dm-toast-from);
         accessible-description: root.dm-toast-text;
         accessible-action-default => { root.dm-toast-clicked(); }
-        Rectangle { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; border-radius: 5px; border-width: 1px; border-color: Theme.accent.with-alpha(0.25); }
         tl := HorizontalLayout {
             padding: 11px; spacing: 10px;
-            Icon { y: 2px; name: "chat"; tint: #e8b878; size: 16px; }
+            Icon { y: 2px; name: "chat"; tint: Theme.accent; size: 16px; }
             VerticalLayout {
                 spacing: 2px;
-                Text { text: root.dm-toast-from; color: #e8b878; font-size: 12px; font-weight: 700; overflow: elide; }
+                Text { text: root.dm-toast-from; color: Theme.ink-bright; font-size: 12px; font-weight: 700; overflow: elide; }
                 Text { text: root.dm-toast-text; color: Theme.ink; font-size: 12px; overflow: elide; }
             }
         }
@@ -315,7 +316,7 @@ export component MainWindow inherits Window {
         property <length> dist: root.celebrate ? (90px + Math.mod(i * 37, 70) * 1px) : 0px;
         width: Math.mod(i, 3) == 0 ? 10px : 7px; height: self.width;
         border-radius: Math.mod(i, 2) == 0 ? self.width / 2 : 1px;
-        background: Math.mod(i, 3) == 0 ? Theme.accent : Math.mod(i, 3) == 1 ? Theme.ink : #c98b3a;
+        background: Math.mod(i, 3) == 0 ? Theme.accent : Math.mod(i, 3) == 1 ? Theme.ink : Theme.accent-lo;
         x: root.width / 2 + self.dist * cos(self.dir) - self.width / 2;
         y: root.height / 2 - 10px + self.dist * sin(self.dir) - self.height / 2 + (root.celebrate ? 30px : 0px);
         transform-rotation: root.celebrate ? 260deg : 0deg;
@@ -425,7 +426,7 @@ export component MainWindow inherits Window {
     Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 700px; card-height: 510px; close => { root.close-modal(); }
         SettingsBody {
             ram: root.s-ram; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
-            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord;
+            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; pack-fx: root.s-pack-fx; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord;
             version: root.version; check-text: root.check-text; check-error: root.check-error;
             check-update => { root.check-update(); }
             set-ram(gb) => { root.set-default-ram(gb); }
@@ -435,6 +436,7 @@ export component MainWindow inherits Window {
             set-fullscreen(f) => { root.set-fullscreen(f); }
             set-language(l) => { root.set-language(l); }
             set-tray(t) => { root.set-tray(t); }
+            set-pack-fx(v) => { root.set-pack-fx(v); }
             set-beta(b) => { root.set-beta(b); }
             set-presence(p) => { root.set-presence(p); }
             set-discord(d) => { root.set-discord(d); }

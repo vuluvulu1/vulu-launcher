@@ -427,6 +427,8 @@ pub struct SettingsForm {
     pub presence: String,
     /// Discord durumu (settings.json `discordPresence`).
     pub discord: bool,
+    /// Paket geçiş efekti (settings.json `packFx`; yoksa açık).
+    pub pack_fx: bool,
 }
 
 impl Default for SettingsForm {
@@ -449,6 +451,7 @@ impl SettingsForm {
             beta: s.update_channel.as_deref() == Some("beta"),
             presence: s.presence_mode().into(),
             discord: s.discord_enabled(),
+            pack_fx: s.pack_fx_enabled(),
         }
     }
 
@@ -465,6 +468,7 @@ impl SettingsForm {
         s.update_channel = self.beta.then(|| "beta".to_string());
         s.presence_mode = Some(self.presence.clone());
         s.discord_presence = Some(self.discord);
+        s.pack_fx = Some(self.pack_fx);
     }
 }
 
@@ -2467,6 +2471,16 @@ mod tests {
         assert_eq!(crate::ui::banner_view(&h).0, 0);
         h.apply(Update::Updated("0.5.0".into()));
         assert_eq!(crate::ui::banner_view(&h).1, "vulu 0.5.0 sürümüne güncellendi");
+    }
+
+    #[test]
+    fn settings_form_roundtrips_pack_fx() {
+        let mut s = Settings { pack_fx: Some(false), ..Settings::default() };
+        let mut form = SettingsForm::from_settings(&s);
+        assert!(!form.pack_fx);
+        form.pack_fx = true;
+        form.apply_to(&mut s);
+        assert_eq!(s.pack_fx, Some(true));
     }
 
     #[test]
