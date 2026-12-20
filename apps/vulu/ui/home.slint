@@ -33,6 +33,7 @@ component PackCard inherits Rectangle {
     in property <InstanceRow> item;
     in property <bool> current;
     callback clicked();
+    callback hovered();
     height: 52px;
     border-radius: Theme.radius;
     background: root.current ? Theme.card : touch.has-hover ? #181818 : transparent;
@@ -53,7 +54,11 @@ component PackCard inherits Rectangle {
         }
         if root.item.update: Dot { y: (parent.height - self.height) / 2; }
     }
-    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+        changed has-hover => { if self.has-hover { root.hovered(); } }
+    }
 }
 
 /// Oyna düğmesi: dolu turuncu, sade. İş sürerken düğme koyulaşır, altında ilerleme çizgisi dolar.
@@ -115,6 +120,8 @@ export component HomeScreen inherits Rectangle {
     in property <float> play-progress: -1;
     callback play();
     callback select(int);
+    /// fare bir paket kartının üstüne geldi (vulu paketinde ekran kartı önceden hazırlanır)
+    callback pack-hover(int);
     callback open-modal(int);
     in property <string> radio-now;
     in property <int> dm-unread;
@@ -166,6 +173,7 @@ export component HomeScreen inherits Rectangle {
                 for r[i] in root.instances: PackCard {
                     item: r; current: i == root.selected;
                     clicked => { root.select(i); }
+                    hovered => { root.pack-hover(i); }
                 }
                 add := Rectangle {
                     height: 36px; border-radius: Theme.radius;

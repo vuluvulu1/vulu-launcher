@@ -7,6 +7,7 @@ pub mod gpu;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod overlay;
 pub mod sys;
+pub mod trigger;
 
 /// Koridor shader'ı (WGSL). Bağlamalar `koridor.wgsl` başındaki açıklamada.
 pub const KORIDOR_WGSL: &str = include_str!("koridor.wgsl");

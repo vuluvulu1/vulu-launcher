@@ -445,11 +445,39 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        let weak = ui.as_weak();
         ui.on_select(move |i| {
-            act(&|h| {
-                h.select(i.max(0) as usize);
-                h.current().map(|c| Cmd::Select(c.folder.clone()))
-            })
+            let i = i.max(0) as usize;
+            // efekt kararı için seçimden önceki durum
+            let pick = HOME.with(|h| {
+                let h = h.borrow();
+                let next = h.instances.get(i);
+                fx::trigger::Pick {
+                    prev: h.current().map(|c| c.folder.clone()),
+                    next: next.map(|c| c.folder.clone()),
+                    next_shared: next.is_some_and(|c| c.shared_pack),
+                    setting_on: h.settings.pack_fx,
+                }
+            });
+            let apply = || {
+                act(&|h| {
+                    h.select(i);
+                    h.current().map(|c| Cmd::Select(c.folder.clone()))
+                })
+            };
+            match weak.upgrade() {
+                Some(ui) => fx::trigger::on_select(&ui, pick, apply),
+                None => apply(),
+            }
+        });
+    }
+    {
+        ui.on_pack_hover(move |i| {
+            let (shared, setting_on) = HOME.with(|h| {
+                let h = h.borrow();
+                (h.instances.get(i.max(0) as usize).is_some_and(|c| c.shared_pack), h.settings.pack_fx)
+            });
+            fx::trigger::on_hover(shared, setting_on);
         });
     }
     {
