@@ -2797,11 +2797,11 @@ mod tests {
             beta: false,
             presence: "online".into(),
             discord: false,
+            pack_fx: false,
         };
         w.clone().handle(Cmd::SaveSettings(form.clone())).await;
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(w.paths.settings()).unwrap()).unwrap();
         assert_eq!(v["theme"], "neon");
-            pack_fx: false,
         assert_eq!(v["uiScale"], 1.25);
         assert_eq!(v["defaultRamGb"], 8);
         assert_eq!(v["javaMode"], "custom");
@@ -2809,6 +2809,7 @@ mod tests {
         assert_eq!((v["gameWidth"].as_u64(), v["gameHeight"].as_u64()), (Some(1280), Some(720)));
         assert_eq!(v["language"], "en");
         assert_eq!(v["closeToTray"], true);
+        assert_eq!(v["packFx"], false);
         assert_eq!(SettingsForm::from_settings(&Settings::load(&w.paths.settings()).unwrap()), form);
     }
 
