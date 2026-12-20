@@ -32,8 +32,6 @@ const MEASURE_SIZE: (u32, u32) = (1920, 1080);
 const MEASURE_RUNS: u32 = 4;
 /// Kare dokularının, ara dokunun ve ekran dışı ölçüm hedefinin biçimi (gamma uzayı, sRGB değil).
 const FRAME_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-/// Windows'ta DX12 yüzeyinin olağan biçimi; ısınmada bunun için de boru hattı hazırlanır.
-const DEFAULT_SURFACE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
 /// Ölçek < 1 iken ara dokuyu hedefe doğrusal büyüten basit geçiş.
 const BLIT_WGSL: &str = r#"
@@ -203,7 +201,7 @@ pub fn warm_in_background() {
             if let Some(p) = mine
                 && let Some(r) = p.0.lock().unwrap_or_else(PoisonError::into_inner).take()
             {
-                let _ = install(r);
+                install_background(r);
             }
         });
     });
@@ -226,6 +224,15 @@ fn install(result: Result<Gpu, FxError>) -> Result<Rc<Gpu>, FxError> {
             Err(e)
         }
     }
+}
+
+/// Arka plan ısınmasının sonucu olay döngüsüne vardığında: arada başarısızlık işaretlendiyse kurulmaz, bırakılır.
+fn install_background(result: Result<Gpu, FxError>) {
+    if !available() {
+        tracing::debug!("paket geçişi efekti: geç gelen ısınma bırakıldı (ekran kartı devre dışı)");
+        return;
+    }
+    let _ = install(result);
 }
 
 /// Son kullanımdan (ısınma ya da çizim) 30 sn geçtiyse tekili bırakır. Efekt hâlâ tutuyorsa bırakmaz.
@@ -251,6 +258,12 @@ fn pick_scale(gpu_ms: Option<f32>) -> f32 {
     }
 }
 
+/// Ölçüm `MEASURE_SIZE`'da yapılır; çizim süresi piksel sayısıyla orantılı varsayılıp hedef boyuta göre ölçek seçilir.
+fn scale_for(gpu_ms: Option<f32>, size: (u32, u32)) -> f32 {
+    let measured = (MEASURE_SIZE.0 * MEASURE_SIZE.1) as f32;
+    pick_scale(gpu_ms.map(|ms| ms * (size.0 as f32 * size.1 as f32) / measured))
+}
+
 fn decode_mask() -> Result<(Vec<u8>, u32, u32), FxError> {
     let img = image::load_from_memory(MASK_PNG).map_err(|e| FxError::Device(format!("maske: {e}")))?;
     let l = img.to_luma8();
@@ -273,13 +286,7 @@ fn params_bytes(res: (u32, u32), t: f32, scale: f32, mask_aspect: f32) -> [u8; 4
     out
 }
 
-/// Yüklenmiş bir kare: aynı tampon tekrar verilirse yeniden yüklenmez.
-struct Frame {
-    key: (usize, u32, u32),
-    view: wgpu::TextureView,
-}
-
-/// Ölçek < 1 iken çizilen ara doku ve onu hedefe büyüten bağlama.
+/// Koridorun çizildiği ara doku (hedef boyutu × ölçek) ve onu hedefe kopyalayan/büyüten bağlama.
 struct Inter {
     size: (u32, u32),
     view: wgpu::TextureView,
@@ -304,11 +311,12 @@ pub struct Gpu {
     mask_aspect: f32,
     /// Kare verilmeden çizilirse (ölçüm) kullanılan 1×1 siyah.
     blank: wgpu::TextureView,
-    /// Biçim başına boru hatları (pencere yüzeyinin biçimi ancak sonra bilinir).
-    pipelines: RefCell<HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>>,
+    /// Koridor boru hattı: yalnız ara doku biçimi (`FRAME_FORMAT`) için, ısınmada bir kez derlenir.
+    pipeline: RefCell<Option<wgpu::RenderPipeline>>,
+    /// Ara dokuyu hedefe kopyalayan küçük boru hatları, hedef biçimi başına (yüzey biçimi ancak sonra bilinir).
     blit_pipelines: RefCell<HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>>,
-    old: RefCell<Option<Frame>>,
-    new: RefCell<Option<Frame>>,
+    old: RefCell<Option<wgpu::TextureView>>,
+    new: RefCell<Option<wgpu::TextureView>>,
     bind: RefCell<Option<wgpu::BindGroup>>,
     inter: RefCell<Option<Inter>>,
     /// Bir sonraki karede yüzey yeniden yapılandırılsın (Suboptimal).
@@ -316,7 +324,10 @@ pub struct Gpu {
     /// Cihaz kaybı ya da yakalanmamış wgpu hatası (başka iş parçacığından gelebilir).
     lost: Arc<AtomicBool>,
     gpu_ms: Option<f32>,
-    scale: f32,
+    /// Son çizilen boyut için seçilen ölçek.
+    scale: Cell<f32>,
+    /// Testte ölçeği zorlamak için.
+    forced_scale: Option<f32>,
     last_use: Cell<Instant>,
 }
 
@@ -334,7 +345,7 @@ impl Gpu {
             started.elapsed().as_secs_f32() * 1000.0,
             cpu_ms,
             g.gpu_ms,
-            g.scale
+            g.scale()
         );
         Ok(g)
     }
@@ -498,7 +509,7 @@ impl Gpu {
             emboss: emboss_view,
             mask_aspect: w as f32 / h as f32,
             blank,
-            pipelines: RefCell::default(),
+            pipeline: RefCell::default(),
             blit_pipelines: RefCell::default(),
             old: RefCell::default(),
             new: RefCell::default(),
@@ -507,15 +518,14 @@ impl Gpu {
             reconfigure: Cell::new(false),
             lost,
             gpu_ms: None,
-            scale: 1.0,
+            scale: Cell::new(1.0),
+            forced_scale: None,
             last_use: Cell::new(Instant::now()),
         };
-        // shader derlemesi tıklamada değil burada olsun: ölçüm hedefi + olağan yüzey biçimi
-        g.pipeline(FRAME_FORMAT);
-        g.pipeline(DEFAULT_SURFACE_FORMAT);
-        g.blit_pipeline(DEFAULT_SURFACE_FORMAT);
+        // büyük shader tıklamada değil burada, tek kez derlensin (kopyalama boru hatları küçük, ilk karede)
+        g.pipeline();
         g.gpu_ms = g.measure();
-        g.scale = pick_scale(g.gpu_ms);
+        g.scale.set(scale_for(g.gpu_ms, MEASURE_SIZE));
         g.check_lost()?;
         Ok(g)
     }
@@ -525,9 +535,9 @@ impl Gpu {
         &self.instance
     }
 
-    /// 1.0 | 0.75 | 0.5
+    /// 1.0 | 0.75 | 0.5: son çizilen boyut için (henüz çizilmediyse 1920×1080 için).
     pub fn scale(&self) -> f32 {
-        self.scale
+        self.scale.get()
     }
 
     /// Isınmada ölçülen ekran kartı çizim süresi (1080p, t=2,0); zaman damgası yoksa `None`.
@@ -560,16 +570,22 @@ impl Gpu {
         self.bind.borrow_mut().take();
     }
 
-    fn upload_frame(&self, slot: &RefCell<Option<Frame>>, buf: Option<&SharedPixelBuffer<Rgba8Pixel>>) {
+    /// Efekt bitince kare dokularını ve ara dokuyu bırakır (efektler arasında ekran belleği tutulmasın).
+    /// Cihaz, boru hatları ve maske/kabartma dokuları kalır.
+    pub fn clear_frames(&self) {
+        self.bind.borrow_mut().take();
+        self.old.borrow_mut().take();
+        self.new.borrow_mut().take();
+        self.inter.borrow_mut().take();
+    }
+
+    /// Her çağrıda yeniden yükler (işaretçi karşılaştırmalı önbellek ABA riski taşırdı).
+    fn upload_frame(&self, slot: &RefCell<Option<wgpu::TextureView>>, buf: Option<&SharedPixelBuffer<Rgba8Pixel>>) {
         let Some(buf) = buf else {
             slot.borrow_mut().take();
             return;
         };
         let (w, h) = (buf.width().max(1), buf.height().max(1));
-        let key = (buf.as_bytes().as_ptr() as usize, w, h);
-        if slot.borrow().as_ref().is_some_and(|f| f.key == key) {
-            return;
-        }
         let view = if buf.width() == 0 || buf.height() == 0 {
             self.blank.clone()
         } else {
@@ -591,7 +607,7 @@ impl Gpu {
                 )
                 .create_view(&Default::default())
         };
-        *slot.borrow_mut() = Some(Frame { key, view });
+        *slot.borrow_mut() = Some(view);
     }
 
     fn bind_group(&self) -> wgpu::BindGroup {
@@ -600,8 +616,8 @@ impl Gpu {
         }
         let old = self.old.borrow();
         let new = self.new.borrow();
-        let old_view = old.as_ref().map_or(&self.blank, |f| &f.view);
-        let new_view = new.as_ref().map_or(old_view, |f| &f.view);
+        let old_view = old.as_ref().unwrap_or(&self.blank);
+        let new_view = new.as_ref().unwrap_or(old_view);
         let b = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("koridor"),
             layout: &self.layout,
@@ -652,12 +668,12 @@ impl Gpu {
         })
     }
 
-    fn pipeline(&self, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
-        if let Some(p) = self.pipelines.borrow().get(&format) {
+    fn pipeline(&self) -> wgpu::RenderPipeline {
+        if let Some(p) = self.pipeline.borrow().as_ref() {
             return p.clone();
         }
-        let p = self.make_pipeline("koridor", &self.pipe_layout, &self.module, format);
-        self.pipelines.borrow_mut().insert(format, p.clone());
+        let p = self.make_pipeline("koridor", &self.pipe_layout, &self.module, FRAME_FORMAT);
+        *self.pipeline.borrow_mut() = Some(p.clone());
         p
     }
 
@@ -727,7 +743,8 @@ impl Gpu {
     }
 
     /// `render`'ın içi: `view`'a (biçimi `format`, boyutu `size`) `t` anını çizen komutlar.
-    /// Ölçek < 1 ise ara dokuya ölçekli çizer, sonra hedefe doğrusal büyütür.
+    /// Koridor her zaman ara dokuya çizilir (ölçek 1'de tam boyut, değilse ölçekli; ölçek hedef boyuttan seçilir),
+    /// sonra küçük bir geçiş onu hedefe doğrusal kopyalar/büyütür. Böylece büyük shader tek biçim için derlenir.
     fn encode(
         &self,
         view: &wgpu::TextureView,
@@ -737,20 +754,17 @@ impl Gpu {
     ) -> Result<wgpu::CommandBuffer, FxError> {
         self.check_lost()?;
         let size = (size.0.max(1), size.1.max(1));
-        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("koridor") });
+        let scale = self.forced_scale.unwrap_or_else(|| scale_for(self.gpu_ms, size));
+        self.scale.set(scale);
+        let max = self.device.limits().max_texture_dimension_2d;
+        let s = |v: u32| ((v as f32 * scale).round() as u32).clamp(1, max);
+        let small = (s(size.0), s(size.1));
+        self.queue.write_buffer(&self.params, 0, &params_bytes(small, t, scale, self.mask_aspect));
         let bind = self.bind_group();
-        if self.scale < 1.0 {
-            let max = self.device.limits().max_texture_dimension_2d;
-            let s = |v: u32| ((v as f32 * self.scale).round() as u32).clamp(1, max);
-            let small = (s(size.0), s(size.1));
-            self.queue.write_buffer(&self.params, 0, &params_bytes(small, t, self.scale, self.mask_aspect));
-            let (inter_view, inter_bind) = self.inter(small);
-            Self::pass(&mut enc, &inter_view, &self.pipeline(FRAME_FORMAT), &bind, None);
-            Self::pass(&mut enc, view, &self.blit_pipeline(format), &inter_bind, None);
-        } else {
-            self.queue.write_buffer(&self.params, 0, &params_bytes(size, t, 1.0, self.mask_aspect));
-            Self::pass(&mut enc, view, &self.pipeline(format), &bind, None);
-        }
+        let (inter_view, inter_bind) = self.inter(small);
+        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("koridor") });
+        Self::pass(&mut enc, &inter_view, &self.pipeline(), &bind, None);
+        Self::pass(&mut enc, view, &self.blit_pipeline(format), &inter_bind, None);
         Ok(enc.finish())
     }
 
@@ -800,7 +814,7 @@ impl Gpu {
             mapped_at_creation: false,
         });
         self.queue.write_buffer(&self.params, 0, &params_bytes((w, h), MEASURE_T, 1.0, self.mask_aspect));
-        let pipeline = self.pipeline(FRAME_FORMAT);
+        let pipeline = self.pipeline();
         let bind = self.bind_group();
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ölçüm") });
         for i in 0..MEASURE_RUNS {
@@ -986,7 +1000,7 @@ mod tests {
     fn last_frame_is_new(scale: Option<f32>) {
         let Some(mut g) = test_gpu() else { return };
         if let Some(s) = scale {
-            g.scale = s;
+            g.forced_scale = Some(s);
         }
         g.set_frames(&solid(64, 40, [255, 0, 0]), Some(&solid(64, 40, [0, 0, 255])));
         let px = draw_offscreen(&g, 64, 40, 3.9);
@@ -1046,6 +1060,57 @@ mod tests {
         assert!(matches!(r, Err(FxError::Lost)), "{:?}", r.err());
         assert!(!available());
         assert!(warm().is_err(), "başarısızlıktan sonra bir daha denenmez");
+    }
+
+    #[test]
+    fn scale_follows_target_size() {
+        // ölçüm 1920×1080'de; küçük pencere orantılı olarak ucuzdur
+        assert_eq!(scale_for(None, (1920, 1080)), 1.0);
+        assert_eq!(scale_for(Some(20.0), (1920, 1080)), 0.5);
+        assert_eq!(scale_for(Some(20.0), (880, 540)), 1.0);
+        assert_eq!(scale_for(Some(20.0), (1600, 900)), 0.75);
+    }
+
+    #[test]
+    fn scale_reports_last_rendered_size() {
+        let Some(mut g) = test_gpu() else { return };
+        g.gpu_ms = Some(20.0);
+        g.set_frames(&solid(64, 40, [255, 0, 0]), None);
+        let tex = g.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: 64, height: 40, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&Default::default());
+        let fmt = wgpu::TextureFormat::Rgba8Unorm;
+        g.queue.submit([g.encode(&view, fmt, (880, 540), 1.0).expect("encode")]);
+        assert_eq!(g.scale(), 1.0);
+        g.queue.submit([g.encode(&view, fmt, (1920, 1080), 1.0).expect("encode")]);
+        assert_eq!(g.scale(), 0.5);
+    }
+
+    #[test]
+    fn late_background_result_after_failure_is_dropped() {
+        let Some(g) = test_gpu() else { return };
+        mark_failed();
+        install_background(Ok(g));
+        assert!(SLOT.with(|s| s.borrow().is_none()), "başarısızlıktan sonra gelen ısınma kurulmaz");
+    }
+
+    #[test]
+    fn clear_frames_frees_frame_textures() {
+        let Some(g) = test_gpu() else { return };
+        g.set_frames(&solid(64, 40, [255, 0, 0]), Some(&solid(64, 40, [0, 0, 255])));
+        draw_offscreen(&g, 64, 40, 1.0);
+        assert!(g.old.borrow().is_some() && g.new.borrow().is_some() && g.inter.borrow().is_some());
+        g.clear_frames();
+        assert!(g.old.borrow().is_none() && g.new.borrow().is_none());
+        assert!(g.inter.borrow().is_none() && g.bind.borrow().is_none());
     }
 
     #[test]
