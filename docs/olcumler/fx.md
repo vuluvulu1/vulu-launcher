@@ -19,7 +19,7 @@ release'te daha düşük, farklar aynı ölçekte beklenir.
 - Ekran kartı çizim süresi (1920×1080'de ölçülen, t≈2,0): release 18–23 ms. Ölçek pencere boyutuna göre seçilir; 880×540
   pencerede tam çözünürlük.
 - Efekt penceresi `start()`'tan 27 ms sonra açıldı, ~75 fps çizdi, 3,9 sn'de kendiliğinden kapandı (Görev 6 ölçümü).
-- İkili boyutu: ölçülmedi (release derlemesi bu oturumda tamamlanmadı); Görev 5'te bağlanmadan önce 24,6 MB'tı.
+- İkili boyutu (release): 24,6 MB → 27,8 MB (+3,2 MB, wgpu + DX12 arka ucu).
 
 ## Elle denenenler
 
