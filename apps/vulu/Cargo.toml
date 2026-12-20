@@ -38,6 +38,8 @@ futures-util.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 discord-rich-presence = "1.1.0"
+# fx::gpu: wgpu adaptör/cihaz isteğini beklemek için (Cargo.lock'ta zaten var)
+pollster = "1"
 
 [dev-dependencies]
 tempfile.workspace = true
@@ -56,7 +58,11 @@ winresource = "0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = "0.3"
+# paket geçişi efekti (fx::gpu): Vulkan, yoksa GL
+wgpu = { version = "=30.0.2", default-features = false, features = ["wgsl", "vulkan", "gles"] }
 
 [target."cfg(windows)".dependencies]
+# paket geçişi efekti (fx::gpu): DX12
+wgpu = { version = "=30.0.2", default-features = false, features = ["wgsl", "dx12"] }
 tray-icon = "0.28"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
