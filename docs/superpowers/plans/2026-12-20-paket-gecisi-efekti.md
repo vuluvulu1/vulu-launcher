@@ -47,7 +47,7 @@ vn, fbm, S, goldRamp, glowText, rot).
 
 ---
 
-### Görev 1: Karar fonksiyonu ve ayar alanı
+### Task 1: Karar fonksiyonu ve ayar alanı
 
 **Dosyalar:**
 - Oluştur: `apps/vulu/src/fx/mod.rs` (modül kökü, `pub mod decide;` ve ileride diğerleri)
@@ -99,7 +99,7 @@ vn, fbm, S, goldRamp, glowText, rot).
 - [ ] **Adım 4: Testleri çalıştır:** aynı komutlar → PASS.
 - [ ] **Adım 5: Commit:** `git commit -m "fx: paket geçişi kararı ve pack_fx ayarı" -- apps/vulu/src/fx apps/vulu/src/main.rs crates/vulu-core/src/settings.rs`
 
-### Görev 2: Ayarlarda "Paket geçiş efekti"
+### Task 2: Ayarlarda "Paket geçiş efekti"
 
 **Dosyalar:**
 - Değiştir: `apps/vulu/src/state.rs` (`SettingsForm` alanı `pack_fx: bool`, `from_settings`, `apply_to`)
@@ -121,7 +121,7 @@ vn, fbm, S, goldRamp, glowText, rot).
 - [ ] **Adım 4:** `cargo test -p vulu` → yeni test PASS, yeni başarısız yok. `cargo build -p vulu` temiz.
 - [ ] **Adım 5: Commit** (yukarıdaki yollar).
 
-### Görev 3: Sade geçiş
+### Task 3: Sade geçiş
 
 **Dosyalar:**
 - Değiştir: `apps/vulu/ui/home.slint` (sağ paket sahnesi, `x: root.side-w` olan blok)
@@ -139,7 +139,7 @@ bunu bir artırır.
   olarak `on_select`'te `ui.set_scene_tick(ui.get_scene_tick()+1)` ekleyip görüp **geri al** (kalıcı bağlantı Görev 7).
 - [ ] **Adım 3: Commit** `-- apps/vulu/ui/home.slint apps/vulu/ui/main.slint`.
 
-### Görev 4: Koridor shader'ı ve yazı maskesi
+### Task 4: Koridor shader'ı ve yazı maskesi
 
 **Dosyalar:**
 - Oluştur: `apps/vulu/src/fx/koridor.wgsl`
@@ -179,7 +179,7 @@ bunu bir artırır.
 - [ ] **Adım 6:** `cargo test -p vulu fx::koridor` → PASS.
 - [ ] **Adım 7: Commit** `-- apps/vulu/src/fx apps/vulu/assets/fx apps/vulu/Cargo.toml Cargo.lock`.
 
-### Görev 5: Ekran kartı tarafı (cihaz, ısınma, çizim, uyarlama)
+### Task 5: Ekran kartı tarafı (cihaz, ısınma, çizim, uyarlama)
 
 **Dosyalar:**
 - Oluştur: `apps/vulu/src/fx/gpu.rs`
@@ -223,7 +223,7 @@ bunu bir artırır.
 - [ ] **Adım 4:** `cargo test -p vulu fx::gpu` → PASS (bu Windows makinesinde adaptör var; atlanmamalı).
 - [ ] **Adım 5: Commit** `-- apps/vulu/src/fx/gpu.rs apps/vulu/Cargo.toml Cargo.lock`.
 
-### Görev 6: Efekt penceresi
+### Task 6: Efekt penceresi
 
 **Dosyalar:**
 - Oluştur: `apps/vulu/src/fx/overlay.rs`
@@ -276,7 +276,7 @@ bunu bir artırır.
   temiz; launcher normal açılıyor (açılış animasyonu, giriş, ana ekran değişmedi — kısa elle kontrol).
 - [ ] **Adım 5: Commit** `-- apps/vulu/src/fx apps/vulu/src/main.rs apps/vulu/Cargo.toml Cargo.lock`.
 
-### Görev 7: Seçime bağlama ve ısıtma
+### Task 7: Seçime bağlama ve ısıtma
 
 **Dosyalar:**
 - Oluştur: `apps/vulu/src/fx/trigger.rs` (seçimi efekte bağlayan ince katman; son koridor zamanları
@@ -318,7 +318,7 @@ bunu bir artırır.
   çıkar. Her biri için sonuç not edilir (Görev 8'deki belgeye).
 - [ ] **Adım 6: Commit** `-- apps/vulu/src/fx apps/vulu/src/main.rs apps/vulu/ui/home.slint apps/vulu/ui/main.slint`.
 
-### Görev 8: Ölçüm ve kayıt
+### Task 8: Ölçüm ve kayıt
 
 **Dosyalar:**
 - Oluştur: `docs/olcumler/fx.md`
