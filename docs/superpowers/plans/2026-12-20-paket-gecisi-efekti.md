@@ -29,8 +29,7 @@ vn, fbm, S, goldRamp, glowText, rot).
 - Uyarlanır çözünürlük eşikleri: ekran kartı çizim süresi `> 10 ms` → ölçek `0.75`, `> 18 ms` → `0.5`.
 - Yeni arayüz metinleri `@tr(...)` ile; İngilizcesi `apps/vulu/lang/en/LC_MESSAGES/vulu.po`'ya eklenir.
 - Çalışma ağacında bu işle ilgisiz, commit edilmemiş arayüz değişiklikleri var. Her commit **yalnız kendi dosyalarını
-  yolla** verir: `git commit -m "..." -- <yollar>`. `git add -A` / `git commit -a` kullanılmaz. Commit mesajları
-  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` ile biter.
+  yolla** verir: `git commit -m "..." -- <yollar>`. `git add -A` / `git commit -a` kullanılmaz. Commit mesajlarına ortak yazar (Co-Authored-By) satırı **eklenmez** (kullanıcı kararı).
 - Mevcut iki başarısız test (`controller::tests::apply_downloads_swaps_and_reports`, `successful_swap_sets_swapped_flag`)
   bu işten önce de başarısızdı; "yeni başarısız test yok" bu ikisi hariç sayılır.
 
