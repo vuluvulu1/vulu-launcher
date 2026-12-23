@@ -2,6 +2,7 @@
 
 mod download;
 pub mod ping;
+pub mod place;
 mod server;
 /// Testler için yerel HTTP sunucusu (diğer crate'lerin testleri `test-server` özelliğiyle kullanır).
 #[cfg(any(test, feature = "test-server"))]
@@ -17,7 +18,7 @@ use server::{ServerResolver, State};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("ağ hatası: {0}")]
+    #[error("{}", http_text(.0))]
     Http(#[from] reqwest::Error),
     #[error("disk hatası ({path}): {source}")]
     Io { path: String, source: std::io::Error },
@@ -47,6 +48,24 @@ impl Error {
             _ => false,
         }
     }
+}
+
+/// Ağ hatasının kullanıcıya gösterilen hâli (teknik ayrıntı hata zincirinde ve günlükte kalır).
+fn http_text(e: &reqwest::Error) -> String {
+    let host = e.url().and_then(|u| u.host_str()).unwrap_or("sunucu");
+    if let Some(s) = e.status() {
+        return format!("ağ hatası: {host} isteği reddetti ({})", s.as_u16());
+    }
+    if e.is_timeout() {
+        return format!("ağ hatası: {host} zamanında yanıt vermedi");
+    }
+    if e.is_connect() {
+        return format!("ağ hatası: {host} adresine bağlanılamadı, internet bağlantını denetle");
+    }
+    if e.is_body() || e.is_decode() {
+        return format!("ağ hatası: {host} ile bağlantı yarıda kesildi");
+    }
+    format!("ağ hatası: {e}")
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

@@ -108,14 +108,17 @@ pub async fn apply(net: &Net, store: &InstanceStore, pack: &SharedPack, meta: &m
         }
     }
 
-    // Paketten gelip artık olmayan ya da sürümü değişen içerik kaldırılır
+    // Paketten gelip artık olmayan ya da sürümü değişen içerik kaldırılır; dosyalar ancak yenileri inince silinir:
+    // yarıda kesilen güncelleme oyunu eksik modla bırakmaz. Diskten kaybolan (ör. antivirüsün sildiği) yeniden iner.
     let mut kept = Vec::new();
+    let mut stale: Vec<String> = Vec::new();
     for c in std::mem::take(&mut meta.content) {
-        let stays = !c.from_pack || wanted.iter().any(|m| m.project_id == c.project_id && m.version_id == c.version_id);
+        let stays = !c.from_pack
+            || wanted.iter().any(|m| m.project_id == c.project_id && m.version_id == c.version_id) && content_present(&dir, &c.file);
         if stays {
             kept.push(c);
         } else {
-            delete_content_file(&dir, &c.file);
+            stale.push(c.file);
         }
     }
     meta.content = kept;
@@ -134,26 +137,31 @@ pub async fn apply(net: &Net, store: &InstanceStore, pack: &SharedPack, meta: &m
     for m in missing.iter().filter(|m| m.manual) {
         queue_manual(&dir, meta, m);
     }
-    // Sahipli kopyalar: başvuru taşıyan akış tokio::spawn içinde "FnOnce is not general enough" hatası veriyor
     let downloads: Vec<PackMod> = missing.iter().filter(|m| !m.manual).map(|m| (*m).clone()).collect();
     let api_base = net.server().map(|s| s.api_base()).unwrap_or_default();
-    let total = downloads.len();
-    let done = std::sync::atomic::AtomicUsize::new(0);
-    futures_util::stream::iter(downloads.into_iter().map(Ok::<PackMod, Error>))
-        .map_ok(|m| {
-            let path = resolve_inside(&dir, &m.file).expect("yukarıda doğrulandı");
-            let (api_base, done) = (&api_base, &done);
-            async move {
-                download_mod(net, api_base, &m, path, job.cancel, job.log).await?;
-                let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                (job.log)(&format!("Modlar indiriliyor... {n}/{total}"));
-                Ok::<_, Error>(())
-            }
-        })
-        .try_buffer_unordered(CONCURRENCY)
-        .try_collect::<Vec<()>>()
-        .await?;
+    // Hazırlık klasörü: inenler önce burada toplanır, hata olursa burada kalır; yeniden denenince kaldığı yerden sürer.
+    let stage = stage_dir(store, pack);
+    let zip = async {
+        download_staged(net, &api_base, &stage, &downloads, job).await?;
+        (job.log)("Paket dosyaları indiriliyor...");
+        fetch_overrides(net, &packs::overrides_url(&api_base, &pack.id), store, job.cancel).await
+    }
+    .await;
+    let zip = match zip {
+        Ok(z) => z,
+        Err(e) => {
+            remove_empty_dirs(&stage);
+            let _ = std::fs::remove_dir(store.path_of(".vulu-tmp"));
+            return Err(e);
+        }
+    };
 
+    // Her şey indi: ancak şimdi instance'a dokunulur
+    for f in &stale {
+        delete_content_file(&dir, f);
+    }
+
+    let mut stale_own = Vec::new();
     for m in &missing {
         // Kullanıcı aynı modu kendisi kurduysa paketinki onun yerini alır
         if let Some(i) =
@@ -161,7 +169,7 @@ pub async fn apply(net: &Net, store: &InstanceStore, pack: &SharedPack, meta: &m
         {
             let own = meta.content.remove(i);
             if !same_file(&own.file, &m.file) {
-                delete_content_file(&dir, &own.file);
+                stale_own.push(own.file);
             }
         }
         meta.content.push(InstalledContent {
@@ -178,8 +186,20 @@ pub async fn apply(net: &Net, store: &InstanceStore, pack: &SharedPack, meta: &m
         });
     }
 
-    (job.log)("Paket dosyaları indiriliyor...");
-    apply_overrides(net, &packs::overrides_url(&api_base, &pack.id), store, &dir, job.cancel).await?;
+    let (st, zp, d) = (stage.clone(), zip.clone(), dir.clone());
+    let placed = tokio::task::spawn_blocking(move || {
+        for f in &stale_own {
+            delete_content_file(&d, f);
+        }
+        crate::cf_modpack::place_staged(&st, &d)?;
+        extract(&zp, &d)
+    })
+    .await
+    .expect("yerleştirme görevi");
+    let _ = std::fs::remove_file(&zip);
+    let _ = std::fs::remove_dir_all(&stage);
+    let _ = std::fs::remove_dir(store.path_of(".vulu-tmp"));
+    placed?;
 
     meta.mc_version = pack.mc_version.clone();
     meta.loader = pack.loader.clone();
@@ -189,6 +209,78 @@ pub async fn apply(net: &Net, store: &InstanceStore, pack: &SharedPack, meta: &m
     meta.shared_pack_id = Some(pack.id.clone());
     meta.shared_pack_revision = pack.revision;
     store.save(meta)
+}
+
+/// İçerik dosyası yerinde mi (kullanıcının kapattığı `.disabled` hâli de sayılır).
+pub fn content_present(dir: &Path, relative: &str) -> bool {
+    let Some(path) = resolve_inside(dir, relative) else { return false };
+    let mut disabled = path.as_os_str().to_owned();
+    disabled.push(DISABLED);
+    path.is_file() || Path::new(&disabled).is_file()
+}
+
+/// vulu paketinin diskte olması gereken ama olmayan dosyaları (elle indirilecekler hariç).
+pub fn missing_files(dir: &Path, meta: &InstanceMeta) -> Vec<String> {
+    let waiting = |f: &str| meta.pending_manual.iter().any(|p| same_file(&format!("{}/{}", p.folder, p.file_name), f));
+    meta.content.iter().filter(|c| c.from_pack && !waiting(&c.file) && !content_present(dir, &c.file)).map(|c| c.file.clone()).collect()
+}
+
+/// Paketin bu revizyonunun hazırlık klasörü: instances/.vulu-tmp/stage-<özet>
+fn stage_dir(store: &InstanceStore, pack: &SharedPack) -> PathBuf {
+    use sha1::Digest;
+    let h = hex::encode(sha1::Sha1::digest(format!("{}#{}", pack.id, pack.revision)));
+    store.path_of(".vulu-tmp").join(format!("stage-{}", &h[..16]))
+}
+
+/// Boş kalan klasörleri siler (inmiş dosyası olan kalır).
+fn remove_empty_dirs(dir: &Path) {
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
+            remove_empty_dirs(&e.path());
+        }
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
+/// Bağlantı koptuğunda bütün turun yinelenmesi: inenler hazırlık klasöründe durduğu için yalnız eksikler iner.
+const ROUNDS: u32 = 3;
+
+async fn download_staged(net: &Net, api_base: &str, stage: &Path, mods: &[PackMod], job: &Job<'_>) -> Result<()> {
+    let mut round = 1;
+    loop {
+        match download_round(net, api_base, stage, mods, job).await {
+            Err(Error::Net(e)) if e.is_transient() && round < ROUNDS => {
+                (job.log)("Bağlantı koptu, kaldığı yerden sürdürülecek...");
+                tokio::select! {
+                    _ = job.cancel.cancelled() => return Err(vulu_net::Error::Cancelled.into()),
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(4 * u64::from(round))) => {}
+                }
+                round += 1;
+            }
+            r => return r,
+        }
+    }
+}
+
+async fn download_round(net: &Net, api_base: &str, stage: &Path, mods: &[PackMod], job: &Job<'_>) -> Result<()> {
+    let total = mods.len();
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    // Sahipli kopyalar: başvuru taşıyan akış tokio::spawn içinde "FnOnce is not general enough" hatası veriyor
+    futures_util::stream::iter(mods.to_vec().into_iter().map(Ok::<PackMod, Error>))
+        .map_ok(|m| {
+            let path = resolve_inside(stage, &m.file).expect("yukarıda doğrulandı");
+            let done = &done;
+            async move {
+                download_mod(net, api_base, &m, path, job.cancel, job.log).await?;
+                let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                (job.log)(&format!("Modlar indiriliyor... {n}/{total}"));
+                Ok::<_, Error>(())
+            }
+        })
+        .try_buffer_unordered(CONCURRENCY)
+        .try_collect::<Vec<()>>()
+        .await?;
+    Ok(())
 }
 
 /// Önce vulu aynası (varsa), inmezse asıl kaynak; sha1/sha512/boyut doğrulanır.
@@ -272,8 +364,8 @@ pub(crate) fn delete_content_file(dir: &Path, relative: &str) {
     }
 }
 
-/// Paket dosyalarının zip'ini indirip instance'a açar.
-async fn apply_overrides(net: &Net, url: &str, store: &InstanceStore, dir: &Path, cancel: &CancellationToken) -> Result<()> {
+/// Paket dosyalarının zip'ini geçici klasöre indirir (açmaz); bozuk zip burada yakalanır.
+async fn fetch_overrides(net: &Net, url: &str, store: &InstanceStore, cancel: &CancellationToken) -> Result<PathBuf> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp_dir = store.path_of(".vulu-tmp");
     std::fs::create_dir_all(&tmp_dir).map_err(|e| Error::io(&tmp_dir, e))?;
@@ -283,15 +375,19 @@ async fn apply_overrides(net: &Net, url: &str, store: &InstanceStore, dir: &Path
         N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let item = DownloadItem { url: url.to_string(), path: zip_path.clone(), sha1: None, size: None, sha512: None };
-    let result = async {
-        net.download_all_cancel(vec![item], 1, vulu_net::Existing::Hash, cancel, |_, _| {}).await?;
-        let (zp, d) = (zip_path.clone(), dir.to_path_buf());
-        tokio::task::spawn_blocking(move || extract(&zp, &d)).await.expect("zip görevi")
+    let check = |p: &Path| -> Result<()> {
+        let f = std::fs::File::open(p).map_err(|e| Error::io(p, e))?;
+        zip_guard(&mut zip::ZipArchive::new(std::io::BufReader::new(f))?, ZIP_MAX_BYTES)
+    };
+    let result = match net.download_all_cancel(vec![item], 1, vulu_net::Existing::Hash, cancel, |_, _| {}).await {
+        Ok(()) => check(&zip_path),
+        Err(e) => Err(e.into()),
+    };
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&zip_path);
+        return Err(e);
     }
-    .await;
-    let _ = std::fs::remove_file(&zip_path);
-    let _ = std::fs::remove_dir(&tmp_dir);
-    result
+    Ok(zip_path)
 }
 
 /// Overrides zip'ini açar: ZipGuard, kök dışı yollar atlanır, `instance.json` yazılmaz, `vulu-pack.json` → options.txt.
@@ -549,6 +645,64 @@ mod tests {
         // İkinci kurulum reddedilir
         let err = install(&net(port), &store, "p1", &job(&cancel)).await.unwrap_err();
         assert!(err.to_string().contains("zaten kurulu"), "{err}");
+    }
+
+    /// Güncelleme yarıda kesilirse eski modlar yerinde kalır; yeniden denenince yalnız eksik dosya iner.
+    #[tokio::test]
+    async fn failed_update_keeps_old_files_and_resumes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(tmp.path());
+        let mut meta = store.create("Deneme Paketi", "1.21.1", "fabric", Some("0.16.0")).unwrap();
+        let dir = store.path_of(&meta.folder);
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        std::fs::write(dir.join("mods/a-1.jar"), b"eski").unwrap();
+        meta.content = vec![content("A", "1", "mods/a-1.jar", true)];
+        meta.shared_pack_id = Some("p1".into());
+        store.save(&meta).unwrap();
+        // B'nin kopyası yok ve asıl adresi de yok: güncelleme düşer
+        let mods = vec![pmod("A", "2", "mods/a-2.jar", b"yeni a"), pmod("B", "1", "mods/b-1.jar", b"bee")];
+        let a = (sha1(b"yeni a"), b"yeni a".to_vec());
+        let port = pack_server(base_pack(mods.clone()), HashMap::from([a.clone()]), zip(&[])).await;
+        let cancel = CancellationToken::new();
+        assert!(update(&net(port), &store, "p1", &job(&cancel)).await.is_err());
+        assert_eq!(std::fs::read(dir.join("mods/a-1.jar")).unwrap(), b"eski", "eski mod silinmez");
+        assert!(!dir.join("mods/a-2.jar").exists(), "iki sürüm yan yana kalmaz");
+        assert_eq!(store.get(&meta.folder).unwrap().shared_pack_revision, 0);
+
+        // İkinci deneme: A sunucuda artık yok ama hazırlık klasöründe duruyor
+        let port = pack_server(base_pack(mods), HashMap::from([(sha1(b"bee"), b"bee".to_vec())]), zip(&[])).await;
+        let pack = packs::get(&net(port), "p1").await.unwrap().unwrap();
+        let kept = stage_dir(&store, &pack).join("mods/a-2.jar").exists();
+        let r = update(&net(port), &store, "p1", &job(&cancel)).await;
+        assert!(kept, "inen dosya hazırlıkta bekler");
+        r.unwrap();
+        assert!(!dir.join("mods/a-1.jar").exists());
+        assert_eq!(std::fs::read(dir.join("mods/a-2.jar")).unwrap(), b"yeni a");
+        assert_eq!(std::fs::read(dir.join("mods/b-1.jar")).unwrap(), b"bee");
+        assert!(!tmp.path().join(".vulu-tmp").exists());
+    }
+
+    /// Diskten kaybolan paket dosyası (antivirüs) fark edilir ve aynı revizyonda yeniden iner.
+    #[tokio::test]
+    async fn vanished_pack_file_is_reported_and_restored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(tmp.path());
+        let port = pack_server(
+            base_pack(vec![pmod("A", "1", "mods/a.jar", b"mod"), pmod("B", "1", "mods/b.jar", b"kapali")]),
+            HashMap::from([(sha1(b"mod"), b"mod".to_vec()), (sha1(b"kapali"), b"kapali".to_vec())]),
+            zip(&[]),
+        )
+        .await;
+        let cancel = CancellationToken::new();
+        let meta = install(&net(port), &store, "p1", &job(&cancel)).await.unwrap();
+        let dir = store.path_of(&meta.folder);
+        std::fs::rename(dir.join("mods/b.jar"), dir.join("mods/b.jar.disabled")).unwrap();
+        assert!(missing_files(&dir, &meta).is_empty(), "kapatılan mod eksik sayılmaz");
+        std::fs::remove_file(dir.join("mods/a.jar")).unwrap();
+        assert_eq!(missing_files(&dir, &meta), ["mods/a.jar"]);
+        let meta = update(&net(port), &store, "p1", &job(&cancel)).await.unwrap();
+        assert!(missing_files(&dir, &meta).is_empty());
+        assert!(dir.join("mods/a.jar").exists() && !dir.join("mods/b.jar").exists());
     }
 
     #[tokio::test]

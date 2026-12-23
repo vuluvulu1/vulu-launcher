@@ -124,7 +124,7 @@ pub async fn install(
             // .part → yeniden adlandırma: yarıda kesilen yazma bozuk profil bırakmaz
             let tmp = path.with_extension("json.part");
             std::fs::write(&tmp, &bytes).map_err(|e| io(&tmp, e))?;
-            std::fs::rename(&tmp, &path).map_err(|e| io(&path, e))?;
+            vulu_net::place::rename(&tmp, &path).map_err(|e| io(&path, e))?;
             Ok(id)
         }
         Loader::Forge => crate::forge::install(net, core, crate::forge::Flavor::Forge, mc, loader_version, java, env, existing).await,

@@ -81,9 +81,9 @@ fn remove_if_exists(p: &Path) {
 pub fn apply(exe: &Path, staged: &Path) -> Result<()> {
     let old = old_path(exe);
     remove_if_exists(&old);
-    std::fs::rename(exe, &old)?;
-    if let Err(e) = std::fs::rename(staged, exe) {
-        let _ = std::fs::rename(&old, exe);
+    vulu_net::place::rename(exe, &old)?;
+    if let Err(e) = vulu_net::place::rename(staged, exe) {
+        let _ = vulu_net::place::rename(&old, exe);
         return Err(e.into());
     }
     #[cfg(unix)]

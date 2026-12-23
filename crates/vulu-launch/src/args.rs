@@ -250,9 +250,10 @@ mod tests {
         let v = fixture("26.3.json");
         let libs = crate::library::resolve(&v, &linux());
         let c = build(&v, &libs, &ctx(), &linux()).unwrap();
-        let a = &c.args;
+        // yol ve sınıf yolu ayırıcısı sisteme göre değişir
+        let a: Vec<String> = c.args.iter().map(|s| s.replace('\\', "/")).collect();
         let cp_i = a.iter().position(|s| s == "-cp").unwrap();
-        assert!(a[cp_i + 1].ends_with(":/r/minecraft_core/versions/26.3/26.3.jar"));
+        assert!(a[cp_i + 1].ends_with(&format!("{}/r/minecraft_core/versions/26.3/26.3.jar", sep())));
         let main_i = a.iter().position(|s| s == "net.minecraft.client.main.Main").unwrap();
         assert!(a[main_i - 1].starts_with("-Dlog4j.configurationFile=/r/minecraft_core/assets/log_configs/"));
         assert_eq!(a[main_i - 2], "-Xmx4096m");

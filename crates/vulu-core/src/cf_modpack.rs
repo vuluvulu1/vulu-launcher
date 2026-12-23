@@ -418,7 +418,11 @@ fn remove_temp(zip: &Path) {
     }
 }
 
+/// vulu paketi hazırlık klasörünün ömrü.
+const STAGE_KEEP: std::time::Duration = std::time::Duration::from_secs(3 * 24 * 3600);
+
 /// Yarım kalmış geçici dosyaları (`instances/.vulu-tmp`) siler: `age`'den eski her şey. Silinen girdi sayısı.
+/// vulu paketinin hazırlık klasörü (`stage-`) üç gün durur: yarıda kalan indirme kaldığı yerden sürebilsin.
 /// Kurulum/değiştirme sürerken çağrılmamalı.
 pub fn sweep_stale_temp(store: &InstanceStore, age: std::time::Duration) -> usize {
     let dir = store.path_of(".vulu-tmp");
@@ -427,7 +431,10 @@ pub fn sweep_stale_temp(store: &InstanceStore, age: std::time::Duration) -> usiz
     let mut swept = 0;
     for e in rd.flatten() {
         let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|m| now.duration_since(m).is_ok_and(|d| d >= age));
-        if !old || !e.file_name().to_string_lossy().starts_with("cf-") {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let staged = name.starts_with("stage-");
+        let expired = !staged || e.metadata().and_then(|m| m.modified()).is_ok_and(|m| now.duration_since(m).is_ok_and(|d| d >= STAGE_KEEP));
+        if !old || !expired || !(staged || name.starts_with("cf-") || name.starts_with("pack-")) {
             continue;
         }
         let p = e.path();
@@ -534,7 +541,7 @@ fn list_overrides(zip_path: &Path, prefix: &str) -> Result<Vec<String>> {
 
 /// Hazırlık klasöründeki dosyaları instance'a taşır (var olanın üzerine yazar). Aynı diskte yeniden adlandırma, olmazsa
 /// kopya. Ortada hata olursa bu çağrının yeni yarattığı dosyalar silinir (iki sürüm yan yana kalmasın).
-fn place_staged(stage: &Path, dir: &Path) -> Result<()> {
+pub(crate) fn place_staged(stage: &Path, dir: &Path) -> Result<()> {
     fn walk(base: &Path, cur: &Path, dir: &Path, created: &mut Vec<PathBuf>) -> Result<()> {
         let mut entries: Vec<_> = std::fs::read_dir(cur).map_err(|e| Error::io(cur, e))?.collect::<std::io::Result<_>>().map_err(|e| Error::io(cur, e))?;
         entries.sort_by_key(|e| e.file_name());
@@ -551,7 +558,7 @@ fn place_staged(stage: &Path, dir: &Path) -> Result<()> {
             }
             let existed = dest.exists();
             make_writable(&dest);
-            if std::fs::rename(&src, &dest).is_err() {
+            if vulu_net::place::rename(&src, &dest).is_err() {
                 std::fs::copy(&src, &dest).map_err(|e| Error::io(&dest, e))?;
                 let _ = std::fs::remove_file(&src);
             }
@@ -627,7 +634,7 @@ fn backup_configs(dir: &Path, version: Option<&str>) -> Result<Option<PathBuf>> 
             std::io::copy(&mut f, &mut w).map_err(|e| Error::io(path, e))?;
         }
         std::io::Write::flush(&mut w.finish()?).map_err(|e| Error::io(&part, e))?;
-        std::fs::rename(&part, &target).map_err(|e| Error::io(&target, e))
+        vulu_net::place::rename(&part, &target).map_err(|e| Error::io(&target, e))
     };
     if let Err(e) = write() {
         let _ = std::fs::remove_file(&part);
@@ -1503,6 +1510,12 @@ mod tests {
         std::fs::write(t.join("cf-1-1.zip"), "taze").unwrap();
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
         for p in [t.join("cf-1-0.zip"), t.join("cf-switch-1-0")] {
+            #[cfg(windows)]
+            let f = {
+                use std::os::windows::fs::OpenOptionsExt;
+                std::fs::OpenOptions::new().write(true).custom_flags(0x0200_0000).open(&p).unwrap()
+            };
+            #[cfg(not(windows))]
             let f = std::fs::File::open(&p).unwrap();
             f.set_modified(old).unwrap();
         }

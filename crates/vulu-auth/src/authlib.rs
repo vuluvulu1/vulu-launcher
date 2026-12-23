@@ -62,7 +62,7 @@ async fn fetch_latest(
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("jar.tmp");
     std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    vulu_net::place::rename(&tmp, &path).map_err(|e| e.to_string())?;
     for old in jars(folder).into_iter().filter(|p| p != &path) {
         let _ = std::fs::remove_file(old);
     }

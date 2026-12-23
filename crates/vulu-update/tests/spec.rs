@@ -49,3 +49,19 @@ fn feed_parses_camel_case() {
     assert_eq!(f.published_at, "2026-12-10T00:00:00Z");
     assert_eq!(f.size, 5);
 }
+
+/// Yayındaki sürüm: canlı beslemenin imzası gömülü anahtarla doğrulanır, dosya iner, boyutu ve sha256'sı tutar.
+/// Ağ ister: `cargo test -p vulu-update --test spec -- --ignored`
+#[test]
+#[ignore = "canlı sunucuya bağlanır"]
+fn live_release_is_signed_and_intact() {
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let net = vulu_net::Net::new().unwrap();
+        let l = vulu_update::fetch::latest(&net, Channel::Stable).await.unwrap().expect("yayın var");
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("vulu.bin");
+        vulu_update::fetch::download_asset(&net, &l, &dest, &|_, _| {}).await.unwrap();
+        assert_eq!(std::fs::metadata(&dest).unwrap().len(), l.feed.size);
+    });
+}

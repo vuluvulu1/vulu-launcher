@@ -238,7 +238,8 @@ mod tests {
     fn removes_only_the_shortcut_of_that_pack() {
         let d = tempfile::tempdir().unwrap();
         let (desk, icons) = (d.path().join("desk"), d.path().join("icons"));
-        let exe = Path::new("/opt/vulu/vulu");
+        let exe = &d.path().join("vulu.exe");
+        std::fs::write(exe, b"x").unwrap();
         let args = ["--play".to_string(), "benim-paket".to_string()];
         let f = create(&desk, &icons, exe, &Shortcut { name: "Benim paket", args: &args, icon_png: None }).unwrap();
         assert!(!remove_play(&desk, "Benim paket", "baska-klasor"), "başka paketin kısayolu");
