@@ -639,3 +639,9 @@ msgstr "Unread messages: {}"
 
 msgid "Simge durumuna küçült"
 msgstr "Minimize"
+
+msgid "Büyüt"
+msgstr "Maximize"
+
+msgid "Önceki boyut"
+msgstr "Restore"

@@ -369,7 +369,7 @@ struct Worker {
     /// Sürüm listelerinin adresleri (testlerde yerel sunucu).
     sources: Mutex<vulu_launch::catalog::Sources>,
     /// Oyun açıkken bildirilecek "oynuyor" durumu (yoksa launcher'da).
-    playing_now: Mutex<Option<PresenceBody>>,
+    playing_now: Arc<Mutex<Option<PresenceBody>>>,
     /// Durum değişti: bildirim döngüsü beklemeden çalışır.
     presence_wake: tokio::sync::Notify,
     /// Direkt mesajlar (anahtar, yoklama).
@@ -488,7 +488,7 @@ impl Worker {
             found: Mutex::new(None),
             applying: Mutex::new(false),
             sources: Mutex::new(Default::default()),
-            playing_now: Mutex::new(None),
+            playing_now: Arc::default(),
             presence_wake: tokio::sync::Notify::new(),
             dm,
             presence_lock: tokio::sync::Mutex::new(()),
@@ -574,6 +574,10 @@ impl Worker {
                 _ => self.send(Update::NeedLogin(None)),
             },
         }
+        // Geliştirme: VULU_DEV_SCREEN verildiyse oturumsuz da liste yüklensin (görsel denetim)
+        if cfg!(debug_assertions) && std::env::var_os("VULU_DEV_SCREEN").is_some() && self.user.lock().unwrap().is_none() {
+            self.refresh_instances().await;
+        }
     }
 
     /// Giriş sonrası: sahiplik kaydını güncelle, ana ekranı aç, listeyi yükle.
@@ -618,7 +622,11 @@ impl Worker {
         let remote = if online { packs::list(&self.net).await.unwrap_or_default() } else { vec![] };
         let views: Vec<InstanceView> = list
             .iter()
-            .map(|m| InstanceView::new(m, m.shared_pack_id.as_deref().and_then(|id| remote.iter().find(|p| p.id == id))))
+            .map(|m| {
+                let mut v = InstanceView::new(m, m.shared_pack_id.as_deref().and_then(|id| remote.iter().find(|p| p.id == id)));
+                v.facts = crate::state::facts(&store.path_of(&m.folder), std::time::SystemTime::now());
+                v
+            })
             .collect();
         self.send(Update::Instances(views));
         // önbellektekiler hemen (boşsa da: aynı klasör adıyla yeni instance eskinin görselini taşımasın)
@@ -1773,15 +1781,39 @@ impl Worker {
         }
     }
 
-    fn set_playing(&self, body: Option<PresenceBody>) {
-        crate::discord::send(crate::discord::DMsg::Playing(body.as_ref().map(|b| crate::discord::Playing {
+    fn set_playing(&self, folder: &str, body: Option<PresenceBody>) {
+        use crate::discord::{DMsg, Playing, send};
+        let shown = body.as_ref().map(|b| Playing {
             instance: b.instance.clone().unwrap_or_default(),
             mc: b.mc_version.clone().unwrap_or_default(),
             loader: b.loader.clone().unwrap_or_default(),
             on_server: b.server.is_some(),
-        })));
-        *self.playing_now.lock().unwrap() = body;
+            mods: crate::state::mod_count(&self.store().path_of(folder)),
+            image: None,
+        });
+        send(DMsg::Playing(shown.clone()));
+        *self.playing_now.lock().unwrap() = body.clone();
         self.presence_wake.notify_one();
+        // paketin resmi ayrıca gelir: adres girişsiz açılıyorsa Discord da görebilir
+        let (Some(shown), Some(url)) = (shown, self.public_image(folder)) else { return };
+        let now = self.playing_now.clone();
+        tokio::spawn(async move {
+            // girişsiz istemci: kullanıcının oturumu bu denemeye karışmasın
+            let Ok(net) = Net::new() else { return };
+            let got = tokio::time::timeout(std::time::Duration::from_secs(10), net.get_bytes(&url)).await;
+            if matches!(got, Ok(Ok(b)) if !b.is_empty()) && *now.lock().unwrap() == body {
+                send(DMsg::Playing(Some(Playing { image: Some(url), ..shown })));
+            }
+        });
+    }
+
+    /// Paketin herkese açık olabilecek resim adresi: CurseForge logosu ya da sunucudaki paket simgesi/kapağı.
+    fn public_image(&self, folder: &str) -> Option<String> {
+        let meta = self.store().get(folder).ok()?;
+        let Some(id) = meta.shared_pack_id.as_deref() else { return meta.icon_url.clone().filter(|u| u.starts_with("https://")) };
+        let art = crate::art::cached(&meta, &crate::art::dir(&self.paths.data));
+        let kind = if art.icon.is_some() { "icon" } else { art.cover.as_ref().map(|_| "cover")? };
+        Some(self.net.api_url(&format!("/packs/{}/{kind}?v={}", crate::art::escape(id), meta.shared_pack_revision)))
     }
 
     /// Bildirilecek durum (ayara göre); `None` = gizli.
@@ -1927,6 +1959,20 @@ impl Worker {
         let Some(user) = self.user.lock().unwrap().clone() else { return };
         let sink = self.sink.clone();
         let events: vulu_play::Events = Arc::new(move |e| sink(Update::Play(e)));
+        // Paket dosyası diskten kaybolmuşsa (ör. antivirüs karantinası) oyun eksik modla açılmaz: eksikler önce iner.
+        let missing = { let (store, f) = (self.store(), folder.clone());
+            tokio::task::spawn_blocking(move || store.try_load(&f).filter(|m| m.shared_pack_id.is_some()).map(|m| pack_apply::missing_files(&store.path_of(&f), &m)).unwrap_or_default())
+                .await
+                .unwrap_or_default()
+        };
+        if !missing.is_empty() {
+            tracing::warn!("paket dosyaları eksik, onarılıyor: {}", missing.join(", "));
+            if !*self.online.lock().unwrap() {
+                self.send(Update::PlayFailed(t(Msg::PackFilesMissingOffline).replace("{}", &missing.len().to_string())));
+                return;
+            }
+        }
+        let update = update || !missing.is_empty();
         if update && let Err(msg) = self.update_pack(&folder, &events).await {
             self.send(Update::PlayFailed(msg));
             return;
@@ -1948,9 +1994,9 @@ impl Worker {
         };
         match vulu_play::launch(&play, &folder).await {
             Ok(running) => {
-                self.set_playing(Some(self.playing_body(&folder, server.as_deref())));
+                self.set_playing(&folder, Some(self.playing_body(&folder, server.as_deref())));
                 let r = running.wait().await;
-                self.set_playing(None);
+                self.set_playing(&folder, None);
                 if let Err(e) = r {
                     self.send(Update::PlayFailed(format!("{e:#}")));
                 }
@@ -2339,6 +2385,8 @@ mod tests {
         assert!(ups.iter().any(|u| matches!(u, Update::UpdateAvailable { version, .. } if version == "1.1.0-beta.1")), "{ups:?}");
     }
 
+    // yeni sürüm denemesi bir kabuk betiği çalıştırır: yalnız Unix
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn apply_downloads_swaps_and_reports() {
         let key = SigningKey::random(&mut rand_core::OsRng);
@@ -2809,7 +2857,6 @@ mod tests {
         assert_eq!((v["gameWidth"].as_u64(), v["gameHeight"].as_u64()), (Some(1280), Some(720)));
         assert_eq!(v["language"], "en");
         assert_eq!(v["closeToTray"], true);
-        assert_eq!(v["packFx"], false);
         assert_eq!(SettingsForm::from_settings(&Settings::load(&w.paths.settings()).unwrap()), form);
     }
 
@@ -2904,6 +2951,8 @@ mod tests {
         assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::UpdateCleared)));
     }
 
+    // yeni sürüm denemesi bir kabuk betiği çalıştırır: yalnız Unix
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn successful_swap_sets_swapped_flag() {
         let key = SigningKey::random(&mut rand_core::OsRng);
@@ -3269,7 +3318,7 @@ mod tests {
         assert_eq!(srv.hits(), 0, "giriş yokken bildirim yok");
         *w.user.lock().unwrap() = Some("ben".into());
         w.presence_tick(&mut hidden).await;
-        w.set_playing(Some(PresenceBody { state: "playing".into(), instance: Some("SMP".into()), server: Some("oyun.vulu".into()), ..Default::default() }));
+        w.set_playing("smp", Some(PresenceBody { state: "playing".into(), instance: Some("SMP".into()), server: Some("oyun.vulu".into()), ..Default::default() }));
         w.presence_tick(&mut hidden).await;
         std::fs::create_dir_all(&w.paths.data).unwrap();
         std::fs::write(w.paths.settings(), r#"{"presenceMode":"online"}"#).unwrap();

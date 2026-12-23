@@ -55,9 +55,9 @@ export component BackupsBody inherits VerticalLayout {
             wl := VerticalLayout {
                 spacing: 4px;
                 for w[i] in root.worlds: Rectangle {
-                    height: 46px; border-radius: 10px;
-                    background: i == root.selected ? Theme.card : wt.has-hover ? #1f1915 : transparent;
-                    border-width: 1px; border-color: i == root.selected ? Theme.accent.with-alpha(0.85) : transparent;
+                    height: 46px; border-radius: Theme.radius;
+                    background: i == root.selected ? Theme.card : wt.has-hover ? #181818 : transparent;
+                    border-width: 0px;
                     animate background { duration: Theme.quick; }
                     accessible-role: button; accessible-label: w.name; accessible-item-selected: i == root.selected;
                     accessible-action-default => { root.select-world(i); }
@@ -76,7 +76,7 @@ export component BackupsBody inherits VerticalLayout {
             HorizontalLayout {
                 spacing: 8px;
                 Text {
-                    text: root.worlds[root.selected].name; color: Theme.ink-bright; font-family: Theme.serif; font-size: 18px; font-weight: 600;
+                    text: root.worlds[root.selected].name; color: Theme.ink-bright; font-size: 18px; font-weight: 600;
                     vertical-alignment: center; overflow: elide;
                 }
                 PrimaryButton {

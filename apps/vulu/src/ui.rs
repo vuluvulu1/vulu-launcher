@@ -255,11 +255,24 @@ fn instance_row(i: &crate::state::InstanceView) -> InstanceRow {
         name: i.name.clone().into(),
         meta: i.meta_line.clone().into(),
         update: i.update_available,
+        facts: i.facts.clone().into(),
         initial: initial.into(),
         ..Default::default()
     };
     crate::art::fill(&i.folder, &mut row);
     row
+}
+
+/// Arka plan resmini seçili pakete (ya da giriş ekranına) ve pencere boyutuna uydurur.
+pub fn sync_backdrop(ui: &MainWindow, h: &Home) {
+    let Some((art, instances)) = crate::PATHS.with(|p| p.borrow().clone()) else { return };
+    let scene = match h.instances.get(h.selected) {
+        Some(i) if ui.get_screen() == 2 => {
+            crate::backdrop::Scene::Pack { folder: i.folder.clone(), cover: crate::art::cover_path(&i.folder) }
+        }
+        _ => crate::backdrop::Scene::Door,
+    };
+    crate::backdrop::sync(ui, scene, art, instances);
 }
 
 /// Durumu pencereye yazar.
@@ -282,6 +295,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
         .collect();
     ui.set_instances(ModelRc::from(Rc::new(VecModel::from(rows))));
     ui.set_selected(h.selected as i32);
+    sync_backdrop(ui, h);
     let packs: Vec<PackRow> = h
         .packs
         .iter()
@@ -294,8 +308,8 @@ pub fn render(ui: &MainWindow, h: &Home) {
                 installed: p.installed,
                 has_icon: icon.is_some(),
                 icon: icon.unwrap_or_default(),
-                has_cover: cover.is_some(),
-                cover: cover.unwrap_or_default(),
+                has_cover: true,
+                cover: cover.unwrap_or_else(|| crate::art::scenery_image(&p.id, 320, 140)),
                 initial: initial(&p.name).into(),
             }
         })

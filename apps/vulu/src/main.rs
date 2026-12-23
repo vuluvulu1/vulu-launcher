@@ -2,9 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod art;
+mod backdrop;
 mod community;
 mod dms;
 mod radio;
+mod scenery;
 mod controller;
 mod discord;
 mod chrome;
@@ -49,6 +51,8 @@ thread_local! {
     static RESTART: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     /// Ana pencere gösterildi ve sağlık işareti bekliyor (temiz çıkışta da işaretlenir).
     static HEALTH_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Arka plan için görsel önbelleği ve instance klasörü.
+    static PATHS: RefCell<Option<(std::path::PathBuf, std::path::PathBuf)>> = const { RefCell::new(None) };
     static DEV_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// İkinci kopyadan gelen işi (kısayol) çalışan kopyaya veren işlev.
     static ACTION_SINK: RefCell<Option<ActionSink>> = const { RefCell::new(None) };
@@ -255,6 +259,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         ui.global::<Theme>().set_serif("Georgia".into());
         ui.global::<Theme>().set_mono("Consolas".into());
     }
+    PATHS.with(|p| *p.borrow_mut() = Some((art::dir(&paths.data), paths.instances())));
     HOME.with(|h| {
         let st = UiState::load(&paths.ui_state());
         let mut h = h.borrow_mut();
@@ -473,24 +478,19 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             }
         });
     }
-    // özel üst bar: sürükle, küçült, kapat (kapatma tepsi kuralından geçer)
+    // özel üst bar, büyütme, tam ekran, kenardan boyutlandırma ve son boyut (kapatma tepsi kuralından geçer)
+    chrome::setup(&ui, paths.data.join("pencere.json"));
     {
         let w = ui.as_weak();
-        ui.on_win_drag(move || {
+        ui.on_win_resized(move || {
             if let Some(ui) = w.upgrade() {
-                chrome::drag(ui.window());
-            }
-        });
-        let w = ui.as_weak();
-        ui.on_win_minimize(move || {
-            if let Some(ui) = w.upgrade() {
-                ui.window().set_minimized(true);
-            }
-        });
-        let w = ui.as_weak();
-        ui.on_win_close(move || {
-            if let Some(ui) = w.upgrade() {
-                ui.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
+                chrome::resized(&ui);
+                HOME.with(|h| {
+                    // boyut iletisi bir çizimin içinden de gelebilir
+                    if let Ok(h) = h.try_borrow() {
+                        ui::sync_backdrop(&ui, &h);
+                    }
+                });
             }
         });
     }
@@ -1036,7 +1036,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                             discord::send(discord::DMsg::Hidden(false));
                             let _ = w.upgrade_in_event_loop(|ui| {
                                 let _ = ui.show();
-                chrome::round_corners(ui.window());
+                                chrome::round_corners(ui.window());
                             });
                         });
                         let on_quit: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(|| {
@@ -1080,7 +1080,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 if let Some(ui) = uw.upgrade() {
                     ui.set_entered(false);
                     let _ = ui.show();
-                chrome::round_corners(ui.window());
+                    chrome::round_corners(ui.window());
                     // pencere göründü: birkaç sn ayakta kalırsa yeni sürüm sağlıklı sayılır
                     if health.is_some() {
                         HEALTH_PENDING.with(|p| p.set(true));

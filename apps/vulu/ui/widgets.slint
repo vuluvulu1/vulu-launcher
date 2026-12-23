@@ -2,64 +2,25 @@ import { Theme } from "theme.slint";
 import { Icon } from "icons.slint";
 export { Icon }
 
-// ── ex libris süsleri: OYNA plakasının dili (çift çerçeve, ince iç çizgi, küçük elmas) ──
-
-/// Küçük elmas (koyu halkalı: çerçeve çizgisinin üstüne oturur).
-export component Diamond inherits Path {
+/// Küçük yuvarlak işaret (okunmamış, güncelleme var).
+export component Dot inherits Rectangle {
     in property <color> tint: Theme.accent;
-    in property <length> size: 9px;
-    in property <color> ring: Theme.raised;
+    in property <length> size: 7px;
     width: root.size; height: root.size;
-    viewbox-width: 11; viewbox-height: 11;
-    commands: "M5.5 0L11 5.5L5.5 11L0 5.5z";
-    fill: root.tint;
-    stroke: root.ring; stroke-width: 2px;
+    border-radius: root.size / 2;
+    background: root.tint;
     accessible-role: none;
 }
 
-/// Süslü ayraç: iki yana sönen çizgi, ortada elmas.
-export component Flourish inherits Rectangle {
-    in property <color> tint: Theme.accent;
-    height: 9px;
-    Rectangle { x: 0; y: 4px; width: parent.width / 2 - 9px; height: 1px; background: @linear-gradient(90deg, #00000000 0%, root.tint.with-alpha(0.55) 100%); }
-    Rectangle { x: parent.width / 2 + 9px; y: 4px; width: parent.width / 2 - 9px; height: 1px; background: @linear-gradient(90deg, root.tint.with-alpha(0.55) 0%, #00000000 100%); }
-    Diamond { x: (parent.width - self.width) / 2; y: 0; size: 9px; tint: root.tint; ring: transparent; }
+/// Bölüm başlığı: küçük, BÜYÜK HARF, aralıklı yazı.
+export component Heading inherits Text {
+    color: Theme.muted; font-size: 11px; letter-spacing: 1px; font-weight: 600; vertical-alignment: center;
 }
 
-/// Bölüm başlığı: elmas, BÜYÜK HARF yazı, sağa sönen ince çizgi.
-export component Heading inherits HorizontalLayout {
-    in property <string> text;
-    spacing: 7px; height: 14px;
-    Diamond { y: (parent.height - self.height) / 2; size: 7px; tint: Theme.accent.with-alpha(0.8); ring: transparent; }
-    Text { text: root.text; color: Theme.muted; font-size: 11px; letter-spacing: 1.2px; font-weight: 600; vertical-alignment: center; }
-    Rectangle {
-        horizontal-stretch: 1;
-        Rectangle { y: (parent.height - 1px) / 2; height: 1px; background: @linear-gradient(90deg, Theme.rule 0%, #00000000 100%); }
-    }
-}
-
-/// Kartın süsü: kenardan 5 px içeride ince kehribar çizgi, üst ortasında elmas (kartın en üstüne, `clip`li karta konur).
-export component CardFrame inherits Rectangle {
-    in property <color> tint: Theme.accent.with-alpha(0.16);
-    Rectangle {
-        x: 5px; y: 5px; width: parent.width - 10px; height: parent.height - 10px;
-        border-radius: Theme.radius-lg - 4px; border-width: 1px; border-color: root.tint;
-    }
-    Diamond { x: (parent.width - self.width) / 2; y: 5px - self.height / 2; size: 11px; tint: Theme.accent.with-alpha(0.8); }
-}
-
-/// Başlık altı çizgisi: solda elmas, sağa sönen çizgi.
+/// İnce ayraç çizgisi.
 export component Rule inherits Rectangle {
-    height: 7px;
-    Diamond { x: 0; y: 0; size: 7px; tint: Theme.accent.with-alpha(0.7); ring: transparent; }
-    Rectangle { x: 12px; y: 3px; width: parent.width - 12px; height: 1px; background: @linear-gradient(90deg, Theme.accent.with-alpha(0.45) 0%, Theme.rule 35%, #00000000 100%); }
-}
-
-/// İç çerçeve: ince çizgi (çift çerçeve görünümü). Yerini çağıran verir (kenardan birkaç px içeride).
-export component InnerFrame inherits Rectangle {
-    in property <color> tint: Theme.accent.with-alpha(0.3);
-    in property <length> radius: 4px;
-    border-radius: root.radius; border-width: 1px; border-color: root.tint;
+    height: 1px;
+    background: Theme.line;
 }
 
 export component Field inherits Rectangle {
@@ -98,8 +59,7 @@ export component Field inherits Rectangle {
     }
 }
 
-/// Ana eylem: OYNA'nın küçük kardeşi, koyu plaka, kehribar çerçeve, ince iç çizgi, kehribar yazı. Üstüne gelince
-/// plaka içten ısınır, çerçeve ışır.
+/// Ana eylem: dolu turuncu düğme, koyu yazı.
 export component PrimaryButton inherits Rectangle {
     in property <string> text;
     in property <string> icon;
@@ -110,32 +70,25 @@ export component PrimaryButton inherits Rectangle {
     // yatay yerleşimde içeriği kadar (genişlik verilmediyse)
     horizontal-stretch: 0;
     min-width: label.preferred-width + (root.icon != "" ? 50px : 30px);
-    border-radius: 6px;
-    border-width: 1px;
-    border-color: !root.enabled ? Theme.rule : root.hot ? Theme.accent-edge : Theme.accent.with-alpha(0.85);
-    background: !root.enabled ? Theme.card
-        : touch.pressed ? @linear-gradient(180deg, #1d150d 0%, #2a1e12 100%)
-        : root.hot ? @linear-gradient(180deg, #3f2b16 0%, #271a0f 100%)
-        : @linear-gradient(180deg, #2e2114 0%, #1d150d 100%);
-    drop-shadow-blur: root.hot ? 16px : 0px; drop-shadow-color: Theme.accent.with-alpha(0.28); drop-shadow-offset-y: 3px;
-    animate background, border-color, drop-shadow-blur { duration: Theme.quick; }
+    border-radius: Theme.radius;
+    background: !root.enabled ? Theme.card : touch.pressed ? Theme.accent-lo : root.hot ? Theme.accent-hi : Theme.accent;
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
     accessible-action-default => { if (root.enabled) { root.clicked(); } }
-    InnerFrame { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; radius: 3px; tint: root.enabled ? Theme.accent.with-alpha(root.hot ? 0.45 : 0.3) : Theme.line; }
     HorizontalLayout {
         alignment: center; spacing: 7px;
-        if root.icon != "": Icon { name: root.icon; tint: root.enabled ? (root.hot ? #f3c98c : #e8b878) : Theme.faint; size: 15px; y: (parent.height - self.height) / 2; }
+        if root.icon != "": Icon { name: root.icon; tint: root.enabled ? Theme.accent-ink : Theme.faint; size: 15px; y: (parent.height - self.height) / 2; }
         label := Text {
-            text: root.text; color: !root.enabled ? Theme.faint : root.hot ? #f3c98c : #e8b878;
+            text: root.text; color: root.enabled ? Theme.accent-ink : Theme.faint;
             font-size: 13px; font-weight: 600; vertical-alignment: center;
         }
     }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
 }
 
-/// İkincil eylem: koyu kart üstünde ince kenar; `tint` metin rengi (tehlikeli işler için Theme.danger-soft).
+/// İkincil eylem: düz kart zemini, ince kenar; `tint` metin rengi (tehlikeli işler için Theme.danger-soft).
 export component GhostButton inherits Rectangle {
     in property <string> text;
     in property <string> icon;
@@ -145,23 +98,19 @@ export component GhostButton inherits Rectangle {
     height: 34px;
     horizontal-stretch: 0;
     min-width: label.preferred-width + (root.icon != "" ? 46px : 26px);
-    border-radius: 6px;
+    border-radius: Theme.radius;
     border-width: 1px;
-    border-color: touch.has-hover && root.enabled ? (root.tint == Theme.ink ? Theme.muted : root.tint) : Theme.rule;
-    background: touch.pressed ? Theme.paper-deep : touch.has-hover && root.enabled ? Theme.card.brighter(8%) : Theme.card;
+    border-color: touch.has-hover && root.enabled ? (root.tint == Theme.ink ? Theme.faint : root.tint.with-alpha(0.6)) : Theme.rule;
+    background: touch.pressed ? Theme.paper-deep : touch.has-hover && root.enabled ? Theme.card.brighter(10%) : Theme.card;
     opacity: root.enabled ? 1 : 0.45;
     animate border-color, background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
     accessible-action-default => { if (root.enabled) { root.clicked(); } }
-    InnerFrame {
-        x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; radius: 3px;
-        tint: touch.has-hover && root.enabled ? (root.tint == Theme.ink ? Theme.accent : root.tint).with-alpha(0.3) : Theme.line.with-alpha(0.9);
-    }
     HorizontalLayout {
         alignment: center; spacing: 6px;
-        if root.icon != "": Icon { name: root.icon; tint: root.tint == Theme.ink ? Theme.accent : root.tint; size: 15px; y: (parent.height - self.height) / 2; }
+        if root.icon != "": Icon { name: root.icon; tint: root.tint == Theme.ink ? Theme.ink-soft : root.tint; size: 15px; y: (parent.height - self.height) / 2; }
         label := Text { text: root.text; color: root.tint; font-size: 13px; vertical-alignment: center; }
     }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
@@ -177,37 +126,33 @@ export component IconButton inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked();
     width: 32px; height: 32px;
-    border-radius: self.height / 2;
+    border-radius: Theme.radius;
     opacity: root.enabled ? 1 : 0.4;
-    background: root.solid ? (touch.has-hover ? #110e0be6 : #110e0bb3) : touch.has-hover && root.enabled ? Theme.card : transparent;
+    background: root.solid ? (touch.has-hover ? #0f0f0fe6 : #0f0f0fb3) : touch.has-hover && root.enabled ? #ffffff24 : transparent;
     animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
     accessible-action-default => { if (root.enabled) { root.clicked(); } }
     Icon { name: root.icon; tint: root.tint; size: 16px; }
-    if root.dot: Rectangle {
-        x: parent.width - 12px; y: 6px; width: 7px; height: 7px; border-radius: 4px; background: Theme.accent;
-    }
+    if root.dot: Dot { x: parent.width - 11px; y: 5px; }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
-/// Simge + yazı hap düğmesi (resmin üstündeki gezinme).
+/// Simge + yazı düğmesi (üst gezinme).
 export component Pill inherits Rectangle {
     in property <string> text;
     in property <string> icon;
     in property <bool> enabled: true;
-    /// okunmamış işareti (sağ üstte küçük elmas)
+    /// okunmamış işareti (sağ üstte küçük nokta)
     in property <bool> dot: false;
     callback clicked();
     height: 30px;
     width: label.preferred-width + (root.icon != "" ? 44px : 26px);
-    border-radius: 15px;
-    background: touch.has-hover && root.enabled ? #110e0be6 : #110e0bb3;
-    border-width: 1px; border-color: touch.has-hover && root.enabled ? Theme.accent.with-alpha(0.55) : Theme.rule.with-alpha(0.7);
+    border-radius: Theme.radius;
+    background: touch.has-hover && root.enabled ? #ffffff24 : transparent;
     opacity: root.enabled ? 1 : 0.5;
-    animate background, border-color { duration: Theme.quick; }
-    InnerFrame { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; radius: 12px; tint: touch.has-hover && root.enabled ? Theme.accent.with-alpha(0.25) : Theme.line.with-alpha(0.6); }
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
@@ -217,13 +162,13 @@ export component Pill inherits Rectangle {
         if root.icon != "": Icon { name: root.icon; tint: Theme.ink-soft; size: 14px; y: (parent.height - self.height) / 2; }
         label := Text { text: root.text; color: Theme.ink; font-size: 12px; vertical-alignment: center; }
     }
-    if root.dot: Diamond { x: parent.width - 9px; y: -2px; size: 11px; tint: Theme.accent-edge; ring: Theme.paper; }
+    if root.dot: Dot { x: parent.width - 9px; y: 3px; }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
 export component Link inherits Text {
     callback clicked();
-    color: touch.has-hover ? Theme.accent-edge : Theme.accent;
+    color: touch.has-hover ? Theme.accent-hi : Theme.accent;
     font-size: 13px;
     accessible-role: button;
     accessible-label: self.text;
@@ -236,16 +181,14 @@ export component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> on;
     callback clicked();
-    width: label.preferred-width + 22px; height: 28px; border-radius: 14px;
-    // seçili: koyu plaka, kehribar çift çerçeve ve yazı (dolgu yok)
-    background: root.on ? transparent : touch.has-hover ? Theme.card : Theme.well;
-    border-width: 1px; border-color: root.on ? Theme.accent : touch.has-hover ? Theme.faint : Theme.rule;
-    animate border-color { duration: Theme.quick; }
+    width: label.preferred-width + 22px; height: 28px; border-radius: Theme.radius;
+    // seçili: soluk turuncu zemin, turuncu yazı
+    background: root.on ? Theme.accent-soft : touch.has-hover ? Theme.card : transparent;
+    border-width: 1px; border-color: root.on ? Theme.accent.with-alpha(0.5) : Theme.rule;
+    animate background, border-color { duration: Theme.quick; }
     accessible-role: button; accessible-label: root.text; accessible-checked: root.on;
     accessible-action-default => { root.clicked(); }
-    if root.on: Rectangle { border-radius: parent.border-radius; background: @linear-gradient(180deg, #3a2816 0%, #241a10 100%); }
-    if root.on: InnerFrame { x: 2.5px; y: 2.5px; width: parent.width - 5px; height: parent.height - 5px; radius: 11.5px; tint: Theme.accent.with-alpha(0.35); }
-    label := Text { text: root.text; color: root.on ? #e8b878 : Theme.ink-soft; font-size: 12px; font-weight: root.on ? 600 : 400; }
+    label := Text { text: root.text; color: root.on ? Theme.accent-edge : Theme.ink-soft; font-size: 12px; font-weight: root.on ? 600 : 400; }
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
@@ -289,9 +232,9 @@ export component Check inherits Rectangle {
             width: 18px; height: 18px; y: (parent.height - self.height) / 2;
             border-width: 1px; border-radius: 5px;
             border-color: root.checked ? Theme.accent : touch.has-hover ? Theme.muted : Theme.rule;
-            background: root.checked ? #2e2114 : Theme.well;
+            background: root.checked ? Theme.accent : Theme.well;
             animate background { duration: Theme.quick; }
-            if root.checked: Icon { name: "check"; tint: #e8b878; size: 14px; }
+            if root.checked: Icon { name: "check"; tint: Theme.accent-ink; size: 14px; }
         }
         Text { text: root.text; color: Theme.ink; font-size: 14px; vertical-alignment: center; opacity: root.enabled ? 1 : 0.5; }
     }
@@ -370,7 +313,7 @@ export component Tile inherits Rectangle {
     horizontal-stretch: 1;
     border-radius: 10px;
     border-width: 1px;
-    border-color: touch.has-hover && root.enabled ? Theme.accent.with-alpha(0.6) : Theme.rule;
+    border-color: touch.has-hover && root.enabled ? Theme.faint : Theme.rule;
     background: touch.pressed ? Theme.paper-deep : touch.has-hover && root.enabled ? Theme.card.brighter(6%) : Theme.card;
     opacity: root.enabled ? 1 : 0.5;
     animate border-color, background { duration: Theme.quick; }
@@ -381,7 +324,7 @@ export component Tile inherits Rectangle {
     VerticalLayout {
         padding: 11px; padding-top: 10px; spacing: 3px;
         // sabit genişlikli simge dikey yerleşimi daraltmasın diye ayrı kutuda
-        Rectangle { height: 18px; Icon { x: 0; name: root.icon; tint: Theme.accent; size: 18px; } }
+        Rectangle { height: 18px; Icon { x: 0; name: root.icon; tint: Theme.ink-soft; size: 18px; } }
         Text { text: root.title; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
         Text { text: root.note; color: Theme.muted; font-size: 11px; overflow: elide; }
     }
@@ -422,15 +365,15 @@ export component Thumb inherits Rectangle {
     width: root.size; height: root.size;
     border-radius: root.size * 0.24;
     clip: true;
-    background: root.has-image ? Theme.well : Theme.accent-soft;
-    border-width: root.has-image ? 0px : 1px; border-color: Theme.accent.with-alpha(0.3);
+    background: root.has-image ? Theme.well : Theme.card;
+    border-width: root.has-image ? 0px : 1px; border-color: Theme.rule;
     accessible-role: none;
     // küçük piksel simgeler (16–32 px) keskin büyür; büyük resimler yumuşak küçülür
     if root.has-image && root.image.width <= 32: Image { width: parent.width; height: parent.height; source: root.image; image-fit: ImageFit.contain; image-rendering: pixelated; accessible-role: none; }
     if root.has-image && root.image.width > 32: Image { width: parent.width; height: parent.height; source: root.image; image-fit: ImageFit.contain; accessible-role: none; }
     if !root.has-image && root.letter != "": Text {
-        text: root.letter; font-family: Theme.serif; font-weight: 700; font-size: root.size * 0.46; color: Theme.accent-edge;
+        text: root.letter; font-weight: 600; font-size: root.size * 0.44; color: Theme.ink-soft;
         accessible-role: none;
     }
-    if !root.has-image && root.letter == "": Icon { name: root.glyph; tint: Theme.accent-edge; size: root.size * 0.5; }
+    if !root.has-image && root.letter == "": Icon { name: root.glyph; tint: Theme.muted; size: root.size * 0.5; }
 }

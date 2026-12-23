@@ -10,8 +10,8 @@ use super::decide::{FxInput, FxKind, decide};
 /// Bugünkü tema. Tema seçimi gelince ayardan okunur.
 pub const THEME: &str = "vulu";
 
-/// Yeni karenin alınma gecikmesi: arayüzdeki kısa animasyonlar (kart arka planı) bitsin.
-const NEW_FRAME_AFTER: Duration = Duration::from_millis(250);
+/// Yeni karenin alınma gecikmesi: arka plan resmi (backdrop.rs) hazırlanıp belirsin.
+const NEW_FRAME_AFTER: Duration = Duration::from_millis(700);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {

@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip, Tile, Icon, RowCard, IconButton, CardFrame } from "widgets.slint";
+import { PrimaryButton, GhostButton, Chip, Tile, Icon, RowCard, IconButton } from "widgets.slint";
 import { InstanceRow, PackIcon } from "home.slint";
 
 export struct ManualRow {
@@ -41,6 +41,7 @@ export component PackPanel inherits Rectangle {
     in property <bool> open;
     in property <int> tab;
     in property <InstanceRow> item;
+    in property <image> backdrop;
     in property <bool> cf;
     in property <int> ram;
     in property <bool> update;
@@ -61,23 +62,25 @@ export component PackPanel inherits Rectangle {
     background: Theme.scrim;
     TouchArea { clicked => { root.close(); } }
     card := Rectangle {
-        width: min(root.width - 48px, 832px); height: min(root.height - 36px, 504px);
+        width: min(root.width - 48px, max(832px, root.width * 0.72)); height: min(root.height - 36px, max(504px, root.height * 0.8));
         x: (root.width - self.width) / 2; y: (root.height - self.height) / 2 + (root.open ? 0 : 16px);
-        animate y { duration: Theme.slow; easing: cubic-bezier(0.2, 1.4, 0.4, 1); }
+        animate y { duration: Theme.slow; easing: ease-out; }
         border-radius: Theme.radius-lg; background: Theme.raised;
         border-width: 1px; border-color: Theme.rule;
-        drop-shadow-blur: 30px; drop-shadow-color: #000000a0; drop-shadow-offset-y: 10px;
+        drop-shadow-blur: 24px; drop-shadow-color: #00000080; drop-shadow-offset-y: 8px;
         clip: true;
         TouchArea { }
         // kapak şeridi
         Rectangle {
             y: 0; height: 92px;
-            background: @radial-gradient(circle, #3a2716 0%, #221810 50%, Theme.raised 100%);
-            if root.item.has-cover: Image {
-                width: parent.width; height: parent.height; source: root.item.cover; image-fit: ImageFit.cover;
-                opacity: 0.42; accessible-role: none;
+            background: Theme.raised;
+            clip: true;
+            Image {
+                // arka planın açık (kenar sütunu dışındaki) bölümünden bir şerit
+                width: parent.width * 1.3; height: self.width * (root.height / max(root.width, 1px)); x: parent.width - self.width; y: -self.height * 0.34;
+                source: root.backdrop; accessible-role: none;
             }
-            Rectangle { background: @linear-gradient(180deg, #1b161230 0%, #1b1612f0 85%, #1b1612 100%); }
+            Rectangle { background: @linear-gradient(90deg, Theme.raised.with-alpha(0.92) 0%, Theme.raised.with-alpha(0.35) 100%); }
         }
         VerticalLayout {
             // başlık: simge, ad, sürüm satırı, RAM
@@ -87,13 +90,12 @@ export component PackPanel inherits Rectangle {
                 VerticalLayout {
                     alignment: end;
                     PackIcon {
-                        item: root.item; width: 58px; height: 58px; border-radius: 12px;
-                        drop-shadow-blur: 16px; drop-shadow-color: #000000a0; drop-shadow-offset-y: 5px;
+                        item: root.item; width: 52px; height: 52px; border-radius: 8px;
                     }
                 }
                 VerticalLayout {
                     alignment: end; spacing: 1px; horizontal-stretch: 1;
-                    Text { text: root.item.name; font-family: Theme.serif; font-size: 24px; font-weight: 600; color: Theme.ink-bright; overflow: elide; }
+                    Text { text: root.item.name; font-size: 24px; font-weight: 600; color: Theme.ink-bright; overflow: elide; }
                     Text { text: root.item.meta; color: Theme.ink-soft; font-size: 12px; overflow: elide; }
                 }
                 VerticalLayout {
@@ -142,7 +144,6 @@ export component PackPanel inherits Rectangle {
                 @children
             }
         }
-        CardFrame { }
         IconButton { x: parent.width - self.width - 12px; y: 12px; icon: "close"; label: @tr("Kapat"); solid: true; clicked => { root.close(); } }
     }
 }

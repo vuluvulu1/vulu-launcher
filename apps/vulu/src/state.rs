@@ -21,6 +21,8 @@ pub struct InstanceView {
     pub name: String,
     /// "26.3 · Fabric · rev 23"
     pub meta_line: String,
+    /// "142 mod · 3 dünya · son oyun dün" (boş olabilir)
+    pub facts: String,
     pub update_available: bool,
     /// Elle indirilip yerine konması gereken dosyalar.
     pub pending_manual: Vec<ManualRow>,
@@ -303,6 +305,7 @@ impl InstanceView {
             folder: meta.folder.clone(),
             name: if meta.name.is_empty() { meta.folder.clone() } else { meta.name.clone() },
             meta_line: parts.join(" · "),
+            facts: String::new(),
             update_available: pack.is_some_and(|p| update_available(meta, p)),
             pending_manual: meta
                 .pending_manual
@@ -318,6 +321,38 @@ impl InstanceView {
             vanilla: meta.loader == "vanilla",
         }
     }
+}
+
+/// Açık mod sayısı (`mods/*.jar`).
+pub fn mod_count(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir.join("mods"))
+        .map_or(0, |rd| rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("jar"))).count())
+}
+
+/// Paketin diskteki özeti: mod ve dünya sayısı, son oynanma (oyun günlüğünün tarihi).
+pub fn facts(dir: &std::path::Path, now: std::time::SystemTime) -> String {
+    let mods = mod_count(dir);
+    let worlds = std::fs::read_dir(dir.join("saves")).map_or(0, |rd| rd.flatten().filter(|e| e.path().join("level.dat").is_file()).count());
+    let mut out = Vec::new();
+    if mods > 0 {
+        out.push(t(Msg::FactMods).replace("{}", &mods.to_string()));
+    }
+    if worlds > 0 {
+        out.push(t(Msg::FactWorlds).replace("{}", &worlds.to_string()));
+    }
+    if let Some(days) = std::fs::metadata(dir.join("logs/latest.log"))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|m| now.duration_since(m).ok())
+        .map(|d| d.as_secs() / 86_400)
+    {
+        out.push(match days {
+            0 => t(Msg::FactPlayedToday).to_string(),
+            1 => t(Msg::FactPlayedYesterday).to_string(),
+            n => t(Msg::FactPlayedDays).replace("{}", &n.to_string()),
+        });
+    }
+    out.join("  ·  ")
 }
 
 /// Sunucudaki paket kurulu revizyondan yeni mi.
@@ -2067,6 +2102,21 @@ mod tests {
     use vulu_core::packs::SharedPack;
     use vulu_core::ui_state::UiState;
     use vulu_play::{Event, ExitInfo, Stage};
+
+    #[test]
+    fn facts_count_mods_worlds_and_last_play() {
+        crate::messages::set_lang(crate::messages::Lang::Tr);
+        let d = tempfile::tempdir().unwrap();
+        let now = std::time::SystemTime::now();
+        assert_eq!(facts(d.path(), now), "", "boş pakette satır yok");
+        for f in ["mods/a.jar", "mods/b.JAR", "mods/c.jar.disabled", "saves/W/level.dat", "saves/bos/x", "logs/latest.log"] {
+            let p = d.path().join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        }
+        assert_eq!(facts(d.path(), now + std::time::Duration::from_secs(60)), "2 mod  ·  1 dünya  ·  bugün oynandı");
+        assert!(facts(d.path(), now + std::time::Duration::from_secs(5 * 86_400 + 60)).ends_with("5 gün önce oynandı"));
+    }
 
     fn inst(folder: &str) -> InstanceView {
         InstanceView { folder: folder.into(), name: folder.into(), ..Default::default() }

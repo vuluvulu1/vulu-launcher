@@ -1,39 +1,42 @@
-// vulu teması, loş hali: gece masa lambası altında koyu ceviz zemin, kemik rengi yazı, kısık kehribar vurgu.
-// Hiçbir renk tam beyaz ya da doygun değil; göz yormasın. Görünüm değişiklikleri buradan.
-// (Adlar Kütüphane'den kaldı: paper = zemin, card = kart, ink = yazı, rule = çizgi.)
+// vulu teması: sade koyu gri zemin, açık gri yazı, tek turuncu vurgu. Süs yok: degrade, parlama, çift çerçeve kullanılmaz.
+// Görünüm değişiklikleri buradan. (Adlar Kütüphane'den kaldı: paper = zemin, card = kart, ink = yazı, rule = çizgi.)
 export global Theme {
-    out property <color> paper: #17130f;
-    out property <color> paper-deep: #110e0b;
+    out property <color> paper: #141414;
+    out property <color> paper-deep: #0f0f0f;
     /// sol sütun ve alt şerit
-    out property <color> side: #110e0b;
+    out property <color> side: #101010;
     /// katman kartı
-    out property <color> raised: #1b1612;
-    out property <color> card: #201a15;
+    out property <color> raised: #181818;
+    out property <color> card: #1e1e1e;
     /// alanların içi
-    out property <color> well: #141110;
-    out property <color> ink: #e6dccd;
-    out property <color> ink-bright: #f0e6d6;
-    out property <color> ink-soft: #cbbba5;
-    out property <color> muted: #9a8d7c;
-    out property <color> faint: #5d5146;
-    out property <color> accent: #c08a4a;
-    out property <color> accent-hi: #d29a57;
-    out property <color> accent-lo: #b07a3c;
-    out property <color> accent-edge: #e0ab6c;
-    out property <color> accent-soft: #c08a4a26;
-    out property <color> accent-ink: #1a1208;
-    out property <color> rule: #2f2720;
-    out property <color> line: #2a221b;
-    out property <color> danger: #c4674f;
-    out property <color> danger-soft: #d27f68;
-    out property <color> ok: #8aa57a;
-    out property <color> scrim: #0a0806cc;
-    // Slint genel "serif" adını çözmüyor; Rust tarafı platforma göre ayarlar (Windows: Georgia).
+    out property <color> well: #121212;
+    out property <color> ink: #e6e6e6;
+    out property <color> ink-bright: #f4f4f4;
+    out property <color> ink-soft: #bdbdbd;
+    out property <color> muted: #8a8a8a;
+    out property <color> faint: #565656;
+    /// resmin (buzlu cam) üstündeki ikincil yazı
+    out property <color> dim: #ababae;
+    out property <color> accent: #e8973a;
+    out property <color> accent-hi: #f0a54d;
+    out property <color> accent-lo: #d4852b;
+    /// vurgu rengindeki yazı ve simgeler (koyu zemin üstünde)
+    out property <color> accent-edge: #f0a54d;
+    out property <color> accent-soft: #e8973a1f;
+    /// dolu vurgu düğmesinin üstündeki yazı
+    out property <color> accent-ink: #1a1007;
+    out property <color> rule: #2c2c2c;
+    out property <color> line: #242424;
+    out property <color> danger: #d0614a;
+    out property <color> danger-soft: #e07a63;
+    out property <color> ok: #7fb069;
+    out property <color> scrim: #000000b3;
+    // Yalnız "vulu" yazısı için. Slint genel "serif" adını çözmüyor; Rust tarafı platforma göre ayarlar (Windows: Georgia).
     in-out property <string> serif: "Noto Serif";
     // konsol (Windows: Consolas)
     in-out property <string> mono: "Noto Sans Mono";
-    out property <length> radius: 8px;
-    out property <length> radius-lg: 12px;
-    out property <duration> quick: 160ms;
-    out property <duration> slow: 360ms;
+    out property <length> radius: 6px;
+    out property <length> radius-lg: 10px;
+    out property <duration> quick: 120ms;
+    out property <duration> slow: 240ms;
 }

@@ -34,10 +34,16 @@ impl Kind {
 
     fn name(self) -> &'static str {
         match self {
-            Kind::Cover => "cover",
+            // "hero": eski sürümün küçük kaydettiği `-cover` dosyaları yeniden insin
+            Kind::Cover => "hero",
             Kind::Logo => "logo",
             Kind::Icon => "icon",
         }
+    }
+
+    /// Sunucudaki adı (API yolu).
+    fn path(self) -> &'static str {
+        if self == Kind::Cover { "cover" } else { self.name() }
     }
 
     /// Paket bilgisindeki bayrak (`hasCover` …).
@@ -49,10 +55,10 @@ impl Kind {
         }
     }
 
-    /// Küçültme sınırı (genişlik, yükseklik): sabit 880×540 pencerede gösterilen boyutun yaklaşık iki katı.
+    /// Küçültme sınırı (genişlik, yükseklik): kapak bütün pencereyi doldurur (tam ekranda da net kalsın).
     fn bounds(self) -> (u32, u32) {
         match self {
-            Kind::Cover => (1040, 880),
+            Kind::Cover => (1920, 1080),
             Kind::Logo => (600, 150),
             Kind::Icon => (96, 96),
         }
@@ -91,7 +97,7 @@ pub fn wants(meta: &InstanceMeta, pack: Option<&SharedPack>, dir: &Path) -> Vec<
             .filter(|k| p.extra.get(k.flag()).and_then(|v| v.as_bool()) == Some(true))
             .map(|k| Want {
                 kind: k,
-                source: format!("/packs/{}/{}?v={}", escape(id), k.name(), p.revision),
+                source: format!("/packs/{}/{}?v={}", escape(id), k.path(), p.revision),
                 file: dir.join(format!("p-{}-{}-{}.png", safe(id), p.revision, k.name())),
             })
             .collect();
@@ -148,12 +154,48 @@ pub fn prune(dir: &Path, pack_id: &str, keep_rev: u32) {
         // `p-<id>-<rev>-<tür>.png` tam olarak: başka bir paketin (`<id>-5` gibi) dosyası silinmesin
         if let Some(rest) = name.strip_prefix(&prefix).and_then(|r| r.strip_suffix(".png"))
             && let Some((rev, kind)) = rest.split_once('-')
-            && Kind::ALL.iter().any(|k| k.name() == kind)
-            && rev.parse::<u32>().is_ok_and(|r| r != keep_rev)
+            && (kind == "cover" || Kind::ALL.iter().any(|k| k.name() == kind))
+            && rev.parse::<u32>().is_ok_and(|r| r != keep_rev || kind == "cover")
         {
             let _ = std::fs::remove_file(e.path());
         }
     }
+}
+
+/// Pakete özel çizilen manzaranın önbellek dosyası (çizim değişince sayı artar).
+pub fn scenery_file(dir: &Path, key: &str) -> PathBuf {
+    dir.join(format!("s1-{:016x}.jpg", fnv(key)))
+}
+
+/// Resmi JPEG olarak yazar (geçici dosya + yeniden adlandırma).
+pub fn store_jpeg(img: &image::RgbImage, file: &Path) -> anyhow::Result<()> {
+    if let Some(p) = file.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    let tmp = file.with_extension(format!("tmp{}", std::process::id()));
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+    img.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92))?;
+    std::io::Write::flush(&mut out)?;
+    drop(out);
+    vulu_net::place::rename(&tmp, file)?;
+    Ok(())
+}
+
+/// Resmi olmayan paketin küçük görseli: aynı manzaranın küçüğü (bir kez çizilir).
+pub fn scenery_image(key: &str, w: u32, h: u32) -> slint::Image {
+    let k = format!("scn:{w}x{h}:{key}");
+    if let Some(i) = ICONS.with(|m| m.borrow().get(&k).cloned().flatten()) {
+        return i;
+    }
+    let p = crate::scenery::paint(key, w, h);
+    let img = slint::Image::from_rgb8(slint::SharedPixelBuffer::clone_from_slice(p.as_raw(), w, h));
+    ICONS.with(|m| m.borrow_mut().insert(k, Some(img.clone())));
+    img
+}
+
+/// Instance'ın kapak dosyası (arka plan için; bellekte tutulmaz).
+pub fn cover_path(folder: &str) -> Option<PathBuf> {
+    LOADED.with(|m| m.borrow().get(folder).and_then(|(p, _)| p.cover.clone()))
 }
 
 /// İndirilen baytları çözer (PNG/JPEG), sınıra sığacak kadar küçültür ve PNG olarak yazar.
@@ -264,7 +306,7 @@ pub fn store_sized(bytes: &[u8], (mw, mh): (u32, u32), file: &Path) -> anyhow::R
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let tmp = file.with_extension(format!("tmp{}-{}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     img.to_rgba8().save_with_format(&tmp, image::ImageFormat::Png)?;
-    std::fs::rename(&tmp, file)?;
+    vulu_net::place::rename(&tmp, file)?;
     Ok(())
 }
 
@@ -272,7 +314,6 @@ pub fn store_sized(bytes: &[u8], (mw, mh): (u32, u32), file: &Path) -> anyhow::R
 
 #[derive(Default, Clone)]
 struct Loaded {
-    cover: Option<slint::Image>,
     logo: Option<slint::Image>,
     icon: Option<slint::Image>,
 }
@@ -366,7 +407,7 @@ pub fn set(folder: &str, paths: ArtPaths) -> bool {
         if m.get(folder).is_some_and(|(p, _)| *p == paths) || (paths == ArtPaths::default() && !m.contains_key(folder)) {
             return false;
         }
-        let l = Loaded { cover: load(&paths.cover), logo: load(&paths.logo), icon: load(&paths.icon) };
+        let l = Loaded { logo: load(&paths.logo), icon: load(&paths.icon) };
         m.insert(folder.to_string(), (paths, l));
         true
     })
@@ -375,11 +416,8 @@ pub fn set(folder: &str, paths: ArtPaths) -> bool {
 /// Karta görselleri koyar (yoksa boş kalır).
 pub fn fill(folder: &str, row: &mut InstanceRow) {
     LOADED.with(|m| {
-        if let Some((_, l)) = m.borrow().get(folder) {
-            if let Some(i) = &l.cover {
-                row.cover = i.clone();
-                row.has_cover = true;
-            }
+        if let Some((p, l)) = m.borrow().get(folder) {
+            row.has_cover = p.cover.is_some();
             if let Some(i) = &l.logo {
                 row.logo = i.clone();
                 row.has_logo = true;
@@ -390,6 +428,9 @@ pub fn fill(folder: &str, row: &mut InstanceRow) {
             }
         }
     });
+    if !row.has_icon {
+        row.icon = scenery_image(folder, 72, 72);
+    }
 }
 
 #[cfg(test)]
@@ -410,7 +451,7 @@ mod tests {
         let w = wants(&meta, Some(&pack(&["hasCover", "hasIcon"])), Path::new("/c"));
         assert_eq!(w.len(), 2);
         assert_eq!(w[0].source, "/packs/ab%2Fc/cover?v=7");
-        assert_eq!(w[0].file, Path::new("/c/p-ab_c-7-cover.png"));
+        assert_eq!(w[0].file, Path::new("/c/p-ab_c-7-hero.png"));
         assert_eq!(w[1].kind, Kind::Icon);
         // paket bilgisi yoksa (çevrimdışı) inecek bir şey yok
         assert!(wants(&meta, None, Path::new("/c")).is_empty());
@@ -428,18 +469,18 @@ mod tests {
     #[test]
     fn cached_picks_newest_revision_and_prune_keeps_it() {
         let d = tempfile::tempdir().unwrap();
-        for n in ["p-x-3-cover.png", "p-x-12-cover.png", "p-x-12-logo.png", "p-y-20-cover.png", "p-x-9-icon.png"] {
+        for n in ["p-x-3-hero.png", "p-x-12-hero.png", "p-x-12-cover.png", "p-x-12-logo.png", "p-y-20-hero.png", "p-x-9-icon.png"] {
             std::fs::write(d.path().join(n), b"").unwrap();
         }
         let meta = InstanceMeta { shared_pack_id: Some("x".into()), ..Default::default() };
         let c = cached(&meta, d.path());
-        assert_eq!(c.cover.unwrap().file_name().unwrap(), "p-x-12-cover.png");
+        assert_eq!(c.cover.unwrap().file_name().unwrap(), "p-x-12-hero.png");
         assert_eq!(c.logo.unwrap().file_name().unwrap(), "p-x-12-logo.png");
         assert_eq!(c.icon.unwrap().file_name().unwrap(), "p-x-9-icon.png");
         prune(d.path(), "x", 12);
         let left: Vec<_> = std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         assert_eq!(left.len(), 3, "{left:?}");
-        assert!(left.contains(&"p-y-20-cover.png".to_string()));
+        assert!(left.contains(&"p-y-20-hero.png".to_string()));
     }
 
     #[test]

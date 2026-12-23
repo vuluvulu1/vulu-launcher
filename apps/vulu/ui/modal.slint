@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { IconButton, CardFrame, Rule } from "widgets.slint";
+import { IconButton, Rule } from "widgets.slint";
 
 /// Aynı pencerede açılan katman: arka plan kararır, kart büyüyerek belirir. Esc ve dışa tıklama kapatır.
 /// `has-cover`: başlık paketin kapak resminin üstünde (alt yazı `subtitle`).
@@ -18,13 +18,15 @@ export component Modal inherits Rectangle {
     background: Theme.scrim;
     TouchArea { clicked => { root.close(); } }
     card := Rectangle {
-        width: root.card-width; height: root.card-height;
+        // büyük pencerede katman da büyür; kısa bilgi katmanları kendi boyunda kalır
+        width: min(root.width - 48px, root.card-width * clamp(root.width / 1040px, 1, 1.5));
+        height: min(root.height - 36px, root.card-height < 420px ? root.card-height : root.card-height * clamp(root.height / 640px, 1, 1.6));
         x: (root.width - self.width) / 2; y: (root.height - self.height) / 2 + (root.open ? 0 : 16px);
-        animate y { duration: Theme.slow; easing: cubic-bezier(0.2, 1.4, 0.4, 1); }
+        animate y { duration: Theme.slow; easing: ease-out; }
         border-radius: Theme.radius-lg;
         background: Theme.raised;
         border-width: 1px; border-color: Theme.rule;
-        drop-shadow-blur: 30px; drop-shadow-color: #000000a0; drop-shadow-offset-y: 10px;
+        drop-shadow-blur: 24px; drop-shadow-color: #00000080; drop-shadow-offset-y: 8px;
         clip: true;
         // kartın içine tıklama kapatmasın
         TouchArea { }
@@ -32,7 +34,7 @@ export component Modal inherits Rectangle {
         if root.has-cover: Rectangle {
             x: 0; y: 0; width: parent.width; height: 92px;
             Image { width: parent.width; height: parent.height; source: root.cover; image-fit: ImageFit.cover; accessible-role: none; }
-            Rectangle { background: @linear-gradient(180deg, #1b161255 0%, #1b1612 100%); }
+            Rectangle { background: Theme.raised.with-alpha(0.7); }
         }
         VerticalLayout {
             padding: 20px; padding-top: root.has-cover ? 40px : 16px; spacing: 12px;
@@ -41,7 +43,7 @@ export component Modal inherits Rectangle {
                 spacing: 8px; vertical-stretch: 0;
                 VerticalLayout {
                     alignment: center; spacing: 1px;
-                    Text { text: root.title; font-family: Theme.serif; font-size: root.has-cover ? 22px : 20px; font-weight: 600; color: Theme.ink-bright; overflow: elide; }
+                    Text { text: root.title; font-size: root.has-cover ? 22px : 20px; font-weight: 600; color: Theme.ink-bright; overflow: elide; }
                     if root.subtitle != "": Text { text: root.subtitle; color: Theme.ink-soft; font-size: 12px; overflow: elide; }
                 }
                 IconButton { icon: "close"; label: @tr("Kapat"); solid: root.has-cover; y: root.has-cover ? -22px : 0px; clicked => { root.close(); } }
@@ -49,6 +51,5 @@ export component Modal inherits Rectangle {
             if !root.has-cover: Rule { }
             @children
         }
-        CardFrame { }
     }
 }

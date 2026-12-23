@@ -26,13 +26,20 @@ export { Theme, InstanceRow, CreateView, ContentView, ContentRowView, SplashWind
 export component MainWindow inherits Window {
     title: "vulu";
     icon: @image-url("../../../crates/vulu-update/assets/vulu.png");
-    // Sabit boyut: Window'a width/height verilince yeniden boyutlandırılamaz.
-    width: 880px; height: 540px;
-    // Windows başlık çubuğu yok: üst bar launcher'ın kendisi (sürükleme + küçült/kapat)
+    // Kenardan boyutlandırılır, büyütülür, F11 ile tam ekran olur (chrome.rs); son boyut hatırlanır.
+    preferred-width: 1040px; preferred-height: 640px;
+    min-width: 880px; min-height: 540px;
+    // Windows başlık çubuğu yok: üst bar launcher'ın kendisi (sürükleme + küçült/büyüt/kapat)
     no-frame: true;
     background: Theme.paper;
     default-font-size: 14px;
 
+    /// pencere boyutunda hazırlanmış arka plan (backdrop.rs); tick artınca yenisi eskisinin üstünde belirir
+    in property <image> backdrop;
+    in property <image> backdrop-old;
+    in property <int> backdrop-tick;
+    in property <bool> win-max;
+    in property <bool> win-full;
     in property <string> version;
     /// 0 bağlanıyor, 1 giriş, 2 ana ekran
     in property <int> screen;
@@ -250,15 +257,46 @@ export component MainWindow inherits Window {
     // özel üst bar
     callback win-drag();
     callback win-minimize();
+    callback win-maximize();
+    /// kenardan boyutlandırma: 0 kuzey, saat yönünde 7 kuzeybatı
+    callback win-resize(int);
+    callback win-resized();
+    changed width => { root.win-resized(); }
+    changed height => { root.win-resized(); }
     callback win-close();
 
     public function focus-keys() { keys.focus(); }
     open-modal(m) => { root.modal = m; keys.focus(); root.modal-changed(m); }
     close-modal => { root.modal = 0; root.modal-changed(0); }
 
+    // ── arka plan resmi: her ekranın altında ──
+    property <float> bg-fade: 1;
+    property <bool> bg-snap: false;
+    animate bg-fade { duration: root.bg-snap ? 0ms : 420ms; easing: ease-out; }
+    changed backdrop-tick => {
+        root.bg-snap = true;
+        root.bg-fade = 0;
+        bg-timer.running = true;
+    }
+    bg-timer := Timer {
+        interval: 1ms; running: false;
+        triggered => {
+            bg-timer.running = false;
+            root.bg-snap = false;
+            root.bg-fade = 1;
+        }
+    }
+    if root.bg-fade < 1 && root.backdrop-old.width > 0: Image {
+        width: root.width; height: root.height; source: root.backdrop-old; image-fit: ImageFit.cover; accessible-role: none;
+    }
+    Image {
+        width: root.width; height: root.height; source: root.backdrop; image-fit: ImageFit.cover; accessible-role: none;
+        opacity: root.bg-fade;
+    }
+
     // üst şerit: boş yerinden tutulup sürüklenir (üstündeki düğmeler tıklamayı kendileri alır)
     TouchArea {
-        y: 0; height: 44px;
+        y: 0; height: 52px;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.win-drag(); }
         }
@@ -384,6 +422,7 @@ export component MainWindow inherits Window {
         } }
     // paket paneli: içerik (11), yedekler (9), doğrula (2) ve modpack sürümü (10) aynı panelin sekmeleri
     PackPanel {
+        backdrop: root.backdrop;
         open: root.modal == 2 || root.modal == 9 || root.modal == 10 || root.modal == 11;
         tab: root.modal;
         item: root.instances.length > 0 ? root.instances[root.selected] : { name: "" };
@@ -531,12 +570,33 @@ export component MainWindow inherits Window {
     Modal { open: root.modal == 8; title: @tr("Güncelleme var"); card-height: 200px; close => { root.close-modal(); }
         UpdateBody { choose(u) => { root.update-choice(u); } } }
 
+    // kenarlardan boyutlandırma (büyütülmüşken ve tam ekranda kapalı)
+    if !root.win-max && !root.win-full: Rectangle {
+        for e in [
+            { d: 0, x: 0.0, y: 0.0, w: 1.0, h: 0.0 }, { d: 2, x: 1.0, y: 0.0, w: 0.0, h: 1.0 },
+            { d: 4, x: 0.0, y: 1.0, w: 1.0, h: 0.0 }, { d: 6, x: 0.0, y: 0.0, w: 0.0, h: 1.0 },
+        ]: TouchArea {
+            width: e.w == 1 ? parent.width : 5px; height: e.h == 1 ? parent.height : 5px;
+            x: e.x == 1 ? parent.width - self.width : 0px; y: e.y == 1 ? parent.height - self.height : 0px;
+            mouse-cursor: e.w == 1 ? MouseCursor.ns-resize : MouseCursor.ew-resize;
+            pointer-event(p) => { if p.kind == PointerEventKind.down && p.button == PointerEventButton.left { root.win-resize(e.d); } }
+        }
+        for c in [{ d: 1, x: 1.0, y: 0.0 }, { d: 3, x: 1.0, y: 1.0 }, { d: 5, x: 0.0, y: 1.0 }, { d: 7, x: 0.0, y: 0.0 }]: TouchArea {
+            width: 11px; height: 11px;
+            x: c.x == 1 ? parent.width - self.width : 0px; y: c.y == 1 ? parent.height - self.height : 0px;
+            mouse-cursor: c.x == c.y ? MouseCursor.nwse-resize : MouseCursor.nesw-resize;
+            pointer-event(p) => { if p.kind == PointerEventKind.down && p.button == PointerEventButton.left { root.win-resize(c.d); } }
+        }
+    }
+
     // pencere düğmeleri: her ekranın ve katmanın üstünde
     WindowControls {
         x: root.width - self.width - 10px; y: 12px;
+        big: root.win-max || root.win-full;
+        maximize => { root.win-maximize(); }
         minimize => { root.win-minimize(); }
         close => { root.win-close(); }
     }
     // çerçevesiz pencerenin ince kenarı
-    Rectangle { border-width: 1px; border-color: Theme.line; }
+    if !root.win-max && !root.win-full: Rectangle { border-width: 1px; border-color: #ffffff1c; }
 }

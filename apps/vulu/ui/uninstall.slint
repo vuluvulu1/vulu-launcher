@@ -22,13 +22,13 @@ export component UninstallWindow inherits Window {
     callback quit();
 
     // masa lambası: köşeden süzülen loş ışık
-    Rectangle { background: @radial-gradient(circle, #2e2015 0%, Theme.paper 60%); }
+
     VerticalLayout {
         padding: 28px; spacing: 14px;
         HorizontalLayout {
             spacing: 14px;
             Image { source: @image-url("../../../crates/vulu-update/assets/vulu.png"); width: 40px; height: 40px; }
-            Text { text: @tr("vulu'yu kaldır"); font-family: Theme.serif; font-size: 22px; font-weight: 600; color: Theme.ink-bright; vertical-alignment: center; }
+            Text { text: @tr("vulu'yu kaldır"); font-size: 22px; font-weight: 600; color: Theme.ink-bright; vertical-alignment: center; }
         }
         Rectangle { height: 1px; background: Theme.line; }
         if !root.done: VerticalLayout {
@@ -42,7 +42,7 @@ export component UninstallWindow inherits Window {
             }
             if root.error != "": Text { text: root.error; color: Theme.danger-soft; font-size: 13px; wrap: word-wrap; }
         }
-        if root.done: Text { text: @tr("vulu kaldırıldı."); font-family: Theme.serif; font-size: 20px; color: Theme.ok; }
+        if root.done: Text { text: @tr("vulu kaldırıldı."); font-size: 20px; color: Theme.ok; }
         Rectangle { vertical-stretch: 1; }
         if root.busy: Text { text: @tr("Kaldırılıyor…"); color: Theme.muted; font-size: 13px; }
         Rectangle {
