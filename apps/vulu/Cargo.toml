@@ -38,6 +38,8 @@ futures-util.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 discord-rich-presence = "1.1.0"
+# kurulum penceresinin dili (Slint aynı sürümü zaten derliyor)
+sys-locale = "0.3"
 # fx::gpu: wgpu adaptör/cihaz isteğini beklemek için (Cargo.lock'ta zaten var)
 pollster = "1"
 
