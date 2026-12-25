@@ -6815,6 +6815,7 @@ dependencies = [
  "sha2 0.11.3",
  "slint",
  "slint-build",
+ "sys-locale",
  "tempfile",
  "tokio",
  "tracing",

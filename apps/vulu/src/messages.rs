@@ -13,6 +13,12 @@ impl Lang {
     pub fn from_code(code: &str) -> Self {
         if code == "en" { Lang::En } else { Lang::Tr }
     }
+
+    /// Kurulum/kaldırma penceresinin dil kodu: ayarda seçilmişse o, yoksa sistem dili ("en-US" → "en").
+    pub fn window_code(saved: Option<&str>, locale: Option<&str>) -> &'static str {
+        let code = saved.or_else(|| locale.map(|l| l.split(['-', '_', '@', '.']).next().unwrap_or(l)));
+        if code == Some("en") { "en" } else { "tr" }
+    }
 }
 
 static LANG: AtomicU8 = AtomicU8::new(0);
@@ -674,6 +680,17 @@ pub fn t(key: Msg) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_language_prefers_saved_setting_then_system() {
+        assert_eq!(Lang::window_code(None, Some("en-US")), "en");
+        assert_eq!(Lang::window_code(None, Some("en")), "en");
+        assert_eq!(Lang::window_code(None, Some("tr-TR")), "tr");
+        assert_eq!(Lang::window_code(None, Some("de-DE")), "tr", "çevirisi olmayan dil: kaynak dil");
+        assert_eq!(Lang::window_code(None, None), "tr");
+        assert_eq!(Lang::window_code(Some("tr"), Some("en-US")), "tr", "seçilmiş dil sistemden önce gelir");
+        assert_eq!(Lang::window_code(Some("en"), Some("tr-TR")), "en");
+    }
 
     #[test]
     fn crash_text_follows_language_and_keeps_turkish_wording() {

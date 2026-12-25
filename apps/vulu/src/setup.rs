@@ -40,6 +40,13 @@ pub fn default_install_dir() -> Option<PathBuf> {
     Some(data.join("vulu"))
 }
 
+/// Pencerenin bütün metinlerini tek dile alır. Slint kendi metinlerini sistem diline göre kendisi seçer, Rust metinleri
+/// seçmez; ayarlanmazsa pencere iki dilde karışık çıkar. Pencere oluşturulduktan sonra çağrılır.
+fn use_window_language(paths: Option<&Paths>) {
+    let saved = paths.and_then(|p| vulu_core::settings::Settings::load_or_default(&p.settings()).language);
+    crate::apply_language(crate::messages::Lang::window_code(saved.as_deref(), sys_locale::get_locale().as_deref()));
+}
+
 fn issue_text(i: &Issue) -> String {
     match i {
         Issue::NotAbsolute => t(Msg::IssueNotAbsolute).into(),
@@ -113,6 +120,7 @@ pub fn run_quiet_install(exe: &Path) -> anyhow::Result<()> {
 
 pub fn run_setup(exe: &Path) -> anyhow::Result<()> {
     let ui = SetupWindow::new()?;
+    use_window_language(crate::app_paths().as_ref());
     if cfg!(windows) {
         ui.global::<Theme>().set_serif("Georgia".into());
     }
@@ -237,6 +245,7 @@ pub fn run_uninstall(exe: &Path, paths: &Paths) -> anyhow::Result<()> {
         anyhow::bail!("bu vulu bir kurulumun içinde değil: {}", exe.display());
     };
     let ui = UninstallWindow::new()?;
+    use_window_language(Some(paths));
     if cfg!(windows) {
         ui.global::<Theme>().set_serif("Georgia".into());
     }
