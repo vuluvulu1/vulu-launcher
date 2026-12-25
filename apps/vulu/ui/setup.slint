@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Field, PrimaryButton, GhostButton, Check } from "widgets.slint";
+import { Field, PrimaryButton, GhostButton, Check, Link } from "widgets.slint";
 import { Icon } from "icons.slint";
 
 /// Kurulum penceresi: kendini kuran tek dosya açıldığında (kurulum yoksa) gelir. Yer seçimi canlı denetlenir:
@@ -29,6 +29,7 @@ export component SetupWindow inherits Window {
     callback path-edited(string);
     callback install();
     callback open-app();
+    callback open-privacy();
     callback quit();
 
     changed path => { root.path-edited(root.path); }
@@ -85,6 +86,12 @@ export component SetupWindow inherits Window {
         // düğmeler `if` dışında sabit konumda: ilk yerleşimden önce de erişilebilirlik ağacında bulunurlar
         Rectangle {
             height: 38px;
+            VerticalLayout {
+                x: 0; width: 400px; alignment: center; spacing: 2px;
+                visible: !root.done;
+                Text { text: @tr("Giriş, paketler ve güncelleme için vuluvulu.com.tr'ye bağlanır."); font-size: 12px; color: Theme.muted; }
+                HorizontalLayout { alignment: start; Link { text: @tr("Gizlilik politikası"); font-size: 12px; clicked => { root.open-privacy(); } } }
+            }
             PrimaryButton { x: parent.width - self.width; width: 120px; visible: !root.done; text: @tr("Kur"); enabled: root.can-install; clicked => { root.install(); } }
             GhostButton { x: parent.width - 120px - 10px - self.width; width: 90px; visible: !root.done; text: @tr("Çık"); enabled: !root.busy; clicked => { root.quit(); } }
             PrimaryButton { x: parent.width - self.width; width: 120px; visible: root.done; text: @tr("Aç"); clicked => { root.open-app(); } }

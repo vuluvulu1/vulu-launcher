@@ -10,6 +10,9 @@
 # Varlıklar: vulu-<sürüm>-x86_64 (Linux) ve vulu-<sürüm>.exe (Windows).
 #
 # --linux-only: Windows derlemesini ve .exe/besleme çıktısını atlar (yalnız yerel deneme; --publish ile kullanılamaz).
+# --windows-exe <dosya>: Windows derlemesi yerine GitHub Actions'ta derlenip SignPath ile imzalanmış exe kullanılır
+#            (docs/kod-imzalama.md). Dosya adı vulu-<sürüm>.exe olmalı ve Authenticode imzası taşımalı. Besleme özeti
+#            imzalı dosyadan hesaplanır; imza sonradan eklenirse güncelleme özeti tutmaz.
 # --skip-tests: `cargo test --workspace` atlanır (yalnız --local).
 # --publish: VDS `releases/rs/` (scp; hedef klasör VULU_RS_DIR, sunucu VULU_RELEASE_HOST) + GitHub release.
 #            Yanlışlıkla çalıştırmaya karşı VULU_ALLOW_PUBLISH=1 olmadan reddedilir.
@@ -21,6 +24,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SERVER="${VULU_RELEASE_HOST:-root@185.157.46.169}"
 REPO="vuluvulu1/vulu-launcher"
 
+WINDOWS_EXE=""
 VERSION="" NOTES_FILE="" BETA=0 LOCAL=0 PUBLISH=0 LINUX_ONLY=0 SKIP_TESTS=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -30,6 +34,7 @@ while [ $# -gt 0 ]; do
         --local) LOCAL=1 ;;
         --publish) PUBLISH=1 ;;
         --linux-only) LINUX_ONLY=1 ;;
+        --windows-exe) WINDOWS_EXE="${2:-}"; [ -n "$WINDOWS_EXE" ] || { echo "--windows-exe dosya ister" >&2; exit 2; }; shift ;;
         --skip-tests) SKIP_TESTS=1 ;;
         *) echo "bilinmeyen seçenek: $1" >&2; exit 2 ;;
     esac
@@ -44,6 +49,21 @@ case "$VERSION" in
     *-beta.*) [ $BETA -eq 1 ] || { echo "beta sürümü için --beta gerekli" >&2; exit 2; } ;;
     *) [ $BETA -eq 0 ] || { echo "--beta ile sürüm adı -beta.N içermeli" >&2; exit 2; } ;;
 esac
+# PE başlığındaki sertifika tablosu dolu mu? Yalnız imzanın varlığına bakar; geçerliliğini imzalama iş akışı
+# Windows'ta Get-AuthenticodeSignature ile denetler.
+imzali_mi() {
+    pe=$(od -An -tu4 -j60 -N4 "$1" | tr -d ' ')
+    [ -n "$pe" ] || return 1
+    boyut=$(od -An -tu4 -j$((pe + 24 + 148)) -N4 "$1" | tr -d ' ')
+    [ "${boyut:-0}" -gt 0 ]
+}
+if [ -n "$WINDOWS_EXE" ]; then
+    [ $LINUX_ONLY -eq 0 ] || { echo "--windows-exe ile --linux-only olmaz" >&2; exit 2; }
+    [ -f "$WINDOWS_EXE" ] || { echo "dosya yok: $WINDOWS_EXE" >&2; exit 2; }
+    [ "$(basename "$WINDOWS_EXE")" = "vulu-$VERSION.exe" ] || { echo "dosya adı vulu-$VERSION.exe olmalı: $WINDOWS_EXE" >&2; exit 2; }
+    imzali_mi "$WINDOWS_EXE" || { echo "exe'de Authenticode imzası yok: $WINDOWS_EXE" >&2; exit 2; }
+    WINDOWS_EXE="$(cd "$(dirname "$WINDOWS_EXE")" && pwd)/$(basename "$WINDOWS_EXE")"
+fi
 if [ $PUBLISH -eq 1 ]; then
     # Yanlışlıkla çalıştırmaya karşı en başta, hiçbir iş yapılmadan reddedilir.
     if [ "${VULU_ALLOW_PUBLISH:-}" != "1" ]; then
@@ -93,7 +113,10 @@ chmod 755 "$OUT/vulu-$VERSION-x86_64"
 GOT_VER="$(timeout 10 "$OUT/vulu-$VERSION-x86_64" --self-test 2>/dev/null | tr -d '[:space:]')" || GOT_VER=""
 [ "$GOT_VER" = "$VERSION" ] || { echo "kendini sınama başarısız: beklenen $VERSION, gelen '$GOT_VER'" >&2; exit 1; }
 echo "==> --self-test tamam ($GOT_VER)"
-if [ $LINUX_ONLY -eq 0 ]; then
+if [ -n "$WINDOWS_EXE" ]; then
+    echo "==> Windows: imzalı exe ($WINDOWS_EXE)"
+    cp "$WINDOWS_EXE" "$OUT/vulu-$VERSION.exe"
+elif [ $LINUX_ONLY -eq 0 ]; then
     echo "==> Windows derlemesi"
     $LOW tools/build-windows.sh
     cp target/x86_64-pc-windows-msvc/release/vulu.exe "$OUT/vulu-$VERSION.exe"
@@ -149,6 +172,12 @@ if [ $BETA -eq 0 ]; then
     ssh "$SERVER" "cd '$VULU_RS_DIR' && ln -sfn 'vulu-$VERSION.exe' vulu.exe && ln -sfn 'vulu-$VERSION-x86_64' vulu-x86_64"
 fi
 pre=""; [ $BETA -eq 0 ] || pre="--prerelease"
+# SignPath Foundation şartı: indirme sayfasında kod imzalama politikası anılır (yalnız imzalı exe yayınlanırken)
+if [ -n "$WINDOWS_EXE" ]; then
+    printf '\n## Code signing policy\n\nFree code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). [Details](https://github.com/%s#code-signing-policy)\n' "$REPO" \
+        | cat "$NOTES_FILE" - > "$OUT/github-notes.md"
+    NOTES_FILE="$OUT/github-notes.md"
+fi
 # shellcheck disable=SC2086
 gh release create "v$VERSION" $(for f in $assets $feeds; do printf '%s ' "$OUT/$f"; done) \
     --repo "$REPO" --title "vulu v$VERSION" --notes-file "$NOTES_FILE" $pre

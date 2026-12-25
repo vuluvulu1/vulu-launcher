@@ -23,7 +23,18 @@ fn main() {
 // (cargo xwin) winresource kaynak derleyici olarak `llvm-rc` kullanır.
 fn windows_resource() {
     println!("cargo:rerun-if-changed=assets/vulu.ico");
+    println!("cargo:rerun-if-env-changed=VULU_VERSION");
     let mut res = winresource::WindowsResource::new();
+    // Yayında sürümün tek kaynağı VULU_VERSION (vulu-core::VERSION ile aynı). Kod imzalama bu alanları denetler.
+    if let Ok(v) = std::env::var("VULU_VERSION") {
+        let mut parts = v.split('-').next().unwrap_or("").split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+        let mut part = || parts.next().unwrap_or(0) & 0xffff;
+        let number = part() << 48 | part() << 32 | part() << 16;
+        res.set("ProductVersion", &v);
+        res.set("FileVersion", &v);
+        res.set_version_info(winresource::VersionInfo::PRODUCTVERSION, number);
+        res.set_version_info(winresource::VersionInfo::FILEVERSION, number);
+    }
     res.set_icon("assets/vulu.ico");
     res.set("ProductName", "vulu Launcher");
     res.set("FileDescription", "vulu Launcher");

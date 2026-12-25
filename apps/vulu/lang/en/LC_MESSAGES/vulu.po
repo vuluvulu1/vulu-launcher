@@ -645,3 +645,9 @@ msgstr "Maximize"
 
 msgid "Önceki boyut"
 msgstr "Restore"
+
+msgid "Giriş, paketler ve güncelleme için vuluvulu.com.tr'ye bağlanır."
+msgstr "Connects to vuluvulu.com.tr for sign-in, packs and updates."
+
+msgid "Gizlilik politikası"
+msgstr "Privacy policy"
