@@ -1,12 +1,15 @@
 import { Theme } from "theme.slint";
 import { PrimaryButton, GhostButton, Check } from "widgets.slint";
 import { Icon } from "icons.slint";
+import { TitleBar, DialogBar } from "window_controls.slint";
 
 /// Kaldırma penceresi: oyun verisi varsayılan olarak korunur.
 export component UninstallWindow inherits Window {
     title: "vulu";
     icon: @image-url("../../../crates/vulu-update/assets/vulu.png");
-    width: 520px; height: 320px;
+    no-frame: true;
+    preferred-width: 520px; preferred-height: 320px;
+    min-width: 520px; min-height: 320px;
     background: Theme.paper;
     default-font-size: 14px;
 
@@ -21,9 +24,13 @@ export component UninstallWindow inherits Window {
     callback recheck();
     callback quit();
 
-    // masa lambası: köşeden süzülen loş ışık
+    TitleBar { x: 0; y: 0; width: root.width; }
+    if !DialogBar.big: Rectangle { border-width: 1px; border-color: #ffffff1c; }
 
+    // büyütülünce içerik ortada kalır
     VerticalLayout {
+        x: (root.width - self.width) / 2; y: (root.height - self.height) / 2;
+        width: 520px; height: 320px;
         padding: 28px; spacing: 14px;
         HorizontalLayout {
             spacing: 14px;

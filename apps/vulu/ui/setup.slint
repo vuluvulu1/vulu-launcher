@@ -1,13 +1,16 @@
 import { Theme } from "theme.slint";
 import { Field, PrimaryButton, GhostButton, Check, Link } from "widgets.slint";
 import { Icon } from "icons.slint";
+import { TitleBar, DialogBar } from "window_controls.slint";
 
 /// Kurulum penceresi: kendini kuran tek dosya açıldığında (kurulum yoksa) gelir. Yer seçimi canlı denetlenir:
 /// engelleyici varsa Kur kapalı, uyarılar yalnız bilgi verir.
 export component SetupWindow inherits Window {
     title: "vulu";
     icon: @image-url("../../../crates/vulu-update/assets/vulu.png");
-    width: 720px; height: 440px;
+    no-frame: true;
+    preferred-width: 720px; preferred-height: 440px;
+    min-width: 720px; min-height: 440px;
     background: Theme.paper;
     default-font-size: 14px;
 
@@ -34,9 +37,13 @@ export component SetupWindow inherits Window {
 
     changed path => { root.path-edited(root.path); }
 
-    // masa lambası: köşeden süzülen loş ışık
+    TitleBar { x: 0; y: 0; width: root.width; }
+    if !DialogBar.big: Rectangle { border-width: 1px; border-color: #ffffff1c; }
 
+    // büyütülünce içerik ortada kalır
     VerticalLayout {
+        x: (root.width - self.width) / 2; y: (root.height - self.height) / 2;
+        width: 720px; height: 440px;
         padding: 28px; spacing: 14px;
         HorizontalLayout {
             spacing: 14px;

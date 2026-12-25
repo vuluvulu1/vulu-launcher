@@ -35,3 +35,31 @@ export component WindowControls inherits HorizontalLayout {
     WinButton { icon: root.big ? "restore" : "maximize"; label: root.big ? @tr("Önceki boyut") : @tr("Büyüt"); clicked => { root.maximize(); } }
     WinButton { icon: "close"; label: @tr("Kapat"); danger: true; clicked => { root.close(); } }
 }
+
+/// Kurulum ve kaldırma pencerelerinin üst barı ile Rust (chrome::setup_dialog) arasındaki bağ.
+export global DialogBar {
+    /// pencere büyütülmüş
+    in property <bool> big;
+    callback drag();
+    callback minimize();
+    callback maximize();
+    callback close();
+}
+
+/// Küçük pencerelerin üst barı: boş yerinden sürüklenir, sağında launcher'daki düğmeler. Pencerede ilk öğe olmalı
+/// (içerik üstünde kalsın).
+export component TitleBar inherits Rectangle {
+    height: 76px;
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { DialogBar.drag(); }
+        }
+    }
+    WindowControls {
+        x: root.width - self.width - 10px; y: 12px;
+        big: DialogBar.big;
+        minimize => { DialogBar.minimize(); }
+        maximize => { DialogBar.maximize(); }
+        close => { DialogBar.close(); }
+    }
+}
