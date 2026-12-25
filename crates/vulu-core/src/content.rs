@@ -194,7 +194,7 @@ pub fn set_enabled(store: &InstanceStore, folder: &str, kind: Kind, file: &str, 
 
 fn rename(from: &Path, to: &Path) -> Result<()> {
     make_writable(from);
-    std::fs::rename(from, to).map_err(|e| Error::io(from, e))
+    vulu_net::place::rename(from, to).map_err(|e| Error::io(from, e))
 }
 
 /// Dosyayı (açık ve kapalı kopyasıyla) ve kaydını siler. Kilitli içerik silinmez.
@@ -289,7 +289,7 @@ pub fn add_local(store: &InstanceStore, folder: &str, path: &Path, tab: Kind) ->
         s.push(".part");
         PathBuf::from(s)
     };
-    let placed = std::fs::copy(path, &part).map_err(|e| Error::io(&part, e)).and_then(|_| std::fs::rename(&part, &target).map_err(|e| Error::io(&target, e)));
+    let placed = std::fs::copy(path, &part).map_err(|e| Error::io(&part, e)).and_then(|_| vulu_net::place::rename(&part, &target).map_err(|e| Error::io(&target, e)));
     if let Err(e) = placed {
         let _ = std::fs::remove_file(&part);
         return Err(e);

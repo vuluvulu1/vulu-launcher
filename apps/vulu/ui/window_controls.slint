@@ -1,0 +1,37 @@
+import { Theme } from "theme.slint";
+import { Icon } from "icons.slint";
+
+/// Üst bardaki tek düğme: sade, üstüne gelince hafif zemin; kapatmada turuncu.
+component WinButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> danger;
+    callback clicked();
+    width: 32px; height: 30px;
+    border-radius: Theme.radius;
+    background: touch.pressed ? (root.danger ? Theme.accent.darker(0.2) : #ffffff30)
+        : touch.has-hover ? (root.danger ? Theme.accent : #ffffff20) : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        name: root.icon; size: 14px;
+        tint: touch.has-hover ? (root.danger ? #1a1206 : Theme.ink-bright) : Theme.ink;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+/// Pencerenin küçült, büyüt ve kapat düğmeleri (Windows'un kendi başlık çubuğu yerine).
+export component WindowControls inherits HorizontalLayout {
+    /// büyütülmüş ya da tam ekran: ortadaki düğme eski boyuta döndürür
+    in property <bool> big;
+    callback minimize();
+    callback maximize();
+    callback close();
+    spacing: 2px;
+    width: 100px; height: 30px;
+    WinButton { icon: "minus"; label: @tr("Simge durumuna küçült"); clicked => { root.minimize(); } }
+    WinButton { icon: root.big ? "restore" : "maximize"; label: root.big ? @tr("Önceki boyut") : @tr("Büyüt"); clicked => { root.maximize(); } }
+    WinButton { icon: "close"; label: @tr("Kapat"); danger: true; clicked => { root.close(); } }
+}

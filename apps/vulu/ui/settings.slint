@@ -23,6 +23,7 @@ export component SettingsBody inherits VerticalLayout {
     in property <bool> fullscreen;
     in property <string> language;
     in property <bool> tray;
+    in property <bool> pack-fx: true;
     in property <bool> beta;
     /// "full", "online", "hidden"
     in property <string> presence: "full";
@@ -38,6 +39,7 @@ export component SettingsBody inherits VerticalLayout {
     callback set-fullscreen(bool);
     callback set-language(string);
     callback set-tray(bool);
+    callback set-pack-fx(bool);
     callback set-beta(bool);
     callback set-presence(string);
     callback set-discord(bool);
@@ -82,6 +84,12 @@ export component SettingsBody inherits VerticalLayout {
         label: @tr("Kapatınca");
         Chip { y: 6px; text: @tr("Tamamen kapan"); on: !root.tray; clicked => { root.set-tray(false); } }
         Chip { y: 6px; text: @tr("Tepside kal"); on: root.tray; clicked => { root.set-tray(true); } }
+        Rectangle { }
+    }
+    Row {
+        label: @tr("Paket geçişi");
+        Chip { y: 6px; text: @tr("Efektli"); on: root.pack-fx; clicked => { root.set-pack-fx(true); } }
+        Chip { y: 6px; text: @tr("Sade"); on: !root.pack-fx; clicked => { root.set-pack-fx(false); } }
         Rectangle { }
     }
     Row {

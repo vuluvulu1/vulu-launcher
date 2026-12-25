@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon } from "icons.slint";
+import { WindowControls } from "window_controls.slint";
 import { LoginCard } from "login.slint";
 import { HomeScreen, InstanceRow } from "home.slint";
 import { Modal } from "modal.slint";
@@ -25,11 +26,20 @@ export { Theme, InstanceRow, CreateView, ContentView, ContentRowView, SplashWind
 export component MainWindow inherits Window {
     title: "vulu";
     icon: @image-url("../../../crates/vulu-update/assets/vulu.png");
-    // Sabit boyut: Window'a width/height verilince yeniden boyutlandırılamaz.
-    width: 880px; height: 540px;
+    // Kenardan boyutlandırılır, büyütülür, F11 ile tam ekran olur (chrome.rs); son boyut hatırlanır.
+    preferred-width: 1040px; preferred-height: 640px;
+    min-width: 880px; min-height: 540px;
+    // Windows başlık çubuğu yok: üst bar launcher'ın kendisi (sürükleme + küçült/büyüt/kapat)
+    no-frame: true;
     background: Theme.paper;
     default-font-size: 14px;
 
+    /// pencere boyutunda hazırlanmış arka plan (backdrop.rs); tick artınca yenisi eskisinin üstünde belirir
+    in property <image> backdrop;
+    in property <image> backdrop-old;
+    in property <int> backdrop-tick;
+    in property <bool> win-max;
+    in property <bool> win-full;
     in property <string> version;
     /// 0 bağlanıyor, 1 giriş, 2 ana ekran
     in property <int> screen;
@@ -37,6 +47,8 @@ export component MainWindow inherits Window {
     in property <bool> login-busy;
     in property <[InstanceRow]> instances;
     in-out property <int> selected;
+    /// sade paket geçişi sayacı; Rust artırınca sahne 300ms ile belirir
+    in-out property <int> scene-tick;
     in property <string> account;
     in property <bool> online: true;
     in property <bool> has-unseen;
@@ -127,6 +139,7 @@ export component MainWindow inherits Window {
     in property <bool> s-fullscreen;
     in property <string> s-language: "tr";
     in property <bool> s-tray;
+    in property <bool> s-pack-fx: true;
     in property <bool> s-beta;
     in property <string> s-presence: "full";
     in property <bool> s-discord: true;
@@ -163,6 +176,7 @@ export component MainWindow inherits Window {
     callback set-fullscreen(bool);
     callback set-language(string);
     callback set-tray(bool);
+    callback set-pack-fx(bool);
     // hesap
     in property <image> skin;
     in property <bool> has-skin;
@@ -235,14 +249,58 @@ export component MainWindow inherits Window {
     callback register();
     callback play();
     callback select(int);
+    callback pack-hover(int);
     callback open-modal(int);
     callback close-modal();
     /// Katman değişti (Rust durumu eşitler).
     callback modal-changed(int);
+    // özel üst bar
+    callback win-drag();
+    callback win-minimize();
+    callback win-maximize();
+    /// kenardan boyutlandırma: 0 kuzey, saat yönünde 7 kuzeybatı
+    callback win-resize(int);
+    callback win-resized();
+    changed width => { root.win-resized(); }
+    changed height => { root.win-resized(); }
+    callback win-close();
 
     public function focus-keys() { keys.focus(); }
     open-modal(m) => { root.modal = m; keys.focus(); root.modal-changed(m); }
     close-modal => { root.modal = 0; root.modal-changed(0); }
+
+    // ── arka plan resmi: her ekranın altında ──
+    property <float> bg-fade: 1;
+    property <bool> bg-snap: false;
+    animate bg-fade { duration: root.bg-snap ? 0ms : 420ms; easing: ease-out; }
+    changed backdrop-tick => {
+        root.bg-snap = true;
+        root.bg-fade = 0;
+        bg-timer.running = true;
+    }
+    bg-timer := Timer {
+        interval: 1ms; running: false;
+        triggered => {
+            bg-timer.running = false;
+            root.bg-snap = false;
+            root.bg-fade = 1;
+        }
+    }
+    if root.bg-fade < 1 && root.backdrop-old.width > 0: Image {
+        width: root.width; height: root.height; source: root.backdrop-old; image-fit: ImageFit.cover; accessible-role: none;
+    }
+    Image {
+        width: root.width; height: root.height; source: root.backdrop; image-fit: ImageFit.cover; accessible-role: none;
+        opacity: root.bg-fade;
+    }
+
+    // üst şerit: boş yerinden tutulup sürüklenir (üstündeki düğmeler tıklamayı kendileri alır)
+    TouchArea {
+        y: 0; height: 52px;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.win-drag(); }
+        }
+    }
 
     if root.screen == 0: Rectangle {
         Text { text: @tr("Bağlanıyor…"); color: Theme.muted; font-size: 14px; }
@@ -259,6 +317,7 @@ export component MainWindow inherits Window {
         register => { root.register(); }
     }
     home := HomeScreen {
+        scene-tick: root.scene-tick;
         y: root.screen == 2 && root.entered ? 0 : 24px;
         opacity: root.screen == 2 && root.entered ? 1 : 0;
         visible: self.opacity > 0.01;
@@ -269,6 +328,7 @@ export component MainWindow inherits Window {
         play-progress: root.play-progress;
         play => { root.play(); }
         select(i) => { root.select(i); }
+        pack-hover(i) => { root.pack-hover(i); }
         open-modal(m) => { root.open-modal(m); }
         radio-now: root.radio-now; radio-playing: root.radio-playing; volume: root.radio-level; dm-unread: root.dm-unread;
         radio-toggle => { root.radio-toggle(); }
@@ -280,20 +340,19 @@ export component MainWindow inherits Window {
     if root.screen == 2 && root.dm-toast-from != "" && root.modal != 13: Rectangle {
         width: 300px; height: tl.preferred-height;
         x: root.width - self.width - 14px; y: root.height - 50px - self.height - 12px;
-        border-radius: 8px; background: #1d150df2;
-        border-width: 1px; border-color: tt.has-hover ? Theme.accent-edge : Theme.accent.with-alpha(0.8);
-        drop-shadow-blur: 18px; drop-shadow-color: #00000090; drop-shadow-offset-y: 4px;
+        border-radius: Theme.radius; background: Theme.raised;
+        border-width: 1px; border-color: tt.has-hover ? Theme.faint : Theme.rule;
+        drop-shadow-blur: 16px; drop-shadow-color: #00000080; drop-shadow-offset-y: 4px;
         accessible-role: button;
         accessible-label: @tr("Yeni mesaj: {}", root.dm-toast-from);
         accessible-description: root.dm-toast-text;
         accessible-action-default => { root.dm-toast-clicked(); }
-        Rectangle { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; border-radius: 5px; border-width: 1px; border-color: Theme.accent.with-alpha(0.25); }
         tl := HorizontalLayout {
             padding: 11px; spacing: 10px;
-            Icon { y: 2px; name: "chat"; tint: #e8b878; size: 16px; }
+            Icon { y: 2px; name: "chat"; tint: Theme.accent; size: 16px; }
             VerticalLayout {
                 spacing: 2px;
-                Text { text: root.dm-toast-from; color: #e8b878; font-size: 12px; font-weight: 700; overflow: elide; }
+                Text { text: root.dm-toast-from; color: Theme.ink-bright; font-size: 12px; font-weight: 700; overflow: elide; }
                 Text { text: root.dm-toast-text; color: Theme.ink; font-size: 12px; overflow: elide; }
             }
         }
@@ -315,7 +374,7 @@ export component MainWindow inherits Window {
         property <length> dist: root.celebrate ? (90px + Math.mod(i * 37, 70) * 1px) : 0px;
         width: Math.mod(i, 3) == 0 ? 10px : 7px; height: self.width;
         border-radius: Math.mod(i, 2) == 0 ? self.width / 2 : 1px;
-        background: Math.mod(i, 3) == 0 ? Theme.accent : Math.mod(i, 3) == 1 ? Theme.ink : #c98b3a;
+        background: Math.mod(i, 3) == 0 ? Theme.accent : Math.mod(i, 3) == 1 ? Theme.ink : Theme.accent-lo;
         x: root.width / 2 + self.dist * cos(self.dir) - self.width / 2;
         y: root.height / 2 - 10px + self.dist * sin(self.dir) - self.height / 2 + (root.celebrate ? 30px : 0px);
         transform-rotation: root.celebrate ? 260deg : 0deg;
@@ -363,6 +422,7 @@ export component MainWindow inherits Window {
         } }
     // paket paneli: içerik (11), yedekler (9), doğrula (2) ve modpack sürümü (10) aynı panelin sekmeleri
     PackPanel {
+        backdrop: root.backdrop;
         open: root.modal == 2 || root.modal == 9 || root.modal == 10 || root.modal == 11;
         tab: root.modal;
         item: root.instances.length > 0 ? root.instances[root.selected] : { name: "" };
@@ -425,7 +485,7 @@ export component MainWindow inherits Window {
     Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 700px; card-height: 510px; close => { root.close-modal(); }
         SettingsBody {
             ram: root.s-ram; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
-            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord;
+            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; pack-fx: root.s-pack-fx; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord;
             version: root.version; check-text: root.check-text; check-error: root.check-error;
             check-update => { root.check-update(); }
             set-ram(gb) => { root.set-default-ram(gb); }
@@ -435,6 +495,7 @@ export component MainWindow inherits Window {
             set-fullscreen(f) => { root.set-fullscreen(f); }
             set-language(l) => { root.set-language(l); }
             set-tray(t) => { root.set-tray(t); }
+            set-pack-fx(v) => { root.set-pack-fx(v); }
             set-beta(b) => { root.set-beta(b); }
             set-presence(p) => { root.set-presence(p); }
             set-discord(d) => { root.set-discord(d); }
@@ -508,4 +569,34 @@ export component MainWindow inherits Window {
         } }
     Modal { open: root.modal == 8; title: @tr("Güncelleme var"); card-height: 200px; close => { root.close-modal(); }
         UpdateBody { choose(u) => { root.update-choice(u); } } }
+
+    // kenarlardan boyutlandırma (büyütülmüşken ve tam ekranda kapalı)
+    if !root.win-max && !root.win-full: Rectangle {
+        for e in [
+            { d: 0, x: 0.0, y: 0.0, w: 1.0, h: 0.0 }, { d: 2, x: 1.0, y: 0.0, w: 0.0, h: 1.0 },
+            { d: 4, x: 0.0, y: 1.0, w: 1.0, h: 0.0 }, { d: 6, x: 0.0, y: 0.0, w: 0.0, h: 1.0 },
+        ]: TouchArea {
+            width: e.w == 1 ? parent.width : 5px; height: e.h == 1 ? parent.height : 5px;
+            x: e.x == 1 ? parent.width - self.width : 0px; y: e.y == 1 ? parent.height - self.height : 0px;
+            mouse-cursor: e.w == 1 ? MouseCursor.ns-resize : MouseCursor.ew-resize;
+            pointer-event(p) => { if p.kind == PointerEventKind.down && p.button == PointerEventButton.left { root.win-resize(e.d); } }
+        }
+        for c in [{ d: 1, x: 1.0, y: 0.0 }, { d: 3, x: 1.0, y: 1.0 }, { d: 5, x: 0.0, y: 1.0 }, { d: 7, x: 0.0, y: 0.0 }]: TouchArea {
+            width: 11px; height: 11px;
+            x: c.x == 1 ? parent.width - self.width : 0px; y: c.y == 1 ? parent.height - self.height : 0px;
+            mouse-cursor: c.x == c.y ? MouseCursor.nwse-resize : MouseCursor.nesw-resize;
+            pointer-event(p) => { if p.kind == PointerEventKind.down && p.button == PointerEventButton.left { root.win-resize(c.d); } }
+        }
+    }
+
+    // pencere düğmeleri: her ekranın ve katmanın üstünde
+    WindowControls {
+        x: root.width - self.width - 10px; y: 12px;
+        big: root.win-max || root.win-full;
+        maximize => { root.win-maximize(); }
+        minimize => { root.win-minimize(); }
+        close => { root.win-close(); }
+    }
+    // çerçevesiz pencerenin ince kenarı
+    if !root.win-max && !root.win-full: Rectangle { border-width: 1px; border-color: #ffffff1c; }
 }

@@ -154,6 +154,15 @@ msgstr "Open in browser"
 msgid "Tepside kal"
 msgstr "Stay in tray"
 
+msgid "Paket geçişi"
+msgstr "Pack transition"
+
+msgid "Efektli"
+msgstr "Effects"
+
+msgid "Sade"
+msgstr "Simple"
+
 msgid "Varsayılan RAM"
 msgstr "Default RAM"
 
@@ -627,3 +636,18 @@ msgstr "end-to-end encrypted"
 
 msgid "{} okunmamış mesaj"
 msgstr "Unread messages: {}"
+
+msgid "Simge durumuna küçült"
+msgstr "Minimize"
+
+msgid "Büyüt"
+msgstr "Maximize"
+
+msgid "Önceki boyut"
+msgstr "Restore"
+
+msgid "Giriş, paketler ve güncelleme için vuluvulu.com.tr'ye bağlanır."
+msgstr "Connects to vuluvulu.com.tr for sign-in, packs and updates."
+
+msgid "Gizlilik politikası"
+msgstr "Privacy policy"

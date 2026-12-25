@@ -84,7 +84,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     part.push(format!(".part-{}-{}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let part = PathBuf::from(part);
     std::fs::write(&part, bytes).map_err(|e| Error::io(&part, e))?;
-    std::fs::rename(&part, path).map_err(|e| {
+    vulu_net::place::rename(&part, path).map_err(|e| {
         let _ = std::fs::remove_file(&part);
         Error::io(path, e)
     })

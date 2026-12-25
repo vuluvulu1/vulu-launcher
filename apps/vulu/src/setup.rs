@@ -25,6 +25,9 @@ pub fn integration() -> Box<dyn Integration> {
     Box::new(NoopIntegration)
 }
 
+/// Kurulum penceresindeki "Gizlilik politikası" bağlantısı.
+pub const PRIVACY_URL: &str = "https://github.com/vuluvulu1/vulu-launcher/blob/main/PRIVACY.md";
+
 /// Varsayılan kurulum yeri: Windows `%LOCALAPPDATA%\Programs\vulu`, Linux `<XDG_DATA_HOME ya da ~/.local/share>/vulu`.
 pub fn default_install_dir() -> Option<PathBuf> {
     if cfg!(windows) {
@@ -194,6 +197,7 @@ pub fn run_setup(exe: &Path) -> anyhow::Result<()> {
             });
         }
     });
+    ui.on_open_privacy(|| crate::controller::open_url(PRIVACY_URL));
     ui.on_open_app({
         let installed_exe = installed_exe.clone();
         move || {

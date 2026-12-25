@@ -382,7 +382,7 @@ mod tests {
         assert_eq!(substitute("{MC_SLIM}", &vars, lib).unwrap(), "/L/slim.jar");
         assert_eq!(substitute("--side={SIDE}x", &vars, lib).unwrap(), "--side=clientx");
         assert_eq!(
-            substitute("[net.neoforged:neoform:1.21.1-20240808.144430@zip]", &vars, lib).unwrap(),
+            substitute("[net.neoforged:neoform:1.21.1-20240808.144430@zip]", &vars, lib).unwrap().replace('\\', "/"),
             "/L/net/neoforged/neoform/1.21.1-20240808.144430/neoform-1.21.1-20240808.144430.zip"
         );
         assert_eq!(substitute("'de86b035'", &vars, lib).unwrap(), "de86b035");
@@ -401,7 +401,7 @@ mod tests {
         .unwrap();
         let again = libs[..1].to_vec();
         let items = downloads(&libs, &again, &Env::current(), Path::new("/L"));
-        let paths: Vec<_> = items.iter().map(|i| i.path.to_string_lossy().into_owned()).collect();
+        let paths: Vec<_> = items.iter().map(|i| i.path.to_string_lossy().replace('\\', "/")).collect();
         assert_eq!(
             paths,
             vec!["/L/com/google/code/gson/gson/2.10.1/gson-2.10.1.jar", "/L/com/google/code/gson/gson/2.8.9/gson-2.8.9.jar"]

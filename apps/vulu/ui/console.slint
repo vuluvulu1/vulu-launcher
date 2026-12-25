@@ -26,7 +26,7 @@ export component ConsoleBody inherits VerticalLayout {
         if (root.open) { flick.content-y = min(0px, flick.height - out.preferred-height); }
     }
     Rectangle {
-        background: #0f0c0a; border-width: 1px; border-color: Theme.line; border-radius: 10px;
+        background: Theme.paper-deep; border-width: 1px; border-color: Theme.line; border-radius: 10px;
         flick := Flickable {
             x: 10px; y: 6px; width: parent.width - 20px; height: parent.height - 12px;
             content-height: out.preferred-height;

@@ -218,7 +218,7 @@ fn backup_stamped(
     if cancel.is_cancelled() {
         return Err(cancelled());
     }
-    std::fs::rename(&part, &target).map_err(|e| Error::io(&target, e))?;
+    vulu_net::place::rename(&part, &target).map_err(|e| Error::io(&target, e))?;
     if kind == Kind::Auto {
         prune_auto(backup_dir);
     }
@@ -376,16 +376,16 @@ pub fn restore(zip_path: &Path, world_dir: &Path, backup_dir: &Path, cancel: &Ca
     // geri koyma da başarısız olursa orijinal dünya `.restore-old-*` altında kalır ve hata yolunu söyler.
     if world_dir.exists() {
         let old = saves.join(format!(".restore-old-{}", unique_suffix()));
-        std::fs::rename(world_dir, &old).map_err(|e| Error::io(world_dir, e))?;
-        if let Err(e) = std::fs::rename(&staging, world_dir) {
-            if std::fs::rename(&old, world_dir).is_err() {
+        vulu_net::place::rename(world_dir, &old).map_err(|e| Error::io(world_dir, e))?;
+        if let Err(e) = vulu_net::place::rename(&staging, world_dir) {
+            if vulu_net::place::rename(&old, world_dir).is_err() {
                 return Err(invalid(format!("Dünya geri konamadı; özgün dünya burada duruyor: {} ({e})", old.display())));
             }
             return Err(Error::io(world_dir, e));
         }
         let _ = std::fs::remove_dir_all(&old);
     } else {
-        std::fs::rename(&staging, world_dir).map_err(|e| Error::io(world_dir, e))?;
+        vulu_net::place::rename(&staging, world_dir).map_err(|e| Error::io(world_dir, e))?;
     }
     Ok(())
 }
@@ -804,9 +804,20 @@ mod tests {
         assert_eq!(std::fs::read(w.join("level.dat")).unwrap(), b"v1");
     }
 
+    /// Klasörün de zamanı değişebilsin (Windows: yazma izni + FILE_FLAG_BACKUP_SEMANTICS).
+    fn open_for_times(path: &Path) -> std::fs::File {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().write(true).custom_flags(0x0200_0000).open(path).unwrap()
+        }
+        #[cfg(not(windows))]
+        std::fs::File::open(path).unwrap()
+    }
+
     fn age(path: &Path, hours: u64) {
         let t = SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
-        std::fs::File::open(path).unwrap().set_modified(t).unwrap();
+        open_for_times(path).set_modified(t).unwrap();
     }
 
     #[test]
@@ -855,9 +866,11 @@ mod tests {
     fn backup_all_error_names_the_world() {
         let dir = tempfile::tempdir().unwrap();
         let p = Paths::under(dir.path());
-        fake_world(dir.path(), "a:b");
+        // iki sistemde de klasör olabilen ama yedek adı için fazla uzun bir dünya adı
+        let long = "ü".repeat(120);
+        fake_world(dir.path(), &long);
         let e = backup_all_before_update(&p, &dir.path().join("instances/inst"), "inst", &token(), &|_| {}).unwrap_err();
-        assert!(e.to_string().contains("a:b"), "{e}");
+        assert!(e.to_string().contains(&long), "{e}");
     }
 
     #[test]

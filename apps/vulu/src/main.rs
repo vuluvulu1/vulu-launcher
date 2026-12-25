@@ -2,11 +2,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod art;
+mod backdrop;
 mod community;
 mod dms;
 mod radio;
+mod scenery;
 mod controller;
 mod discord;
+mod chrome;
+mod fx;
 mod logging;
 mod messages;
 mod modes;
@@ -47,6 +51,8 @@ thread_local! {
     static RESTART: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     /// Ana pencere gösterildi ve sağlık işareti bekliyor (temiz çıkışta da işaretlenir).
     static HEALTH_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Arka plan için görsel önbelleği ve instance klasörü.
+    static PATHS: RefCell<Option<(std::path::PathBuf, std::path::PathBuf)>> = const { RefCell::new(None) };
     static DEV_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// İkinci kopyadan gelen işi (kısayol) çalışan kopyaya veren işlev.
     static ACTION_SINK: RefCell<Option<ActionSink>> = const { RefCell::new(None) };
@@ -154,6 +160,18 @@ pub fn app_paths() -> Option<Paths> {
     Paths::app(dev)
 }
 
+/// Slint'in winit arka ucunu, ilk pencereden önce, efekt penceresinin işleyicisiyle kurar (tasarım §3).
+/// Çizici seçilmez: varsayılan yazılım çizicisi, `gpu` özelliğinde femtovg (ve `SLINT_BACKEND` ile verilen) aynen kalır.
+fn select_backend() {
+    let selector = slint::BackendSelector::new().backend_name("winit".into());
+    #[cfg(any(windows, target_os = "linux"))]
+    let selector = selector.with_winit_custom_application_handler(fx::overlay::Handler::default());
+    if let Err(e) = selector.select() {
+        // efekt penceresi olmadan sürer (efekt hiç başlamaz, sade geçiş)
+        tracing::warn!("Slint arka ucu kurulamadı: {e}");
+    }
+}
+
 fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     let started = Instant::now();
     let paths = app_paths().ok_or_else(|| anyhow::anyhow!("HOME bulunamadı"))?;
@@ -170,6 +188,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             discord::send(discord::DMsg::Hidden(false));
             let _ = w.upgrade_in_event_loop(move |ui| {
                 let _ = ui.show();
+                chrome::round_corners(ui.window());
                 ui.window().request_redraw();
                 // kısayoldan gelen iş: çalışan kopyada yapılır
                 ACTION_SINK.with(|s| {
@@ -192,6 +211,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
 
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
 
+    select_backend();
     // Açılış penceresi önce: imza yazılırken çekirdek hazırlanır
     let splash = SplashWindow::new()?;
     if cfg!(windows) {
@@ -239,6 +259,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         ui.global::<Theme>().set_serif("Georgia".into());
         ui.global::<Theme>().set_mono("Consolas".into());
     }
+    PATHS.with(|p| *p.borrow_mut() = Some((art::dir(&paths.data), paths.instances())));
     HOME.with(|h| {
         let st = UiState::load(&paths.ui_state());
         let mut h = h.borrow_mut();
@@ -431,11 +452,55 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        let weak = ui.as_weak();
         ui.on_select(move |i| {
-            act(&|h| {
-                h.select(i.max(0) as usize);
-                h.current().map(|c| Cmd::Select(c.folder.clone()))
-            })
+            let i = i.max(0) as usize;
+            // efekt kararı için seçimden önceki durum
+            let pick = HOME.with(|h| {
+                let h = h.borrow();
+                let next = h.instances.get(i);
+                fx::trigger::Pick {
+                    prev: h.current().map(|c| c.folder.clone()),
+                    next: next.map(|c| c.folder.clone()),
+                    next_shared: next.is_some_and(|c| c.shared_pack),
+                    setting_on: h.settings.pack_fx,
+                }
+            });
+            let apply = || {
+                act(&|h| {
+                    h.select(i);
+                    h.current().map(|c| Cmd::Select(c.folder.clone()))
+                })
+            };
+            match weak.upgrade() {
+                Some(ui) => fx::trigger::on_select(&ui, pick, apply),
+                None => apply(),
+            }
+        });
+    }
+    // özel üst bar, büyütme, tam ekran, kenardan boyutlandırma ve son boyut (kapatma tepsi kuralından geçer)
+    chrome::setup(&ui, paths.data.join("pencere.json"));
+    {
+        let w = ui.as_weak();
+        ui.on_win_resized(move || {
+            if let Some(ui) = w.upgrade() {
+                chrome::resized(&ui);
+                HOME.with(|h| {
+                    // boyut iletisi bir çizimin içinden de gelebilir
+                    if let Ok(h) = h.try_borrow() {
+                        ui::sync_backdrop(&ui, &h);
+                    }
+                });
+            }
+        });
+    }
+    {
+        ui.on_pack_hover(move |i| {
+            let (shared, setting_on) = HOME.with(|h| {
+                let h = h.borrow();
+                (h.instances.get(i.max(0) as usize).is_some_and(|c| c.shared_pack), h.settings.pack_fx)
+            });
+            fx::trigger::on_hover(shared, setting_on);
         });
     }
     {
@@ -924,6 +989,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_set_pack_fx(move |v| act(&|h| h.on_settings(|f| f.pack_fx = v)));
+    }
+    {
+        let act = act.clone();
         ui.on_pick_java(move || act(&|_| Some(Cmd::PickJava)));
     }
     // Hesap
@@ -967,6 +1036,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                             discord::send(discord::DMsg::Hidden(false));
                             let _ = w.upgrade_in_event_loop(|ui| {
                                 let _ = ui.show();
+                                chrome::round_corners(ui.window());
                             });
                         });
                         let on_quit: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(|| {
@@ -1010,6 +1080,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 if let Some(ui) = uw.upgrade() {
                     ui.set_entered(false);
                     let _ = ui.show();
+                    chrome::round_corners(ui.window());
                     // pencere göründü: birkaç sn ayakta kalırsa yeni sürüm sağlıklı sayılır
                     if health.is_some() {
                         HEALTH_PENDING.with(|p| p.set(true));

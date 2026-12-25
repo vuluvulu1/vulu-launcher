@@ -23,7 +23,7 @@ p256.workspace = true
 anyhow.workspace = true
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "unstable-winit-030"] }
 tokio.workspace = true
 png = "0.18"
 # paket görsellerini küçültmek için (Slint zaten aynı sürümü png+jpeg ile derliyor)
@@ -38,6 +38,8 @@ futures-util.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 discord-rich-presence = "1.1.0"
+# fx::gpu: wgpu adaptör/cihaz isteğini beklemek için (Cargo.lock'ta zaten var)
+pollster = "1"
 
 [dev-dependencies]
 tempfile.workspace = true
@@ -47,6 +49,7 @@ sha1.workspace = true
 hex.workspace = true
 sha2.workspace = true
 rand_core = { version = "0.6", features = ["getrandom"] }
+naga = { version = "=30.0.2", default-features = false, features = ["wgsl-in"] }
 
 [build-dependencies]
 slint-build = "1.19"
@@ -55,7 +58,11 @@ winresource = "0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = "0.3"
+# paket geçişi efekti (fx::gpu): Vulkan, yoksa GL
+wgpu = { version = "=30.0.2", default-features = false, features = ["wgsl", "vulkan", "gles"] }
 
 [target."cfg(windows)".dependencies]
+# paket geçişi efekti (fx::gpu): DX12
+wgpu = { version = "=30.0.2", default-features = false, features = ["wgsl", "dx12"] }
 tray-icon = "0.28"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm"] }

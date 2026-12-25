@@ -256,7 +256,7 @@ pub async fn download_asset(
     for url in &latest.asset_urls {
         match download_one(net, url, &latest.feed, &part, progress).await {
             Ok(()) => {
-                tokio::fs::rename(&part, dest).await?;
+                vulu_net::place::rename(&part, dest)?;
                 return Ok(());
             }
             Err(e) => {

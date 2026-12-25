@@ -1,0 +1,4 @@
+# İmza bayt bayt doğrulanır; satır sonu çevrilirse imza tutmaz (Windows'ta autocrlf).
+crates/vulu-update/tests/data/** -text
+*.sig -text
+*.sh text eol=lf

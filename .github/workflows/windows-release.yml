@@ -1,0 +1,99 @@
+# Windows exe'sini kaynaktan derler ve SignPath ile imzalatır. Hiçbir şey yayınlamaz: imzalı dosya bu çalışmanın
+# çıktısı olarak kalır, yayın tools/publish-release.sh --windows-exe ile yapılır. Kurulum: docs/kod-imzalama.md
+name: Windows release build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (0.x.y or 0.x.y-beta.N)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      VULU_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check version
+        shell: bash
+        run: |
+          [[ "$VULU_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]] || { echo "bad version" >&2; exit 1; }
+
+      - name: Test
+        shell: bash
+        run: env -u VULU_VERSION cargo test --workspace --locked
+
+      - name: Build
+        run: cargo build --release --locked -p vulu
+
+      - name: Check the built program
+        shell: pwsh
+        run: |
+          $exe = "target/release/vulu.exe"
+          $got = (& $exe --self-test | Out-String).Trim()
+          if ($got -ne $env:VULU_VERSION) { throw "self-test: '$got'" }
+          $info = (Get-Item $exe).VersionInfo
+          if ($info.ProductName -ne "vulu Launcher" -or $info.ProductVersion -ne $env:VULU_VERSION) {
+            throw "metadata: '$($info.ProductName)' '$($info.ProductVersion)'"
+          }
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item $exe "out/vulu-$env:VULU_VERSION.exe"
+
+      - name: Upload unsigned build
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: vulu-windows-unsigned
+          path: out/*.exe
+          if-no-files-found: error
+
+  # SignPath hesabı bağlanana kadar atlanır. Yalnız main imzalanır; her imza SignPath'te elle onaylanır.
+  sign:
+    needs: build
+    if: vars.SIGNPATH_ORGANIZATION_ID != '' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - name: Sign with SignPath
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          wait-for-completion: true
+          # elle onay beklenir (5 saat)
+          wait-for-completion-timeout-in-seconds: 18000
+          output-artifact-directory: signed
+          parameters: |
+            version: ${{ toJSON(inputs.version) }}
+
+      - name: Verify signature
+        shell: pwsh
+        env:
+          VULU_VERSION: ${{ inputs.version }}
+        run: |
+          $sig = Get-AuthenticodeSignature "signed/vulu-$env:VULU_VERSION.exe"
+          $sig | Format-List Status, StatusMessage, SignerCertificate
+          if ($sig.Status -ne "Valid") { throw "signature: $($sig.Status)" }
+
+      - name: Upload signed build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: vulu-windows-signed
+          path: signed/*.exe
+          if-no-files-found: error

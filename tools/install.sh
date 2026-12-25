@@ -62,6 +62,7 @@ case "$asset" in
     *) url="$(printf '%s' "${feed%%[?#]*}" | sed 's|[^/]*$||')$asset" ;;
 esac
 
+echo "Gizlilik politikası: https://github.com/vuluvulu1/vulu-launcher/blob/main/PRIVACY.md"
 echo "vulu ${version:-?} indiriliyor: $url"
 tmp="$tmpdir/vulu"
 getir "$url" -fL --progress-bar -o "$tmp" || hata "indirilemedi: $url"

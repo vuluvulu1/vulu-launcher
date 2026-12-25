@@ -33,12 +33,8 @@ component PackCardBig inherits Rectangle {
     // kapak
     Rectangle {
         y: 0; height: 96px;
-        background: Math.mod(root.index, 4) == 0 ? @linear-gradient(135deg, #4a3520 0%, #1f160e 100%)
-            : Math.mod(root.index, 4) == 1 ? @linear-gradient(135deg, #34402f 0%, #181d15 100%)
-            : Math.mod(root.index, 4) == 2 ? @linear-gradient(135deg, #3f3048 0%, #1c1620 100%)
-            : @linear-gradient(135deg, #2c3a44 0%, #141b20 100%);
+        background: Theme.well;
         if root.p.has-cover: Image { width: parent.width; height: parent.height; source: root.p.cover; image-fit: ImageFit.cover; accessible-role: none; }
-        Rectangle { background: @linear-gradient(180deg, #00000000 55%, #201a15cc 100%); }
     }
     Thumb { x: 12px; y: 96px - 22px; size: 44px; image: root.p.icon; has-image: root.p.has-icon; letter: root.p.initial; border-width: 2px; border-color: Theme.card; }
     VerticalLayout {

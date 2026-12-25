@@ -216,7 +216,7 @@ pub fn place(store: &InstanceStore, folder: &str, sources: &[PathBuf]) -> crate:
                     }
                     std::fs::copy(source, &part)?;
                     make_writable(&target);
-                    std::fs::rename(&part, &target)
+                    vulu_net::place::rename(&part, &target)
                 })();
                 match r {
                     Ok(()) => {

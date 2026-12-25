@@ -75,7 +75,7 @@ impl Net {
                 return Err(crate::Error::Cancelled);
             }
             match self.download_one(item, existing, cancel).await {
-                Err(e) if e.is_transient() && attempt < RETRIES => {
+                Err(e) if (worth_retry(&e) && attempt < RETRIES) || (damaged(&e) && attempt == 0) => {
                     let wait = std::time::Duration::from_millis(500 << attempt);
                     attempt += 1;
                     tokio::select! {
@@ -123,11 +123,25 @@ impl Net {
         file.flush().await.map_err(|e| io_err(part, e))?;
         drop(file);
         check(item, len, &hasher)?;
-        tokio::fs::rename(part, &item.path).await.map_err(|e| io_err(&item.path, e))
+        let (from, to) = (part.to_path_buf(), item.path.clone());
+        tokio::task::spawn_blocking(move || crate::place::rename(&from, &to))
+            .await
+            .expect("taşıma görevi")
+            .map_err(|e| io_err(&item.path, e))
     }
 }
 
 const RETRIES: u32 = 3;
+
+/// Geçici ağ hatası ya da yarıda kesilen gövde.
+fn worth_retry(e: &crate::Error) -> bool {
+    e.is_transient() || matches!(e, crate::Error::Http(h) if h.is_decode())
+}
+
+/// Bozuk inen dosya (yolda kesilmiş ya da vekilin değiştirdiği gövde) bir kez daha indirilir.
+fn damaged(e: &crate::Error) -> bool {
+    matches!(e, crate::Error::Hash { .. } | crate::Error::Size { .. })
+}
 
 /// Bırakılınca yarım dosyayı siler (başarıda dosya zaten yerine taşınmış olur).
 struct PartGuard(PathBuf);

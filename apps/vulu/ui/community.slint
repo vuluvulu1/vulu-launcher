@@ -91,7 +91,7 @@ component PersonList inherits Flickable {
         spacing: 2px;
         if root.rows.length == 0: Text { text: root.empty; color: Theme.muted; font-size: 13px; }
         for p in root.rows: Rectangle {
-            height: 46px; border-radius: 9px;
+            height: 46px; border-radius: 8px;
             background: pt.has-hover && p.can-dm ? Theme.card : transparent;
             accessible-role: button;
             accessible-enabled: p.can-dm;
@@ -122,8 +122,8 @@ component PersonList inherits Flickable {
                 // okunmamış: küçük kehribar mühür
                 if p.unread > 0: Rectangle {
                     y: (parent.height - self.height) / 2; height: 20px; width: max(20px, un.preferred-width + 12px);
-                    border-radius: 10px; background: #2e2114; border-width: 1px; border-color: Theme.accent;
-                    un := Text { text: p.unread > 99 ? "99+" : p.unread; color: #e8b878; font-size: 11px; font-weight: 700; }
+                    border-radius: 10px; background: Theme.accent;
+                    un := Text { text: p.unread > 99 ? "99+" : p.unread; color: Theme.accent-ink; font-size: 11px; font-weight: 700; }
                 }
                 if p.can-dm && p.unread == 0 && pt.has-hover: Rectangle {
                     width: 20px;
@@ -151,7 +151,7 @@ component DmPane inherits VerticalLayout {
         IconButton { y: 1px; icon: "left"; label: @tr("Geri"); tint: Theme.ink-soft; clicked => { root.back(); } }
         VerticalLayout {
             alignment: center; spacing: 0px; horizontal-stretch: 1;
-            Text { text: root.v.peer; color: Theme.ink-bright; font-family: Theme.serif; font-size: 17px; font-weight: 600; overflow: elide; }
+            Text { text: root.v.peer; color: Theme.ink-bright; font-size: 17px; font-weight: 600; overflow: elide; }
             Text { text: root.v.detail; color: Theme.muted; font-size: 11px; overflow: elide; }
         }
         HorizontalLayout {
@@ -196,18 +196,18 @@ component DmPane inherits VerticalLayout {
                     horizontal-stretch: 0;
                     width: min(380px, max(tx.preferred-width, meta.preferred-width) + 22px);
                     height: bl.preferred-height;
-                    border-radius: 9px;
-                    background: m.mine ? #2e2114 : Theme.card;
-                    border-width: 1px; border-color: m.mine ? Theme.accent.with-alpha(0.55) : Theme.line;
+                    border-radius: 8px;
+                    background: m.mine ? Theme.accent-soft : Theme.card;
+                    border-width: 0px;
                     accessible-role: list-item;
                     accessible-label: (m.mine ? @tr("Sen") : root.v.peer) + ": " + m.text;
                     accessible-description: m.time + (m.mine && m.read ? " · " + @tr("okundu") : "");
                     bl := VerticalLayout {
                         padding: 9px; padding-top: 6px; padding-bottom: 5px; spacing: 2px;
-                        tx := Text { text: m.text; color: m.mine ? #f0d5ae : Theme.ink; font-size: 13px; wrap: word-wrap; accessible-role: none; }
+                        tx := Text { text: m.text; color: Theme.ink; font-size: 13px; wrap: word-wrap; accessible-role: none; }
                         meta := HorizontalLayout {
                             alignment: end; spacing: 4px;
-                            Text { text: m.time; color: m.mine ? Theme.accent.with-alpha(0.7) : Theme.faint; font-size: 10px; accessible-role: none; }
+                            Text { text: m.time; color: Theme.faint; font-size: 10px; accessible-role: none; }
                             if m.mine: Text { text: m.read ? "✓✓" : "✓"; color: m.read ? Theme.accent-edge : Theme.faint; font-size: 10px; accessible-role: none; }
                         }
                     }
@@ -287,9 +287,9 @@ export component ServersBody inherits VerticalLayout {
                 sl := VerticalLayout {
                     spacing: 4px;
                     for s[i] in root.v.rows: Rectangle {
-                        height: 48px; border-radius: 10px;
-                        background: i == root.v.sel ? Theme.card : st.has-hover ? #1f1915 : transparent;
-                        border-width: 1px; border-color: i == root.v.sel ? Theme.accent.with-alpha(0.85) : transparent;
+                        height: 48px; border-radius: Theme.radius;
+                        background: i == root.v.sel ? Theme.card : st.has-hover ? #181818 : transparent;
+                        border-width: 0px;
                         animate background { duration: Theme.quick; }
                         accessible-role: button; accessible-label: s.name; accessible-item-selected: i == root.v.sel;
                         accessible-action-default => { root.select(i); }
@@ -317,7 +317,7 @@ export component ServersBody inherits VerticalLayout {
             HorizontalLayout {
                 spacing: 8px;
                 Text {
-                    text: root.v.rows[root.v.sel].name; color: Theme.ink-bright; font-family: Theme.serif; font-size: 20px; font-weight: 600;
+                    text: root.v.rows[root.v.sel].name; color: Theme.ink-bright; font-size: 20px; font-weight: 600;
                     vertical-alignment: center; overflow: elide;
                 }
                 GhostButton { icon: "shortcut"; text: @tr("Masaüstüne kısayol"); accessible-label: @tr("Masaüstüne kısayol"); clicked => { root.shortcut(root.v.sel); } }

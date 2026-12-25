@@ -49,7 +49,13 @@ async fn manifest(net: &Net, core: &Path, want: &str) -> Result<VersionManifest>
 async fn version_json(net: &Net, core: &Path, id: &str) -> Result<Version> {
     let path = core.join("versions").join(id).join(format!("{id}.json"));
     if path.exists() {
-        return read_json(&path);
+        match read_json(&path) {
+            Ok(v) => return Ok(v),
+            // yarım ya da bozuk dosya kalıcı hataya dönüşmesin: silinir, aşağıda yeniden iner
+            Err(_) => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
     }
     let m = manifest(net, core, id).await?;
     let entry = m.find(id).ok_or_else(|| Error::UnknownVersion(id.to_string()))?;
@@ -176,7 +182,7 @@ fn copy_launch_jar(core: &Path, v: &Version) -> Result<()> {
     }
     let tmp = dst.with_extension("jar.part");
     std::fs::copy(&src, &tmp).map_err(|e| io(&tmp, e))?;
-    std::fs::rename(&tmp, &dst).map_err(|e| io(&dst, e))
+    vulu_net::place::rename(&tmp, &dst).map_err(|e| io(&dst, e))
 }
 
 /// Zip'in sonundaki "end of central directory" kaydı var mı (yarım inmiş jar'ı yakalar; C# `IsCompleteZip`).

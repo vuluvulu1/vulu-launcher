@@ -26,7 +26,7 @@ export component AccountBody inherits HorizontalLayout {
         width: 132px; spacing: 8px;
         Rectangle {
             height: 216px; border-radius: Theme.radius-lg;
-            background: @radial-gradient(circle, #3a2716 0%, Theme.card 70%);
+            background: Theme.card;
             border-width: 1px; border-color: Theme.line;
             if root.has-skin: Image {
                 source: root.skin; width: 96px; height: 192px; image-rendering: pixelated;
@@ -42,7 +42,7 @@ export component AccountBody inherits HorizontalLayout {
     }
     VerticalLayout {
         spacing: 8px;
-        Text { text: root.account; font-family: Theme.serif; font-size: 22px; font-weight: 600; color: Theme.ink-bright; }
+        Text { text: root.account; font-size: 22px; font-weight: 600; color: Theme.ink-bright; }
         HorizontalLayout {
             spacing: 8px; alignment: start;
             GhostButton { icon: "download"; text: @tr("Skin yükle"); enabled: !root.busy; clicked => { root.pick-skin(root.slim); } }

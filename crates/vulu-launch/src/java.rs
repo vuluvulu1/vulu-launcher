@@ -211,7 +211,7 @@ pub fn unpack_lzma(packed: &Path, out: &Path, raw: &Remote) -> Result<()> {
     }
     let tmp = with_suffix(out, ".part");
     std::fs::write(&tmp, &data).map_err(|e| io(&tmp, e))?;
-    std::fs::rename(&tmp, out).map_err(|e| io(out, e))?;
+    vulu_net::place::rename(&tmp, out).map_err(|e| io(out, e))?;
     let _ = std::fs::remove_file(packed);
     Ok(())
 }

@@ -1,0 +1,222 @@
+//! Pencerenin arka plan resmi: seçili paketin kapağı, yoksa oyundan son ekran görüntüsü, o da yoksa pakete özel çizilen
+//! manzara (`scenery`). Resim pencerenin gerçek piksel boyutuna burada küçültülür; yazıların okunacağı yerler (sol sütun,
+//! alt şerit, sol alt) de burada karartılır. Çizici her karede tek düz resim basar: ölçekleme ve saydam katman yok.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use image::RgbImage;
+use image::imageops::{self, FilterType};
+use slint::{ComponentHandle as _, Rgb8Pixel, SharedPixelBuffer};
+
+use crate::MainWindow;
+
+/// home.slint'teki ölçüler (mantıksal piksel).
+const SIDE: f32 = 220.0;
+const BAR: f32 = 50.0;
+
+/// Neyin arka planı.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Scene {
+    /// Giriş ve bağlanma ekranı.
+    Door,
+    Pack { folder: String, cover: Option<PathBuf> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Key {
+    scene: Scene,
+    size: (u32, u32),
+}
+
+thread_local! {
+    static LAST: RefCell<Option<Key>> = const { RefCell::new(None) };
+}
+/// En son istek; geç kalan iş sonucunu bırakır.
+static SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Sahne ya da pencere boyutu değiştiyse resmi arka planda hazırlatır; hazır olunca eskisinin üstünde belirir.
+pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf) {
+    let px = ui.window().size();
+    // pencere daha gösterilmediyse ya da simge durumundaysa: görünce yeniden istenir
+    if px.width < 200 || px.height < 200 {
+        return;
+    }
+    let key = Key { scene, size: (px.width, px.height) };
+    let same_scene = LAST.with(|l| {
+        let mut l = l.borrow_mut();
+        if l.as_ref() == Some(&key) {
+            return None;
+        }
+        let same = l.as_ref().is_some_and(|k| k.scene == key.scene);
+        *l = Some(key.clone());
+        Some(same)
+    });
+    let Some(same_scene) = same_scene else { return };
+    let seq = SEQ.fetch_add(1, Ordering::AcqRel) + 1;
+    let (weak, scale) = (ui.as_weak(), ui.window().scale_factor());
+    let run = move || {
+        // boyut sürüklenirken her ara boyut için çalışmasın
+        if same_scene {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if SEQ.load(Ordering::Acquire) != seq {
+            return;
+        }
+        let t = std::time::Instant::now();
+        let Some(img) = source(&key.scene, &art_dir, &instances) else { return };
+        let out = compose(&img, key.size, scale, key.scene == Scene::Door);
+        drop(img);
+        tracing::debug!(ms = t.elapsed().as_millis() as u64, "arka plan hazır");
+        if SEQ.load(Ordering::Acquire) != seq {
+            return;
+        }
+        let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(out.as_raw(), out.width(), out.height());
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if SEQ.load(Ordering::Acquire) != seq {
+                return;
+            }
+            let old = ui.get_backdrop();
+            ui.set_backdrop(slint::Image::from_rgb8(buf));
+            if !same_scene {
+                ui.set_backdrop_old(old);
+                ui.set_backdrop_tick(ui.get_backdrop_tick().wrapping_add(1));
+                // belirme bitince eski resmin belleği bırakılır
+                let weak = ui.as_weak();
+                slint::Timer::single_shot(Duration::from_millis(700), move || {
+                    if SEQ.load(Ordering::Acquire) == seq
+                        && let Some(ui) = weak.upgrade()
+                    {
+                        ui.set_backdrop_old(slint::Image::default());
+                    }
+                });
+            }
+        });
+    };
+    if let Err(e) = std::thread::Builder::new().name("arka-plan".into()).spawn(run) {
+        tracing::warn!("arka plan hazırlanamadı: {e}");
+    }
+}
+
+/// Sınırlı çözücü: bozuk ya da dev bir dosya belleği şişirmesin.
+fn open(path: &Path) -> Option<RgbImage> {
+    let mut r = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut l = image::Limits::default();
+    l.max_image_width = Some(8192);
+    l.max_image_height = Some(8192);
+    l.max_alloc = Some(256 * 1024 * 1024);
+    r.limits(l);
+    let img = r.decode().ok()?;
+    (img.width() >= 320 && img.height() >= 180).then(|| img.to_rgb8())
+}
+
+/// Instance'ın en yeni ekran görüntüsü.
+fn newest_shot(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir.join("screenshots"))
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("png")))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .max_by_key(|(t, _)| *t)
+        .map(|(_, p)| p)
+}
+
+fn source(scene: &Scene, art: &Path, instances: &Path) -> Option<RgbImage> {
+    let key = match scene {
+        Scene::Door => "vulu-giris-1",
+        Scene::Pack { folder, cover } => {
+            if let Some(img) = cover.as_deref().and_then(open) {
+                return Some(img);
+            }
+            if let Some(img) = newest_shot(&instances.join(folder)).as_deref().and_then(open) {
+                return Some(img);
+            }
+            folder.as_str()
+        }
+    };
+    let file = crate::art::scenery_file(art, key);
+    if let Some(img) = open(&file) {
+        return Some(img);
+    }
+    let img = crate::scenery::paint(key, 1600, 900);
+    if let Err(e) = crate::art::store_jpeg(&img, &file) {
+        tracing::debug!("manzara yazılamadı: {e}");
+    }
+    Some(img)
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Kaynağı `w`×`h`'yi dolduracak biçimde ortadan kırpar, küçültür ve karartmaları işler.
+fn compose(src: &RgbImage, (w, h): (u32, u32), scale: f32, door: bool) -> RgbImage {
+    let (sw, sh) = src.dimensions();
+    let k = (sw as f32 / w as f32).min(sh as f32 / h as f32);
+    let (cw, ch) = (((w as f32 * k) as u32).clamp(1, sw), ((h as f32 * k) as u32).clamp(1, sh));
+    let crop = imageops::crop_imm(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch).to_image();
+    // buzlu cam: çok küçültülüp geri büyütülen kopya (sol sütun ve alt şerit)
+    let tiny = imageops::resize(&crop, (w / 28).max(2), (h / 28).max(2), FilterType::Triangle);
+    let frost = imageops::resize(&tiny, w, h, FilterType::Triangle);
+    let mut out = imageops::resize(&crop, w, h, FilterType::Triangle);
+    let (side, bar) = (SIDE * scale, h as f32 - BAR * scale);
+    const INK: [f32; 3] = [11.0, 11.0, 13.0];
+    for (y, row) in out.enumerate_rows_mut() {
+        let ny = y as f32 / h as f32;
+        let (bottom, top) = (0.74 * smooth(0.42, 0.95, ny), 0.42 * (1.0 - smooth(0.0, 0.15, ny)));
+        for (x, _, p) in row {
+            let fx = x as f32;
+            let (from, dark) = if door {
+                let (dx, dy) = (fx / w as f32 - 0.5, ny - 0.5);
+                (*p, 0.22 + 0.55 * smooth(0.15, 0.75, (dx * dx + dy * dy).sqrt()))
+            } else if fx < side || y as f32 >= bar {
+                (*frost.get_pixel(x, y), 0.74)
+            } else {
+                let left = 0.58 * (1.0 - smooth(0.0, 0.62, (fx - side) / (w as f32 - side)));
+                (*p, 1.0 - (1.0 - left) * (1.0 - bottom) * (1.0 - top))
+            };
+            for i in 0..3 {
+                p.0[i] = (f32::from(from.0[i]) * (1.0 - dark) + INK[i] * dark) as u8;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compose_fills_any_shape_and_darkens_the_sidebar() {
+        let src = RgbImage::from_pixel(1600, 900, image::Rgb([200, 200, 200]));
+        for size in [(880, 540), (540, 880), (2560, 1080)] {
+            let out = compose(&src, size, 1.0, false);
+            assert_eq!(out.dimensions(), size);
+            let (side, open) = (out.get_pixel(20, size.1 / 3).0[0], out.get_pixel(size.0 - 20, size.1 / 3).0[0]);
+            assert!(side < 80 && open > 150, "{size:?}: {side} {open}");
+        }
+    }
+
+    #[test]
+    fn cover_then_newest_screenshot_then_scenery() {
+        let d = tempfile::tempdir().unwrap();
+        let (art, inst) = (d.path().join("art"), d.path().join("inst"));
+        std::fs::create_dir_all(inst.join("p/screenshots")).unwrap();
+        let scene = |cover: Option<PathBuf>| Scene::Pack { folder: "p".into(), cover };
+        let first = source(&scene(None), &art, &inst).unwrap();
+        assert_eq!(first.dimensions(), (1600, 900));
+        assert!(crate::art::scenery_file(&art, "p").is_file(), "ikinci açılışta yeniden çizilmez");
+        RgbImage::from_pixel(640, 360, image::Rgb([1, 2, 3])).save(inst.join("p/screenshots/a.png")).unwrap();
+        assert_eq!(source(&scene(None), &art, &inst).unwrap().dimensions(), (640, 360));
+        let cover = d.path().join("c.png");
+        RgbImage::from_pixel(800, 450, image::Rgb([9, 9, 9])).save(&cover).unwrap();
+        assert_eq!(source(&scene(Some(cover.clone())), &art, &inst).unwrap().dimensions(), (800, 450));
+        // bozuk kapak ekranı boş bırakmaz
+        std::fs::write(&cover, "bozuk").unwrap();
+        assert_eq!(source(&scene(Some(cover)), &art, &inst).unwrap().dimensions(), (640, 360));
+    }
+}

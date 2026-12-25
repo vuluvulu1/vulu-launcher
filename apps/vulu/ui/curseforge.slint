@@ -143,7 +143,7 @@ export component CfBody inherits VerticalLayout {
     if root.v.detail-open: HorizontalLayout {
         spacing: 8px; height: 30px;
         GhostButton { icon: "left"; text: @tr("Geri"); clicked => { root.back(); } }
-        Text { text: root.v.detail-name; color: Theme.ink-bright; font-family: Theme.serif; font-size: 17px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+        Text { text: root.v.detail-name; color: Theme.ink-bright; font-size: 17px; font-weight: 600; vertical-alignment: center; overflow: elide; }
     }
     if root.v.detail-open && root.v.detail-note != "": Text { text: root.v.detail-note; color: Theme.danger-soft; font-size: 11px; wrap: word-wrap; }
     if root.v.detail-open: Flickable {

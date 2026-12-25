@@ -2,7 +2,7 @@ import { Theme } from "theme.slint";
 import { Signature } from "signature.slint";
 
 /// Açılış: eski vulu'nun Kütüphane açılışı gibi, el yazısı "vulu Launcher" imzası atılır. Kalem harflerin çizgisi
-/// boyunca akar, harfler arkasından mürekkeple dolar, en sonda harflerin altından kuyruk çekilir. Renkler loş.
+/// boyunca akar, harfler arkasından mürekkeple dolar, en sonda harflerin altından kuyruk çekilir. Renkler loş; açılış sade temadan bilinçli olarak ayrı, eski sıcak renklerini korur.
 export component SplashWindow inherits Window {
     title: "vulu";
     no-frame: true;
@@ -21,8 +21,8 @@ export component SplashWindow inherits Window {
 
     card := Rectangle {
         border-radius: 10px;
-        background: Theme.paper;
-        border-width: 1px; border-color: Theme.rule;
+        background: #17130f;
+        border-width: 1px; border-color: #2f2720;
         clip: true;
         opacity: root.leaving ? 0 : 1;
         animate opacity { duration: 380ms; easing: ease-in; }
@@ -47,7 +47,7 @@ export component SplashWindow inherits Window {
         Text {
             y: sig.y + sig.height + 40px; width: parent.width; horizontal-alignment: center;
             text: @tr("oyuna hazırlanıyor");
-            color: Theme.muted; font-size: 12px; letter-spacing: 2px;
+            color: #9a8d7c; font-size: 12px; letter-spacing: 2px;
             opacity: root.started ? 1 : 0;
             animate opacity { duration: 500ms; delay: 1800ms; }
         }

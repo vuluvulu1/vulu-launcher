@@ -1,12 +1,13 @@
 //! Discord durumu (Rich Presence). Ayrı bir iş parçacığı Discord'un yerel soketine bağlanır
 //! (Linux'ta `$XDG_RUNTIME_DIR/discord-ipc-N`, Windows'ta named pipe); Discord kapalıysa 30 sn'de bir yeniden dener.
-//! C# `DiscordPresence` gibi: launcher'da "Menüde", oyunda instance adı + sürüm, "vulu Launcher'ı indir" düğmesi.
+//! Launcher'da "Paket seçiyor"; oyunda paketin adı, sürümü, mod sayısı ve kendi resmi (köşede vulu logosu). Üye
+//! listesinde uygulama adı yerine paketin adı görünür.
 
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use discord_rich_presence::activity::{Activity, Assets, Button, Timestamps};
+use discord_rich_presence::activity::{Activity, Assets, Button, StatusDisplayType, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 
 use crate::messages::{Msg, t};
@@ -25,6 +26,18 @@ pub struct Playing {
     pub loader: String,
     /// Bir sunucuya bağlanarak açıldı.
     pub on_server: bool,
+    pub mods: usize,
+    /// Paketin herkese açık resim adresi (girişsiz açıldığı denetlenmiş); yoksa vulu logosu.
+    pub image: Option<String>,
+}
+
+/// Gösterilecek alanlar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Shown {
+    details: String,
+    state: Option<String>,
+    game: bool,
+    image: Option<String>,
 }
 
 #[derive(Debug)]
@@ -59,19 +72,30 @@ struct State {
     playing: Option<Playing>,
 }
 
-/// Gösterilecek durum: (üst satır, alt satır, oyun mu); `None` = durum kapalı.
-fn shown(s: &State) -> Option<(String, Option<String>, bool)> {
+/// Gösterilecek durum; `None` = durum kapalı.
+fn shown(s: &State) -> Option<Shown> {
     if !s.enabled {
         return None;
     }
     match &s.playing {
         Some(p) => {
-            let what = describe(&p.mc, &p.loader);
-            let state = if p.on_server { format!("{} · {what}", t(Msg::DiscordOnServer)) } else { what };
-            Some((cut(&p.instance), Some(cut(&state)), true))
+            let mut parts = vec![describe(&p.mc, &p.loader)];
+            if p.on_server {
+                parts.insert(0, t(Msg::DiscordOnServer).to_string());
+            }
+            if p.mods > 0 {
+                parts.push(t(Msg::FactMods).replace("{}", &p.mods.to_string()));
+            }
+            Some(Shown {
+                details: cut(&p.instance),
+                state: Some(cut(&parts.join(" · "))),
+                game: true,
+                // Discord uzun adresi reddeder ve bütün durumu düşürür
+                image: p.image.clone().filter(|u| u.starts_with("https://") && u.len() <= 256),
+            })
         }
         None if s.hidden => None,
-        None => Some((t(Msg::DiscordMenu).to_string(), None, false)),
+        None => Some(Shown { details: t(Msg::DiscordMenu).to_string(), state: None, game: false, image: None }),
     }
 }
 
@@ -106,7 +130,7 @@ fn run(rx: Receiver<DMsg>, enabled: bool) {
     let mut last_try: Option<Instant> = None;
     let launcher_start = now();
     let mut game_start = launcher_start;
-    let mut sent: Option<(String, Option<String>, bool)> = None;
+    let mut sent: Option<Shown> = None;
     loop {
         let want = shown(&st);
         if want.is_none() {
@@ -123,15 +147,22 @@ fn run(rx: Receiver<DMsg>, enabled: bool) {
                     client = Some(c);
                 }
             }
-            if let (Some(c), Some((details, state, game))) = (client.as_mut(), want.as_ref()) {
-                let start = if *game { game_start } else { launcher_start };
+            if let (Some(c), Some(w)) = (client.as_mut(), want.as_ref()) {
+                let start = if w.game { game_start } else { launcher_start };
+                let assets = match &w.image {
+                    Some(u) => Assets::new().large_image(u.as_str()).large_text(w.details.as_str()).small_image(LOGO_URL).small_text("vulu Launcher"),
+                    None => Assets::new().large_image(LOGO_URL).large_text("vulu Launcher"),
+                };
                 let mut a = Activity::new()
-                    .details(details.as_str())
+                    .details(w.details.as_str())
                     .timestamps(Timestamps::new().start(start))
-                    .assets(Assets::new().large_image(LOGO_URL).large_text("vulu Launcher"))
+                    .assets(assets)
                     .buttons(vec![Button::new(t(Msg::DiscordDownload), DOWNLOAD_URL)]);
-                if let Some(s) = state {
+                if let Some(s) = &w.state {
                     a = a.state(s.as_str());
+                }
+                if w.game {
+                    a = a.status_display_type(StatusDisplayType::Details);
                 }
                 if c.set_activity(a).is_ok() {
                     sent = want.clone();
@@ -173,20 +204,29 @@ mod tests {
     use super::*;
 
     fn p(on_server: bool) -> Playing {
-        Playing { instance: "vulu SMP".into(), mc: "1.21.1".into(), loader: "neoforge".into(), on_server }
+        Playing { instance: "vulu SMP".into(), mc: "1.21.1".into(), loader: "neoforge".into(), on_server, mods: 0, image: None }
+    }
+
+    fn view(details: &str, state: Option<&str>, game: bool) -> Option<Shown> {
+        Some(Shown { details: details.into(), state: state.map(Into::into), game, image: None })
     }
 
     #[test]
     fn shown_follows_setting_tray_and_game() {
         crate::messages::set_lang(crate::messages::Lang::Tr);
         let mut s = State { enabled: true, hidden: false, playing: None };
-        assert_eq!(shown(&s), Some(("Menüde".into(), None, false)));
+        assert_eq!(shown(&s), view("Paket seçiyor", None, false));
         s.hidden = true;
         assert_eq!(shown(&s), None, "tepsideyken gizli");
         s.playing = Some(p(false));
-        assert_eq!(shown(&s), Some(("vulu SMP".into(), Some("NeoForge 1.21.1".into()), true)), "oyun açıksa tepside de görünür");
-        s.playing = Some(p(true));
-        assert_eq!(shown(&s).unwrap().1.as_deref(), Some("Bir sunucuda · NeoForge 1.21.1"));
+        assert_eq!(shown(&s), view("vulu SMP", Some("NeoForge 1.21.1"), true), "oyun açıksa tepside de görünür");
+        s.playing = Some(Playing { mods: 142, ..p(true) });
+        assert_eq!(shown(&s).unwrap().state.as_deref(), Some("Bir sunucuda · NeoForge 1.21.1 · 142 mod"));
+        // yalnız https ve makul uzunlukta resim adresi
+        for (url, ok) in [("https://x/a.png".to_string(), true), ("http://x/a.png".into(), false), (format!("https://x/{}", "a".repeat(300)), false)] {
+            s.playing = Some(Playing { image: Some(url), ..p(false) });
+            assert_eq!(shown(&s).unwrap().image.is_some(), ok);
+        }
         s.enabled = false;
         assert_eq!(shown(&s), None);
     }
