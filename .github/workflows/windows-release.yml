@@ -34,7 +34,7 @@ jobs:
 
       - name: Test
         shell: bash
-        run: env -u VULU_VERSION cargo test --workspace --locked
+        run: env -u VULU_VERSION cargo test --workspace --locked --no-fail-fast
 
       - name: Build
         run: cargo build --release --locked -p vulu

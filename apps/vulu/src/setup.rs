@@ -347,6 +347,7 @@ mod tests {
     fn setup_blocks_install_on_blocker() {
         i_slint_backend_testing::init_no_event_loop();
         let ui = SetupWindow::new().unwrap();
+        slint::select_bundled_translation("").unwrap(); // etiketler Türkçe; sistem dili İngilizce olabilir
         ui.show().unwrap();
         ui.set_path("/tmp/vulu-deneme".into());
         apply_report(&ui, &PlaceReport::default());
@@ -366,6 +367,7 @@ mod tests {
     fn setup_checks_real_place_on_edit() {
         i_slint_backend_testing::init_no_event_loop();
         let ui = SetupWindow::new().unwrap();
+        slint::select_bundled_translation("").unwrap(); // etiketler Türkçe; sistem dili İngilizce olabilir
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("baska.txt"), "x").unwrap();
         ui.set_path(dir.path().to_string_lossy().as_ref().into());
@@ -394,6 +396,7 @@ mod tests {
     fn setup_blocks_empty_and_relative_path() {
         i_slint_backend_testing::init_no_event_loop();
         let ui = SetupWindow::new().unwrap();
+        slint::select_bundled_translation("").unwrap(); // etiketler Türkçe; sistem dili İngilizce olabilir
         for bad in ["", "goreli/klasor"] {
             ui.set_path(bad.into());
             refresh(&ui);
@@ -413,6 +416,7 @@ mod tests {
     fn uninstall_default_keeps_data() {
         i_slint_backend_testing::init_no_event_loop();
         let ui = UninstallWindow::new().unwrap();
+        slint::select_bundled_translation("").unwrap(); // etiketler Türkçe; sistem dili İngilizce olabilir
         assert!(!ui.get_delete_data());
         let paths = Paths::under(Path::new("/k/veri"));
         assert_eq!(data_to_delete(ui.get_delete_data(), &paths), None);
