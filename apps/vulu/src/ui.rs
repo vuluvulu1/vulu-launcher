@@ -516,6 +516,7 @@ mod tests {
     fn window() -> MainWindow {
         i_slint_backend_testing::init_no_event_loop();
         let ui = MainWindow::new().unwrap();
+        slint::select_bundled_translation("").unwrap(); // etiketler Türkçe; sistem dili İngilizce olabilir
         // aranabilir öğe ağacı pencere gösterilince kurulur
         ui.show().unwrap();
         ui
