@@ -121,6 +121,7 @@ pub fn run_quiet_install(exe: &Path) -> anyhow::Result<()> {
 pub fn run_setup(exe: &Path) -> anyhow::Result<()> {
     let ui = SetupWindow::new()?;
     use_window_language(crate::app_paths().as_ref());
+    crate::chrome::setup_dialog(&ui);
     if cfg!(windows) {
         ui.global::<Theme>().set_serif("Georgia".into());
     }
@@ -246,6 +247,7 @@ pub fn run_uninstall(exe: &Path, paths: &Paths) -> anyhow::Result<()> {
     };
     let ui = UninstallWindow::new()?;
     use_window_language(Some(paths));
+    crate::chrome::setup_dialog(&ui);
     if cfg!(windows) {
         ui.global::<Theme>().set_serif("Georgia".into());
     }
@@ -434,6 +436,46 @@ mod tests {
         assert_eq!(button(&ui, "Kaldır").accessible_enabled(), Some(true));
         ui.set_running(true);
         assert_eq!(button(&ui, "Kaldır").accessible_enabled(), Some(false));
+    }
+
+    /// Üst barın düğmeleri iki pencerede de var, pencerenin içinde ve başka denetimin üstüne binmiyor; bastıkça bağa ulaşır.
+    #[test]
+    fn title_bar_buttons_work_in_both_windows() {
+        use crate::DialogBar;
+        fn check<T>(ui: &T, width: f32, below: &str)
+        where
+            T: ComponentHandle,
+            for<'a> DialogBar<'a>: slint::Global<'a, T>,
+        {
+            slint::select_bundled_translation("").unwrap();
+            ui.show().unwrap();
+            let got = Rc::new(RefCell::new(Vec::new()));
+            let bar = ui.global::<DialogBar>();
+            let g = got.clone();
+            bar.on_minimize(move || g.borrow_mut().push("küçült"));
+            let g = got.clone();
+            bar.on_maximize(move || g.borrow_mut().push("büyüt"));
+            let g = got.clone();
+            bar.on_close(move || g.borrow_mut().push("kapat"));
+            // "Kapat" adlı ikinci düğme bitti ekranınındır (altta): en üstteki alınır
+            let top = |label: &str| {
+                ElementHandle::find_by_accessible_label(ui, label)
+                    .filter(|e| e.type_name().as_deref() != Some("Text"))
+                    .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
+                    .unwrap_or_else(|| panic!("öğe yok: {label}"))
+            };
+            for label in ["Simge durumuna küçült", "Büyüt", "Kapat"] {
+                let e = top(label);
+                let (p, s) = (e.absolute_position(), e.size());
+                assert!(p.y >= 0.0 && p.x + s.width <= width, "{label} pencere dışında");
+                assert!(p.y + s.height <= top(below).absolute_position().y, "{label} içeriğe biniyor");
+                e.invoke_accessible_default_action();
+            }
+            assert_eq!(*got.borrow(), ["küçült", "büyüt", "kapat"]);
+        }
+        i_slint_backend_testing::init_no_event_loop();
+        check(&SetupWindow::new().unwrap(), 720.0, "Kurulum klasörü");
+        check(&UninstallWindow::new().unwrap(), 520.0, "Oyun verilerimi de sil (instance'lar, dünyalar, ayarlar)");
     }
 
     #[test]

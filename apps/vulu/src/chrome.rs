@@ -12,7 +12,7 @@ use slint::winit_030::winit::keyboard::{Key, NamedKey};
 use slint::winit_030::winit::window::ResizeDirection;
 use slint::winit_030::{EventResult, WinitWindowAccessor as _};
 
-use crate::MainWindow;
+use crate::{DialogBar, MainWindow};
 
 thread_local! {
     static LAST_PRESS: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -48,11 +48,7 @@ pub fn setup(ui: &MainWindow, file: PathBuf) {
     let w = ui.as_weak();
     ui.on_win_drag(move || {
         let Some(ui) = w.upgrade() else { return };
-        // sürüklemeyi sistem devralınca çift tıklama arayüze gelmez: basışların arası burada ölçülür
-        let now = Instant::now();
-        let double = LAST_PRESS.with(|l| l.replace(Some(now))).is_some_and(|t| now - t < Duration::from_millis(400));
-        if double {
-            LAST_PRESS.with(|l| l.set(None));
+        if double_press() {
             toggle_maximized(&ui);
         } else if !ui.window().is_fullscreen() {
             ui.window().with_winit_window(|ww| {
@@ -100,6 +96,72 @@ pub fn setup(ui: &MainWindow, file: PathBuf) {
             _ => return EventResult::Propagate,
         }
         EventResult::PreventDefault
+    });
+}
+
+/// Üst bara çift basıldı mı. Sürüklemeyi sistem devralınca çift tıklama arayüze gelmez: basışların arası burada ölçülür.
+fn double_press() -> bool {
+    let now = Instant::now();
+    let double = LAST_PRESS.with(|l| l.replace(Some(now))).is_some_and(|t| now - t < Duration::from_millis(400));
+    if double {
+        LAST_PRESS.with(|l| l.set(None));
+    }
+    double
+}
+
+/// Kurulum ve kaldırma pencereleri: launcher'daki üst barın bağları (boyut hatırlanmaz, tam ekran yok).
+pub fn setup_dialog<T>(ui: &T)
+where
+    T: slint::ComponentHandle + 'static,
+    for<'a> DialogBar<'a>: slint::Global<'a, T>,
+{
+    fn toggle(w: &slint::Window) {
+        w.set_maximized(!w.is_maximized());
+    }
+    let bar = ui.global::<DialogBar>();
+    let w = ui.as_weak();
+    bar.on_drag(move || {
+        let Some(ui) = w.upgrade() else { return };
+        if double_press() {
+            toggle(ui.window());
+        } else {
+            ui.window().with_winit_window(|ww| {
+                let _ = ww.drag_window();
+            });
+        }
+    });
+    let w = ui.as_weak();
+    bar.on_minimize(move || {
+        if let Some(ui) = w.upgrade() {
+            ui.window().set_minimized(true);
+        }
+    });
+    let w = ui.as_weak();
+    bar.on_maximize(move || {
+        if let Some(ui) = w.upgrade() {
+            toggle(ui.window());
+        }
+    });
+    let w = ui.as_weak();
+    bar.on_close(move || {
+        if let Some(ui) = w.upgrade() {
+            ui.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
+        }
+    });
+    let w = ui.as_weak();
+    let rounded = Cell::new(false);
+    ui.window().on_winit_window_event(move |win, ev| {
+        // sistem penceresi ancak olaylar gelmeye başlayınca hazırdır
+        if !rounded.replace(true) {
+            round_corners(win);
+        }
+        if matches!(ev, WindowEvent::Resized(_))
+            && let Some(ui) = w.upgrade()
+        {
+            let big = win.with_winit_window(|ww| ww.is_maximized()).unwrap_or(false);
+            ui.global::<DialogBar>().set_big(big);
+        }
+        EventResult::Propagate
     });
 }
 
