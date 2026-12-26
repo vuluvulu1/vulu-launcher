@@ -1066,9 +1066,16 @@ impl Home {
     }
 
     fn start_backup_job(&mut self, text: String) {
-        self.job = Some(Job { text, backup: true, ..Default::default() });
+        let folder = self.current().map(|c| c.folder.clone()).unwrap_or_default();
+        self.job = Some(Job { text, backup: true, ..self.job_for(String::new(), &folder) });
         self.backup_msg = None;
         self.backup_confirm = None;
+    }
+
+    /// Kurulu bir paketteki iş; başlığı paketin adı (sol sütunda görünür).
+    fn job_for(&self, pack: String, folder: &str) -> Job {
+        let title = self.instances.iter().find(|i| i.folder == folder).map(|i| i.name.clone()).unwrap_or_default();
+        Job { pack, title, ..Default::default() }
     }
 
     /// "Yedekle": seçili instance'taki dünyayı elle yedekler.
@@ -1437,7 +1444,7 @@ impl Home {
         }
         let file = self.cf.versions.get(i).filter(|f| !f.manual_only)?.id;
         let folder = self.current()?.folder.clone();
-        self.job = Some(Job { pack: format!("cf-switch:{folder}"), ..Default::default() });
+        self.job = Some(self.job_for(format!("cf-switch:{folder}"), &folder));
         self.job_error = None;
         Some(Cmd::CfSwitch { folder, file })
     }
@@ -1611,7 +1618,7 @@ impl Home {
         if !self.content_can_change() {
             return None;
         }
-        self.job = Some(Job { pack: "content:add".into(), ..Default::default() });
+        self.job = Some(self.job_for("content:add".into(), &self.content.folder));
         self.job_error = None;
         self.content.msg = None;
         Some(Cmd::AddLocalContent { folder: self.content.folder.clone(), kind: self.content_kind() })
@@ -1687,7 +1694,7 @@ impl Home {
         }
         let id = self.content.cf.rows.get(i)?.id;
         let folder = self.content.folder.clone();
-        self.job = Some(Job { pack: format!("content:{folder}"), ..Default::default() });
+        self.job = Some(self.job_for(format!("content:{folder}"), &folder));
         self.job_error = None;
         self.content.msg = None;
         Some(Cmd::CfInstallContent { folder, id, file: None })
@@ -1732,7 +1739,7 @@ impl Home {
 
     fn start_update_job(&mut self, items: Vec<(u32, u32)>) -> Option<Cmd> {
         let folder = self.content.folder.clone();
-        self.job = Some(Job { pack: format!("content:{folder}"), ..Default::default() });
+        self.job = Some(self.job_for(format!("content:{folder}"), &folder));
         self.job_error = None;
         self.content.msg = None;
         Some(Cmd::UpdateMods { folder, items })
@@ -1756,7 +1763,7 @@ impl Home {
             return None;
         }
         let folder = self.current()?.folder.clone();
-        self.job = Some(Job { pack: format!("verify:{folder}"), ..Default::default() });
+        self.job = Some(self.job_for(format!("verify:{folder}"), &folder));
         self.job_error = None;
         self.verify_msg = None;
         Some(Cmd::VerifyInstance(folder))

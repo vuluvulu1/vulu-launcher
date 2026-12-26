@@ -687,3 +687,6 @@ msgstr "What I'm playing"
 
 msgid "Discord'da ne oynadığım görünsün"
 msgstr "Show what I'm playing on Discord"
+
+msgid "İşi iptal et"
+msgstr "Cancel this task"

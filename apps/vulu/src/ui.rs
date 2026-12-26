@@ -366,6 +366,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
         .collect();
     ui.set_packs(ModelRc::from(Rc::new(VecModel::from(packs))));
     ui.set_job_active(h.job.is_some());
+    ui.set_job_title(h.job.as_ref().map(|j| j.title.clone()).unwrap_or_default().into());
     let pct = |j: Option<&crate::state::Job>| j.and_then(|j| j.pct).map_or(-1, i32::from);
     ui.set_job_pct(pct(h.job.as_ref()));
     let install = h.install.as_ref();
@@ -660,6 +661,16 @@ mod tests {
         ui.on_cancel_install(move || *n2.borrow_mut() += 1);
         el(&ui, "Kurulumu iptal et").invoke_accessible_default_action();
         assert_eq!(*n.borrow(), 1);
+        // aynı anda başka pakete mod iniyor: ikisi de görünür, ayrı ayrı iptal edilir
+        h.job = Some(crate::state::Job { title: "i".into(), text: "Sodium".into(), pct: Some(5), ..Default::default() });
+        render(&ui, &h);
+        assert_eq!(el(&ui, "i").accessible_description().unwrap(), "Sodium");
+        let c = Rc::new(RefCell::new(0));
+        let c2 = c.clone();
+        ui.on_cancel_job(move || *c2.borrow_mut() += 1);
+        el(&ui, "İşi iptal et").invoke_accessible_default_action();
+        assert_eq!((*n.borrow(), *c.borrow()), (1, 1));
+        h.job = None;
         h.install = None;
         h.install_error = Some("bağlantı yok".into());
         render(&ui, &h);
