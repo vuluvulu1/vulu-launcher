@@ -2121,8 +2121,9 @@ impl Home {
             Event::Stage(stage) => self.play = PlayButton::Busy { stage, pct: None },
             Event::Progress { done, total } => {
                 if let PlayButton::Busy { stage, .. } = self.play {
-                    let pct = (done.saturating_mul(100) / total.max(1)).min(100) as u8;
-                    self.play = PlayButton::Busy { stage, pct: Some(pct) };
+                    // toplam 0: iş sürüyor ama oranı bilinmiyor
+                    let pct = done.saturating_mul(100).checked_div(total).map(|p| p.min(100) as u8);
+                    self.play = PlayButton::Busy { stage, pct };
                 }
             }
             Event::Log(l) | Event::GameLine(l) => {

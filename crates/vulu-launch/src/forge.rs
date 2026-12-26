@@ -144,20 +144,36 @@ fn marker_ok(text: &str, flavor: Flavor, lib_dir: &Path) -> bool {
     })
 }
 
+/// Yükleyici kurulu ve çıktıları yerinde mi (ağa çıkmaz).
+pub fn installed(core: &Path, flavor: Flavor, mc: &str, v: &str) -> bool {
+    let id = version_id(flavor, mc, v);
+    let dir = core.join("versions").join(&id);
+    // İşaret yükleyici adını tutar: 1.20.1'de Forge ve NeoForge aynı kimliği kullanabilir
+    dir.join(format!("{id}.json")).exists()
+        && std::fs::read_to_string(dir.join(INSTALLED_MARKER)).is_ok_and(|m| marker_ok(&m, flavor, &core.join("libraries")))
+}
+
 /// Kurucuyu kurar ve sürüm kimliğini döner. `java`: processor'ları çalıştıracak Java.
 /// `Existing::Size` (açılış): işaret tutuyorsa hiçbir şey yapılmaz. `Existing::Hash` ("Dosyaları doğrula"): kurucu baştan çalışır.
+/// `progress`: kurucunun kütüphaneleri inerken; kurucu adımları çalışırken oran bilinmez, `(0, 0)` gelir.
 #[allow(clippy::too_many_arguments)]
-pub async fn install(net: &Net, core: &Path, flavor: Flavor, mc: &str, v: &str, java: &Path, env: &Env, existing: Existing) -> Result<String> {
+pub async fn install(
+    net: &Net,
+    core: &Path,
+    flavor: Flavor,
+    mc: &str,
+    v: &str,
+    java: &Path,
+    env: &Env,
+    existing: Existing,
+    progress: &(dyn Fn(u64, u64) + Send + Sync),
+) -> Result<String> {
     let id = version_id(flavor, mc, v);
     let ver_dir = core.join("versions").join(&id);
     let json_path = ver_dir.join(format!("{id}.json"));
     let marker = ver_dir.join(INSTALLED_MARKER);
     let lib_dir = core.join("libraries");
-    // İşaret yükleyici adını tutar: 1.20.1'de Forge ve NeoForge aynı kimliği kullanabilir
-    if existing == Existing::Size
-        && json_path.exists()
-        && std::fs::read_to_string(&marker).is_ok_and(|m| marker_ok(&m, flavor, &lib_dir))
-    {
+    if existing == Existing::Size && installed(core, flavor, mc, v) {
         return Ok(id);
     }
 
@@ -192,7 +208,8 @@ pub async fn install(net: &Net, core: &Path, flavor: Flavor, mc: &str, v: &str, 
 
     extract_maven(&mut zip, &lib_dir, &installer)?;
 
-    net.download_all(downloads(&profile.libraries, &version.libraries, env, &lib_dir), 16, |_, _| {}).await?;
+    net.download_all(downloads(&profile.libraries, &version.libraries, env, &lib_dir), 16, progress).await?;
+    progress(0, 0);
 
     // Değişkenler: kurucu verisi (istemci tarafı) + yerleşikler
     let mut vars = BTreeMap::new();
@@ -270,6 +287,8 @@ async fn run_processor(p: &Processor, vars: &BTreeMap<String, String>, lib_dir: 
     let args: Vec<String> = p.args.iter().map(|a| substitute(a, vars, lib_dir)).collect::<Result<_>>()?;
 
     let mut cmd = tokio::process::Command::new(java);
+    // "Durdur"a basılınca kurucu arkada çalışmayı sürdürmesin
+    cmd.kill_on_drop(true);
     cmd.arg("-cp").arg(cp.join(sep)).arg(&main_class).args(&args).stdin(std::process::Stdio::null());
     #[cfg(windows)]
     {

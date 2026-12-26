@@ -268,12 +268,30 @@ fn create(
         .with_inner_size(size);
     let attrs = platform_attributes(attrs, main);
     let window = Arc::new(el.create_window(attrs).map_err(|e| FxError::Surface(format!("pencere: {e}")))?);
+    no_system_animation(&window);
     let surface = g
         .instance()
         .create_surface(window.clone())
         .map_err(|e| FxError::Surface(format!("yüzey oluşturulamadı: {e}")))?;
     Ok((window, surface))
 }
+
+/// Windows pencere açılıp kapanırken kendi büyüme/sönme animasyonunu oynatır; efekt bitince ikinci bir geçiş gibi görünür.
+#[cfg(windows)]
+fn no_system_animation(w: &Window) {
+    use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
+    let Ok(h) = w.window_handle() else { return };
+    let RawWindowHandle::Win32(h) = h.as_raw() else { return };
+    let on: i32 = 1;
+    // SAFETY: geçerli pencere tutamacı ve 4 baytlık BOOL; hata yok sayılır
+    unsafe {
+        DwmSetWindowAttribute(h.hwnd.get() as _, DWMWA_TRANSITIONS_FORCEDISABLED as u32, (&on as *const i32).cast(), 4);
+    }
+}
+
+#[cfg(not(windows))]
+fn no_system_animation(_w: &Window) {}
 
 /// Windows: görev çubuğunda yok, ana pencerenin sahipliğinde (ana pencere öne gelince onunla gelir, hep üstünde kalır).
 #[cfg(windows)]
