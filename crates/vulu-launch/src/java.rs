@@ -112,7 +112,7 @@ pub fn plan(m: RuntimeManifest) -> Result<Plan> {
 }
 
 /// Bileşeni kurar (kurulu ve sürüm işareti tutuyorsa ağa çıkmaz; `existing == Hash` ise her dosyayı yeniden doğrular).
-pub async fn ensure(net: &Net, core: &Path, component: &str, env: &Env, existing: Existing) -> Result<PathBuf> {
+pub async fn ensure(net: &Net, core: &Path, component: &str, env: &Env, existing: Existing, progress: impl Fn(u64, u64) + Send + Sync) -> Result<PathBuf> {
     let dir = core.join("runtime").join(component);
     let exe = java_exe(&dir, env);
     let marker = dir.join(".vulu-version");
@@ -154,7 +154,7 @@ pub async fn ensure(net: &Net, core: &Path, component: &str, env: &Env, existing
             None => downloads.push(ok),
         }
     }
-    net.download_all(downloads, 16, |_, _| {}).await?;
+    net.download_all(downloads, 16, progress).await?;
     let unpack = tokio::task::spawn_blocking(move || -> Result<()> {
         for (packed, path, raw) in to_unpack {
             unpack_lzma(&packed, &path, &raw)?;
