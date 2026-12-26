@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { JobStrip, PrimaryButton, GhostButton, Chip, RowCard, Icon, Thumb } from "widgets.slint";
+import { Empty, JobStrip, PrimaryButton, GhostButton, Chip, RowCard, Icon, Thumb } from "widgets.slint";
 import { CfBody, CfView } from "curseforge.slint";
 
 export struct ContentRowView {
@@ -21,6 +21,8 @@ export struct ContentView {
     rows: [ContentRowView],
     tab: int,
     status: string,
+    /// Yüklendi, hata yok, bu sekmede dosya yok.
+    empty: bool,
     error: bool,
     msg: string,
     msg-ok: bool,
@@ -99,7 +101,14 @@ export component ContentBody inherits VerticalLayout {
     if !root.v.cf-open && root.v.status != "": Text {
         text: root.v.status; color: root.v.error ? Theme.danger : Theme.muted; font-size: 12px; wrap: word-wrap;
     }
-    if !root.v.cf-open: Flickable {
+    if !root.v.cf-open && root.v.empty: Empty {
+        icon: "box";
+        title: root.v.tab == 0 ? @tr("Henüz mod yok") : root.v.tab == 1 ? @tr("Henüz kaynak paketi yok") : @tr("Henüz shader yok");
+        text: !root.v.editable ? @tr("Bu bir vulu paketi: içeriği paketle birlikte gelir, buradan değiştirilmez.")
+            : root.v.cf-enabled ? @tr("CurseForge'dan arayıp kur ya da bilgisayarındaki dosyayı ekle.")
+            : @tr("Bu pakette mod yükleyici yok, bu yüzden mod çalışmaz.");
+    }
+    if !root.v.cf-open && !root.v.empty: Flickable {
         vertical-stretch: 1;
         content-height: list.preferred-height;
         list := VerticalLayout {

@@ -690,3 +690,33 @@ msgstr "Show what I'm playing on Discord"
 
 msgid "İşi iptal et"
 msgstr "Cancel this task"
+
+msgid "Bellek"
+msgstr "Memory"
+
+msgid "Oyunda bir dünya oluşturunca burada görünür, yedeğini buradan alırsın."
+msgstr "Worlds you create in the game show up here, and you can back them up here."
+
+msgid "Yedekle'ye basınca dünyanın şu anki hâli saklanır."
+msgstr "Press Back up to save the world as it is now."
+
+msgid "Henüz mod yok"
+msgstr "No mods yet"
+
+msgid "Henüz kaynak paketi yok"
+msgstr "No resource packs yet"
+
+msgid "Henüz shader yok"
+msgstr "No shaders yet"
+
+msgid "Bu bir vulu paketi: içeriği paketle birlikte gelir, buradan değiştirilmez."
+msgstr "This is a vulu pack: its content comes with the pack and can't be changed here."
+
+msgid "CurseForge'dan arayıp kur ya da bilgisayarındaki dosyayı ekle."
+msgstr "Search CurseForge to install, or add a file from your computer."
+
+msgid "Bu pakette mod yükleyici yok, bu yüzden mod çalışmaz."
+msgstr "This pack has no mod loader, so mods won't work."
+
+msgid "Arkadaşlarını sitede ekle, burada görünürler ve yazışabilirsiniz."
+msgstr "Add friends on the website; they show up here and you can chat."

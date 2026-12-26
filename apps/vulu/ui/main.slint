@@ -446,7 +446,7 @@ export component MainWindow inherits Window {
         open: root.modal == 2 || root.modal == 9 || root.modal == 10 || root.modal == 11;
         tab: root.modal;
         item: root.instances.length > 0 ? root.instances[root.selected] : { name: "" };
-        cf: root.inst-cf; ram: root.inst-ram; update: root.inst-update;
+        cf: root.inst-cf; ram: root.inst-ram; default-ram: root.s-ram; update: root.inst-update;
         busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
         close => { root.close-modal(); }
         select-tab(m) => { if (root.modal != m) { root.open-modal(m); } }

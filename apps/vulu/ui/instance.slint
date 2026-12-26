@@ -44,6 +44,8 @@ export component PackPanel inherits Rectangle {
     in property <image> backdrop;
     in property <bool> cf;
     in property <int> ram;
+    /// Ayarlar'daki değer: pakete özel seçim yoksa bu geçerli
+    in property <int> default-ram;
     in property <bool> update;
     in property <bool> busy;
     callback close();
@@ -99,12 +101,17 @@ export component PackPanel inherits Rectangle {
                     Text { text: root.item.meta; color: Theme.ink-soft; font-size: 12px; overflow: elide; }
                 }
                 VerticalLayout {
-                    alignment: end;
-                    HorizontalLayout {
-                        spacing: 5px; height: 28px;
-                        Text { text: "RAM"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
-                        Chip { y: 2px; text: @tr("Ayarlardaki"); on: root.ram == 0; clicked => { root.set-ram(0); } }
-                        for gb in [4, 8, 12, 16]: Chip { y: 2px; text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
+                    alignment: end; horizontal-stretch: 0;
+                    // resmin üstünde okunsun diye kendi koyu zemininde
+                    Rectangle {
+                        height: 38px; width: mem.preferred-width; border-radius: 10px; background: #101012d9;
+                        mem := HorizontalLayout {
+                            padding-left: 12px; padding-right: 5px; padding-top: 5px; padding-bottom: 5px; spacing: 4px;
+                            Text { text: @tr("Bellek"); color: Theme.ink-soft; font-size: 12px; vertical-alignment: center; }
+                            Rectangle { width: 4px; }
+                            Chip { text: @tr("Genel ayar ({} GB)", root.default-ram > 0 ? root.default-ram : 4); on: root.ram == 0; clicked => { root.set-ram(0); } }
+                            for gb in [4, 8, 12, 16]: Chip { text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
+                        }
                     }
                 }
             }

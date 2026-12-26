@@ -191,12 +191,11 @@ pub fn content_view(h: &Home) -> ContentView {
             confirm: c.confirm.as_deref() == Some(r.file.as_str()),
         }})
         .collect();
+    let empty = rows.is_empty() && c.error.is_none() && !c.loading;
     let status = if let Some(e) = &c.error {
         e.clone()
     } else if c.loading {
         t(Msg::CfLoading).into()
-    } else if rows.is_empty() {
-        t(Msg::ContentEmpty).into()
     } else {
         String::new()
     };
@@ -205,6 +204,7 @@ pub fn content_view(h: &Home) -> ContentView {
         rows: ModelRc::from(Rc::new(VecModel::from(rows))),
         tab: c.tab as i32,
         status: status.into(),
+        empty,
         error: c.error.is_some(),
         msg: msg.into(),
         msg_ok,
