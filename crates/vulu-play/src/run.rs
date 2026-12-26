@@ -20,6 +20,8 @@ const WINDOW_OPENED: &str = "Backend library:";
 pub struct RunOpts {
     pub smoke: bool,
     pub expect: Vec<String>,
+    /// Açılışı durdurma: yalnız pencere açılana kadar geçerli (sonrasında süreç öldürülmez, dünya bozulmasın).
+    pub cancel: tokio_util::sync::CancellationToken,
 }
 
 pub struct Running {
@@ -116,6 +118,13 @@ impl Running {
                     }
                     None => break,
                 },
+                _ = o.cancel.cancelled(), if !started => {
+                    let _ = self.child.kill().await;
+                    vulu_core::game_marker::clear(&self.dir);
+                    let info = ExitInfo { code: None, crashed: false };
+                    (self.events)(Event::Exited(info));
+                    return Ok(info);
+                }
                 _ = &mut deadline, if o.smoke => {
                     let _ = self.child.kill().await;
                     vulu_core::game_marker::clear(&self.dir);
@@ -154,5 +163,31 @@ mod tests {
         assert!(c.report_name.is_none());
         assert_eq!(c.folder, d.path().file_name().unwrap().to_string_lossy());
         assert!(crash_event(d.path(), t0, Some(0), &VecDeque::new()).is_none());
+    }
+
+    /// Süreç ~3 sn sürer; `opened` ise önce pencere satırını yazar. İptalin sürecin sonunu bekleyip beklemediği ölçülür.
+    #[cfg(windows)]
+    async fn stop(opened: bool) -> Duration {
+        let d = tempfile::tempdir().unwrap();
+        let script = if opened { "echo Backend library: x&ping -n 4 127.0.0.1" } else { "ping -n 4 127.0.0.1" };
+        let cmd = vulu_launch::args::Command { program: "cmd.exe".into(), args: vec!["/c".into(), script.into()], cwd: d.path().into() };
+        let o = RunOpts::default();
+        let c = o.cancel.clone();
+        let events: Events = std::sync::Arc::new(move |e| {
+            if matches!(e, Event::Started) || (!opened && matches!(e, Event::GameLine(_))) {
+                c.cancel();
+            }
+        });
+        let t = Instant::now();
+        let info = Running::spawn(&cmd, "x".into(), events).unwrap().wait_opts(&o).await.unwrap();
+        assert!(!info.crashed);
+        t.elapsed()
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn stop_works_only_until_the_window_opens() {
+        assert!(stop(false).await < Duration::from_millis(2000), "pencere yokken hemen durur");
+        assert!(stop(true).await > Duration::from_millis(2500), "açık oyun öldürülmez");
     }
 }

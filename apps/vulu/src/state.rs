@@ -985,6 +985,11 @@ impl Home {
         self.install.as_ref().map(|_| Cmd::CancelInstall)
     }
 
+    /// Açılışı durdur: yalnız pencere açılana kadar (açık oyun kapatılmaz, dünya bozulmasın).
+    pub fn on_cancel_play(&self) -> Option<Cmd> {
+        matches!(self.play, PlayButton::Busy { .. }).then_some(Cmd::CancelPlay)
+    }
+
     /// Ana ekrandaki kurulum hatasını kapatır.
     pub fn on_dismiss_install_error(&mut self) {
         self.install_error = None;
@@ -2189,11 +2194,14 @@ mod tests {
     fn progress_and_stage_shape_the_busy_button() {
         let mut h = home(&["a"]);
         h.on_play();
+        assert!(matches!(h.on_cancel_play(), Some(Cmd::CancelPlay)), "hazırlanırken durdurulabilir");
         h.apply(Update::Play(Event::Stage(Stage::Files)));
         h.apply(Update::Play(Event::Progress { done: 42, total: 100 }));
         assert_eq!(h.play, PlayButton::Busy { stage: Stage::Files, pct: Some(42) });
         h.apply(Update::Play(Event::Stage(Stage::Starting)));
         assert_eq!(h.play, PlayButton::Busy { stage: Stage::Starting, pct: None });
+        h.apply(Update::Play(Event::Started));
+        assert!(h.on_cancel_play().is_none(), "açık oyun buradan kapatılmaz");
     }
 
     #[test]

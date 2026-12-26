@@ -514,6 +514,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_cancel_play(move || act(&|h| h.on_cancel_play()));
+    }
+    {
+        let act = act.clone();
         ui.on_dismiss_install_error(move || {
             act(&|h| {
                 h.on_dismiss_install_error();

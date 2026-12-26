@@ -46,6 +46,8 @@ pub enum Cmd {
     InstallPack(String),
     CancelJob,
     CancelInstall,
+    /// Oyunun açılışını durdur.
+    CancelPlay,
     /// Seçim değişti (ui-state.json'a yazılır).
     Select(String),
     LoadPacks,
@@ -354,6 +356,8 @@ struct Worker {
     job: Mutex<Option<CancellationToken>>,
     /// Yeni paket kurulumu: ayrı klasöre yazdığı için `job` ile aynı anda sürebilir.
     install_job: Mutex<Option<CancellationToken>>,
+    /// Oyunun hazırlanması ve açılışı: pencere açılana kadar durdurulabilir.
+    play_job: Mutex<CancellationToken>,
     /// Oyunu hazırlanan ya da açık olan instance klasörleri (o sırada dünya yedeklenmez/geri yüklenmez).
     playing: Mutex<Vec<String>>,
     /// Yedekleme/geri yükleme işi sürüyor (OYNA başlamaz). `playing` kilidi altında okunur/yazılır.
@@ -455,7 +459,7 @@ async fn dispatch(w: &Arc<Worker>, cmd: Cmd) {
     {
         let w = w.clone();
         // açık sohbet hemen bildirilir: ardından gelen yükleme okundu işaretini buna göre koyar
-        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::DmFocus(_)) {
+        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::CancelPlay | Cmd::DmFocus(_)) {
             w.handle(cmd).await;
         } else {
             tokio::spawn(async move { w.handle(cmd).await });
@@ -484,6 +488,7 @@ impl Worker {
             online: Mutex::new(true),
             job: Mutex::new(None),
             install_job: Mutex::new(None),
+            play_job: Mutex::new(CancellationToken::new()),
             playing: Mutex::new(Vec::new()),
             backup_busy: std::sync::atomic::AtomicBool::new(false),
             channel_gen: std::sync::atomic::AtomicU64::new(0),
@@ -760,6 +765,7 @@ impl Worker {
                     t.cancel();
                 }
             }
+            Cmd::CancelPlay => self.play_job.lock().unwrap().cancel(),
             Cmd::CancelInstall => {
                 if let Some(t) = self.install_job.lock().unwrap().as_ref() {
                     t.cancel();
@@ -1750,8 +1756,7 @@ impl Worker {
 
     /// Paket güncellemesi: önce instance'taki dünyalar yedeklenir; yedek alınamazsa güncelleme yapılmaz.
     /// Hata metni oyna düğmesinde gösterilir.
-    async fn update_pack(&self, folder: &str, events: &vulu_play::Events) -> Result<(), String> {
-        let cancel = CancellationToken::new();
+    async fn update_pack(&self, folder: &str, events: &vulu_play::Events, cancel: &CancellationToken) -> Result<(), String> {
         let store = InstanceStore::new(&self.paths.instances());
         let backup = {
             let (paths, dir, name, c, ev) = (self.paths.clone(), store.path_of(folder), folder.to_string(), cancel.clone(), events.clone());
@@ -1773,7 +1778,7 @@ impl Worker {
             None => ev(Event::Log(s.to_string())),
         });
         let key = store.try_load(folder).and_then(|m| m.shared_pack_id).unwrap_or_default();
-        pack_apply::update(&self.net, &store, &key, &Job { cancel: &cancel, log: &*log })
+        pack_apply::update(&self.net, &store, &key, &Job { cancel, log: &*log })
             .await
             .map(|_| ())
             .map_err(|e| format!("{}: {e}", t(Msg::UpdateFailed)))
@@ -1975,14 +1980,16 @@ impl Worker {
             }
             playing.push(folder.clone());
         }
-        self.play_inner(&folder, update, check, server).await;
+        let cancel = CancellationToken::new();
+        *self.play_job.lock().unwrap() = cancel.clone();
+        self.play_inner(&folder, update, check, server, &cancel).await;
         let mut p = self.playing.lock().unwrap();
         if let Some(i) = p.iter().position(|f| *f == folder) {
             p.remove(i);
         }
     }
 
-    async fn play_inner(&self, folder: &str, update: bool, check: bool, server: Option<String>) {
+    async fn play_inner(&self, folder: &str, update: bool, check: bool, server: Option<String>, cancel: &CancellationToken) {
         let folder = folder.to_string();
         let Some(user) = self.user.lock().unwrap().clone() else { return };
         let sink = self.sink.clone();
@@ -2001,8 +2008,13 @@ impl Worker {
             }
         }
         let update = update || !missing.is_empty();
-        if update && let Err(msg) = self.update_pack(&folder, &events).await {
-            self.send(Update::PlayFailed(msg));
+        let stopped = || Update::Play(Event::Exited(vulu_play::ExitInfo { code: None, crashed: false }));
+        if update && let Err(msg) = self.update_pack(&folder, &events, cancel).await {
+            self.send(if cancel.is_cancelled() { stopped() } else { Update::PlayFailed(msg) });
+            return;
+        }
+        if cancel.is_cancelled() {
+            self.send(stopped());
             return;
         }
         if check && self.warn_missing(&folder, server.as_deref()).await {
@@ -2020,10 +2032,17 @@ impl Worker {
             quick_play_server: server.clone(),
             events,
         };
-        match vulu_play::launch(&play, &folder).await {
+        let launched = tokio::select! {
+            r = vulu_play::launch(&play, &folder) => r,
+            _ = cancel.cancelled() => {
+                self.send(stopped());
+                return;
+            }
+        };
+        match launched {
             Ok(running) => {
                 self.set_playing(&folder, Some(self.playing_body(&folder, server.as_deref())));
-                let r = running.wait().await;
+                let r = running.wait_opts(&vulu_play::RunOpts { cancel: cancel.clone(), ..Default::default() }).await;
                 self.set_playing(&folder, None);
                 if let Err(e) = r {
                     self.send(Update::PlayFailed(format!("{e:#}")));
@@ -2637,7 +2656,7 @@ mod tests {
         std::fs::create_dir_all(inst.join("saves/Yeni Dünya")).unwrap();
         std::fs::write(inst.join("saves/Yeni Dünya/level.dat"), b"dunya").unwrap();
         let (ev, got) = events_sink();
-        w.update_pack(&folder, &ev).await.expect("güncelleme");
+        w.update_pack(&folder, &ev, &CancellationToken::new()).await.expect("güncelleme");
         let bd = dir.path().join("backups").join(&folder).join("Yeni Dünya");
         let files: Vec<_> = std::fs::read_dir(&bd).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert!(files.len() == 1 && files[0].starts_with("Yeni Dünya-otomatik-") && files[0].ends_with(".zip"), "{files:?}");
@@ -2653,7 +2672,7 @@ mod tests {
         let (w, _) = worker(port, dir.path());
         let (folder, _inst) = installed(&w, dir.path()).await;
         let (ev, got) = events_sink();
-        w.update_pack(&folder, &ev).await.expect("dünyasız güncelleme sürer");
+        w.update_pack(&folder, &ev, &CancellationToken::new()).await.expect("dünyasız güncelleme sürer");
         assert!(got.lock().unwrap().iter().any(|e| matches!(e, Event::Log(l) if l.contains("güncelleniyor"))), "güncelleme çalıştı");
         assert!(!dir.path().join("backups").exists());
     }

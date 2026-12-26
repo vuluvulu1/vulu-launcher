@@ -11,6 +11,7 @@ vulu-net.workspace = true
 vulu-launch.workspace = true
 vulu-auth.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 anyhow.workspace = true
 regex.workspace = true
 serde_json.workspace = true

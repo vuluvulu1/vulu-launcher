@@ -73,6 +73,7 @@ export component MainWindow inherits Window {
     in property <string> install-error;
     in property <string> packs-error;
     callback cancel-install();
+    callback cancel-play();
     callback dismiss-install-error();
     in property <bool> job-active;
     in property <string> job-text;
@@ -341,6 +342,7 @@ export component MainWindow inherits Window {
         cancel-install => { root.cancel-install(); }
         dismiss-install-error => { root.dismiss-install-error(); }
         play => { root.play(); }
+        cancel-play => { root.cancel-play(); }
         select(i) => { root.select(i); }
         open-modal(m) => { root.open-modal(m); }
         radio-now: root.radio-now; radio-playing: root.radio-playing; volume: root.radio-level; dm-unread: root.dm-unread;

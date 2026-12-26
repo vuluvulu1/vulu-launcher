@@ -269,7 +269,7 @@ pub async fn launch_instance(ctx: &Ctx, o: LaunchOpts) -> Result<()> {
         events: crate::print_events(),
     };
     let running = vulu_play::launch(&play, &o.folder).await?;
-    let info = running.wait_opts(&vulu_play::RunOpts { smoke: o.smoke, expect: vec![] }).await?;
+    let info = running.wait_opts(&vulu_play::RunOpts { smoke: o.smoke, ..Default::default() }).await?;
     if info.crashed && !o.smoke {
         bail!("oyun hata koduyla kapandı: {:?}", info.code);
     }

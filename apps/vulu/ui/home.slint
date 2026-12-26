@@ -151,6 +151,7 @@ export component HomeScreen inherits Rectangle {
     callback dismiss-install-error();
     property <length> install-h: root.install-active || root.install-error != "" ? 78px : 0px;
     callback play();
+    callback cancel-play();
     callback select(int);
     callback open-modal(int);
     in property <string> radio-now;
@@ -323,6 +324,8 @@ export component HomeScreen inherits Rectangle {
                         clicked => { root.play(); }
                     }
                     GlassButton { icon: "gear"; text: @tr("Paket ayarları"); clicked => { root.open-modal(11); } }
+                    // yalnız oyun penceresi açılana kadar
+                    if root.play-kind == 1: GlassButton { icon: "close"; text: @tr("Durdur"); clicked => { root.cancel-play(); } }
                 }
                 // sabit yükseklik: ileti gelip gidince düğme oynamasın
                 Text {
