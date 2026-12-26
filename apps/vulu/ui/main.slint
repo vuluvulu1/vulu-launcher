@@ -133,6 +133,7 @@ export component MainWindow inherits Window {
     in property <int> world-sel;
     in property <[BackupRow]> backup-rows;
     in property <bool> bk-enabled;
+    in property <bool> world-can-play;
     in property <bool> bk-busy;
     in property <string> bk-job-text;
     in property <int> bk-job-pct: -1;
@@ -142,6 +143,7 @@ export component MainWindow inherits Window {
     in property <bool> bk-msg-ok;
     callback select-world(int);
     callback backup-world(string);
+    callback play-world();
     callback restore-backup(string);
     callback delete-backup(string);
     callback cancel-backup-confirm();
@@ -492,6 +494,7 @@ export component MainWindow inherits Window {
             msg: root.bk-msg; msg-ok: root.bk-msg-ok;
             select-world(i) => { root.select-world(i); }
             backup-world(w) => { root.backup-world(w); }
+            can-play: root.world-can-play; play-world => { root.play-world(); }
             restore(f) => { root.restore-backup(f); }
             delete-backup(f) => { root.delete-backup(f); }
             cancel-confirm => { root.cancel-backup-confirm(); }

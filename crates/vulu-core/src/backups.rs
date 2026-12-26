@@ -56,7 +56,7 @@ pub struct BackupInfo {
     pub size: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WorldInfo {
     pub name: String,
     pub size: u64,

@@ -42,6 +42,35 @@ pub struct InstanceView {
     pub vanilla: bool,
 }
 
+/// Oyun açılınca doğrudan girilecek yer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Join {
+    /// "host" ya da "host:port"
+    Server(String),
+    /// `saves/` altındaki klasör
+    World(String),
+}
+
+impl Join {
+    pub fn server(&self) -> Option<&str> {
+        if let Join::Server(s) = self { Some(s) } else { None }
+    }
+
+    pub fn world(&self) -> Option<&str> {
+        if let Join::World(w) = self { Some(w) } else { None }
+    }
+}
+
+/// Oyun doğrudan bir dünyada açılabilir mi (`--quickPlaySingleplayer`: Minecraft 1.20 ve sonrası, yıl şeması dahil).
+pub fn opens_worlds(mc: &str) -> bool {
+    let mut p = mc.split(['.', '-']).map(|x| x.parse::<u32>().ok());
+    match (p.next().flatten(), p.next().flatten()) {
+        (Some(1), Some(minor)) => minor >= 20,
+        (Some(major), Some(_)) => major > 1,
+        _ => false,
+    }
+}
+
 /// Elle indirilecek dosya (katmandaki satır).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ManualRow {
@@ -463,8 +492,8 @@ pub struct CareState {
     pub busy: bool,
     pub rows: Vec<CareRowData>,
     pub msg: Option<(bool, String)>,
-    /// Eksik bağımlılık uyarısı Katıl'dan geldiyse sunucu adresi.
-    pub server: Option<String>,
+    /// Eksik bağımlılık uyarısı araya girdiyse oyunun açılacağı sunucu ya da dünya.
+    pub join: Option<Join>,
 }
 
 /// Ayarlar katmanının alanları (`settings.json`'a C# adlarıyla yazılır).
@@ -655,7 +684,7 @@ pub enum Update {
     ModsChanged { done: Vec<u32> },
     /// OYNA öncesi denetim eksik bağımlılık buldu: (kimlik, isteyen modlar). Oyun açılmadı.
     /// `server`: Katıl'dan geldiyse "Yine de oyna" da o sunucuya bağlanır.
-    MissingDeps { folder: String, items: Vec<(String, Vec<String>)>, server: Option<String> },
+    MissingDeps { folder: String, items: Vec<(String, Vec<String>)>, join: Option<Join> },
     /// Bakım katmanındaki "Kur" bitti: `remaining` hâlâ eksik olan kimlikler.
     CareDone { ok: bool, text: String, remaining: Vec<String> },
     /// CurseForge içerik kurulumu bitti (`manual`: elle indirilecek dosya sayısı).
@@ -766,8 +795,8 @@ pub struct Home {
     pub community: crate::community::CommunityState,
     pub dm: crate::dms::DmState,
     pub radio: crate::radio::RadioState,
-    /// Katıl'dan gelen oyna akışı: oyun açılınca bağlanılacak sunucu (güncelleme sorusu arada kalabilir).
-    pub join_server: Option<String>,
+    /// Oyun açılınca doğrudan girilecek sunucu ya da dünya (güncelleme sorusu arada kalabilir).
+    pub join_to: Option<Join>,
     pub log_share: LogShare,
     /// Kısayoldan / ikinci kopyadan gelen iş (giriş yapılıp liste gelince yapılır).
     pub pending_action: Option<crate::single::Action>,
@@ -844,7 +873,7 @@ impl Default for Home {
             community: Default::default(),
             dm: Default::default(),
             radio: Default::default(),
-            join_server: None,
+            join_to: None,
             log_share: LogShare::Idle,
             pending_action: None,
             instances_loaded: false,
@@ -881,7 +910,7 @@ impl Home {
         }
         self.modal = Modal::None;
         self.play = PlayButton::Busy { stage: Stage::Java, pct: None };
-        Some(Cmd::Play { folder, update, server: self.join_server.take() })
+        Some(Cmd::Play { folder, update, join: self.join_to.take() })
     }
 
     /// Oyun açık ya da paket işi sürüyor: launcher yeniden başlatılamaz / güncelleme başlamaz.
@@ -953,7 +982,7 @@ impl Home {
 
     /// Oyna düğmesi.
     pub fn on_play(&mut self) -> Option<Cmd> {
-        self.join_server = None;
+        self.join_to = None;
         self.play_flow()
     }
 
@@ -962,7 +991,7 @@ impl Home {
         self.screen != Screen::Home || self.game_active() || self.update_applying() || self.backup_job_active() || self.switch_job_active()
     }
 
-    /// OYNA akışı (çevrimdışı izni, elle indirme, güncelleme sorusu); `join_server` korunur.
+    /// OYNA akışı (çevrimdışı izni, elle indirme, güncelleme sorusu); `join_to` korunur.
     pub(crate) fn play_flow(&mut self) -> Option<Cmd> {
         if self.play_locked() {
             return None;
@@ -1076,6 +1105,26 @@ impl Home {
         self.backup_msg = None;
     }
 
+    /// Seçili dünya doğrudan açılabilir mi.
+    pub fn can_play_world(&self) -> bool {
+        !self.play_locked()
+            && self.current().is_some_and(|c| opens_worlds(&c.mc))
+            && self.worlds.get(self.world_sel).is_some_and(|w| !w.deleted)
+    }
+
+    /// Dünyalar sekmesindeki "Oyna": oyun menüye uğramadan seçili dünyada açılır.
+    pub fn on_play_world(&mut self) -> Option<Cmd> {
+        if !self.can_play_world() {
+            return None;
+        }
+        self.join_to = Some(Join::World(self.worlds[self.world_sel].name.clone()));
+        let cmd = self.play_flow();
+        if cmd.is_none() && !matches!(self.modal, Modal::UpdatePrompt | Modal::Manual) {
+            self.join_to = None;
+        }
+        cmd
+    }
+
     pub fn on_cancel_confirm(&mut self) {
         self.backup_confirm = None;
     }
@@ -1147,7 +1196,7 @@ impl Home {
                 Some(_) if self.play_locked() => Err(t(Msg::JoinBusy).into()),
                 Some(i) => {
                     self.select(i);
-                    self.join_server = None;
+                    self.join_to = None;
                     Ok(self.play_flow())
                 }
             },
@@ -1253,7 +1302,7 @@ impl Home {
             }
             Modal::None => {
                 self.account_msg = None;
-                self.join_server = None;
+                self.join_to = None;
                 None
             }
             _ => None,
@@ -1275,7 +1324,7 @@ impl Home {
                 let folder = self.care.folder.clone();
                 self.modal = Modal::None;
                 self.play = PlayButton::Busy { stage: Stage::Java, pct: None };
-                Some(Cmd::PlayAnyway { folder, server: self.care.server.clone() })
+                Some(Cmd::PlayAnyway { folder, join: self.care.join.clone() })
             }
         }
     }
@@ -1848,7 +1897,7 @@ impl Home {
                     self.radio.followup = self.radio_stop();
                 }
                 self.radio.now = None;
-                self.join_server = None;
+                self.join_to = None;
                 self.screen = Screen::Login;
                 self.account = None;
                 self.login_error = err;
@@ -2048,7 +2097,7 @@ impl Home {
                 }
             }
             Update::ModsChanged { done } => self.content.updates.retain(|u| !done.contains(&u.project_id)),
-            Update::MissingDeps { folder, items, server } => {
+            Update::MissingDeps { folder, items, join } => {
                 self.play = self.idle_button();
                 self.care = CareState {
                     mode: CareMode::Missing,
@@ -2064,7 +2113,7 @@ impl Home {
                         })
                         .collect(),
                     msg: None,
-                    server,
+                    join,
                 };
                 self.modal = Modal::Care;
             }
@@ -2174,7 +2223,7 @@ impl Home {
                         })
                         .collect(),
                     msg: None,
-                    server: None,
+                    join: None,
                 };
                 self.modal = Modal::Care;
             }
@@ -2229,7 +2278,7 @@ mod tests {
     #[test]
     fn play_state_rejects_second_play() {
         let mut h = home(&["a"]);
-        assert!(matches!(h.on_play(), Some(Cmd::Play { ref folder, update: false, server: None }) if folder == "a"));
+        assert!(matches!(h.on_play(), Some(Cmd::Play { ref folder, update: false, join: None }) if folder == "a"));
         assert!(matches!(h.play, PlayButton::Busy { .. }));
         assert!(h.on_play().is_none(), "hazırlanırken ikinci Oyna");
         h.apply(Update::Play(Event::Started));
@@ -2364,7 +2413,7 @@ mod tests {
         let mut h = home(&[]);
         h.apply(Update::Instances(vec![inst("a")]));
         h.on_play();
-        h.apply(Update::MissingDeps { folder: "a".into(), items: vec![("yacl".into(), vec!["A".into()]), ("lib".into(), vec!["B".into()])], server: None });
+        h.apply(Update::MissingDeps { folder: "a".into(), items: vec![("yacl".into(), vec!["A".into()]), ("lib".into(), vec!["B".into()])], join: None });
         assert_eq!((h.modal, h.play.clone()), (Modal::Care, PlayButton::Play));
         assert_eq!(h.care.rows.len(), 2);
         let Some(Cmd::InstallMissing { folder, ids }) = h.on_care_install(0) else { panic!() };
@@ -2372,9 +2421,32 @@ mod tests {
         assert!(h.on_care_install(1).is_none(), "kurulum sürerken ikincisi başlamaz");
         h.apply(Update::CareDone { ok: true, text: "tamam".into(), remaining: vec!["lib".into()] });
         assert_eq!(h.care.rows.len(), 1, "kurulan satır kalkar");
-        assert!(matches!(h.on_care_primary(), Some(Cmd::PlayAnyway { folder, server: None }) if folder == "a"));
+        assert!(matches!(h.on_care_primary(), Some(Cmd::PlayAnyway { folder, join: None }) if folder == "a"));
         assert_eq!(h.modal, Modal::None);
         assert!(matches!(h.play, PlayButton::Busy { .. }));
+    }
+
+    #[test]
+    fn world_opens_directly_and_survives_the_update_question() {
+        for (v, ok) in [("1.19.4", false), ("1.20", true), ("1.21.11", true), ("26.3", true), ("26.1-pre2", true), ("", false), ("b1.7", false)] {
+            assert_eq!(opens_worlds(v), ok, "{v}");
+        }
+        let mut h = home(&[]);
+        h.apply(Update::Instances(vec![InstanceView { mc: "1.21.1".into(), update_available: true, ..inst("a") }]));
+        h.worlds = vec![WorldInfo { name: "Yeni Dünya".into(), ..Default::default() }, WorldInfo { name: "eski".into(), deleted: true, ..Default::default() }];
+        h.modal = Modal::Backups;
+        assert!(h.on_play_world().is_none());
+        assert_eq!(h.modal, Modal::UpdatePrompt);
+        let Some(Cmd::Play { join: Some(Join::World(w)), .. }) = h.on_update_choice(false) else { panic!() };
+        assert_eq!(w, "Yeni Dünya");
+        assert!(!h.can_play_world(), "oyun açılırken");
+        // silinmiş dünya ve eski sürüm
+        h.play = PlayButton::Play;
+        h.world_sel = 1;
+        assert!(h.on_play_world().is_none());
+        h.world_sel = 0;
+        h.instances[0].mc = "1.18.2".into();
+        assert!(h.on_play_world().is_none());
     }
 
     #[test]

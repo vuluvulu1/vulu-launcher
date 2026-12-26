@@ -169,8 +169,8 @@ msgstr "Reset to default"
 msgid "Vazgeç"
 msgstr "Cancel"
 
-msgid "Yedekler"
-msgstr "Backups"
+msgid "Dünyalar"
+msgstr "Worlds"
 
 msgid "Yeni şifre"
 msgstr "New password"
@@ -717,3 +717,6 @@ msgstr "This pack has no mod loader, so mods won't work."
 
 msgid "Arkadaşlarını sitede ekle, burada görünürler ve yazışabilirsiniz."
 msgstr "Add friends on the website; they show up here and you can chat."
+
+msgid "Bu dünyada oyna"
+msgstr "Play this world"

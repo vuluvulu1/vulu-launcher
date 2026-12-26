@@ -119,7 +119,7 @@ export component PackPanel inherits Rectangle {
             HorizontalLayout {
                 height: 42px; padding-left: 10px; padding-right: 14px; spacing: 2px;
                 if !root.confirm: PanelTab { text: @tr("İçerik"); on: root.tab == 11; clicked => { root.select-tab(11); } }
-                if !root.confirm: PanelTab { text: @tr("Yedekler"); on: root.tab == 9; clicked => { root.select-tab(9); } }
+                if !root.confirm: PanelTab { text: @tr("Dünyalar"); on: root.tab == 9; clicked => { root.select-tab(9); } }
                 if !root.confirm: PanelTab { text: @tr("Doğrula"); on: root.tab == 2; clicked => { root.select-tab(2); } }
                 if !root.confirm && root.cf: PanelTab { text: @tr("Sürüm"); on: root.tab == 10; clicked => { root.select-tab(10); } }
                 if root.confirm: Text {

@@ -10,7 +10,7 @@ use vulu_net::ping::ServerStatus;
 
 use crate::controller::Cmd;
 use crate::messages::{Msg, t};
-use crate::state::{Home, Modal, Screen};
+use crate::state::{Join, Home, Modal, Screen};
 use crate::{ChatRow, CommunityView, MainWindow, PersonRow, ServerRow, ServersView};
 
 /// Arayüz yoklama aralığı.
@@ -241,10 +241,10 @@ impl Home {
         }
         let before = self.selected;
         self.select(idx);
-        self.join_server = Some(address.to_string());
+        self.join_to = Some(Join::Server(address.to_string()));
         let cmd = self.play_flow();
         if cmd.is_none() && !matches!(self.modal, Modal::UpdatePrompt | Modal::Manual) {
-            self.join_server = None;
+            self.join_to = None;
             self.select(before);
         }
         Ok(cmd)
@@ -546,7 +546,7 @@ mod tests {
         let mut h = home();
         h.apply_community(CommunityUpdate::Servers(Ok(vec![server("a", Some("p1"), false), server("b", None, false), server("c", Some("yok"), false)])));
         match h.on_join(0) {
-            Some(Cmd::Play { folder, server, .. }) => assert_eq!((folder.as_str(), server.as_deref()), ("smp", Some("a.vulu:25565"))),
+            Some(Cmd::Play { folder, join, .. }) => assert_eq!((folder.as_str(), join.as_ref().and_then(Join::server)), ("smp", Some("a.vulu:25565"))),
             other => panic!("{other:?}"),
         }
         assert!(matches!(h.play, PlayButton::Busy { .. }));
@@ -561,7 +561,7 @@ mod tests {
         h.apply_community(CommunityUpdate::Servers(Ok(vec![server("b", None, false), server("c", Some("yok"), false)])));
         assert!(h.on_join(1).is_none());
         assert_eq!(h.community.join_msg.as_deref(), Some(t(Msg::JoinNeedPack)));
-        assert!(matches!(h.on_join(0), Some(Cmd::Play { ref folder, server: Some(_), .. }) if folder == "kendi"));
+        assert!(matches!(h.on_join(0), Some(Cmd::Play { ref folder, join: Some(Join::Server(_)), .. }) if folder == "kendi"));
     }
 
     #[test]
@@ -571,11 +571,11 @@ mod tests {
         h.apply_community(CommunityUpdate::Servers(Ok(vec![server("a", Some("p1"), false)])));
         assert!(h.on_join(0).is_none(), "güncelleme sorusu açılır");
         assert_eq!(h.modal, Modal::UpdatePrompt);
-        assert!(matches!(h.on_update_choice(true), Some(Cmd::Play { server: Some(_), update: true, .. })));
+        assert!(matches!(h.on_update_choice(true), Some(Cmd::Play { join: Some(Join::Server(_)), update: true, .. })));
         h.apply(Update::PlayFailed("x".into()));
         h.modal = Modal::None;
         h.instances[1].update_available = false;
-        assert!(matches!(h.on_play(), Some(Cmd::Play { server: None, .. })));
+        assert!(matches!(h.on_play(), Some(Cmd::Play { join: None, .. })));
     }
 
     #[test]
@@ -686,8 +686,8 @@ mod tests {
         let mut h = home();
         h.apply_community(CommunityUpdate::Servers(Ok(vec![server("b", None, false)])));
         assert!(h.on_join(0).is_some());
-        h.apply(Update::MissingDeps { folder: "kendi".into(), items: vec![("yacl".into(), vec!["A".into()])], server: Some("b.vulu:25565".into()) });
-        assert!(matches!(h.on_care_primary(), Some(Cmd::PlayAnyway { server: Some(ref s), .. }) if s == "b.vulu:25565"));
+        h.apply(Update::MissingDeps { folder: "kendi".into(), items: vec![("yacl".into(), vec!["A".into()])], join: Some(Join::Server("b.vulu:25565".into())) });
+        assert!(matches!(h.on_care_primary(), Some(Cmd::PlayAnyway { join: Some(Join::Server(ref s)), .. }) if s == "b.vulu:25565"));
     }
 
     #[test]
@@ -711,13 +711,13 @@ mod tests {
             InstanceView { folder: "kendi".into(), name: "Kendi".into(), ..Default::default() },
             InstanceView { folder: "smp".into(), name: "vulu SMP".into(), pack_id: Some("p1".into()), shared_pack: true, ..Default::default() },
         ]));
-        assert!(matches!(h.take_action(), Some(Cmd::Play { ref folder, server: Some(ref s), .. }) if folder == "smp" && s == "oyun.vulu"));
+        assert!(matches!(h.take_action(), Some(Cmd::Play { ref folder, join: Some(Join::Server(ref s)), .. }) if folder == "smp" && s == "oyun.vulu"));
         let mut h = home();
         h.pending_action = Some(Action::Play("yok".into()));
         assert!(h.take_action().is_none());
         assert!(h.notice.as_deref().unwrap().contains("yok"));
         h.pending_action = Some(Action::Play("kendi".into()));
-        assert!(matches!(h.take_action(), Some(Cmd::Play { ref folder, server: None, .. }) if folder == "kendi"));
+        assert!(matches!(h.take_action(), Some(Cmd::Play { ref folder, join: None, .. }) if folder == "kendi"));
         assert!(matches!(h.on_instance_shortcut(), Some(Cmd::Shortcut { ref args, .. }) if args == &["--play", "kendi"]));
     }
 }

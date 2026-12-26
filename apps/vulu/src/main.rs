@@ -548,6 +548,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_play_world(move || act(&|h| h.on_play_world()));
+    }
+    {
+        let act = act.clone();
         ui.on_restore_backup(move |f| act(&|h| h.on_restore(&f)));
     }
     {
