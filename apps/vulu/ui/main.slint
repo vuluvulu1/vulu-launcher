@@ -182,6 +182,11 @@ export component MainWindow inherits Window {
     in property <string> s-language: "tr";
     in property <bool> s-tray;
     in property <bool> s-minimize;
+    in property <string> storage-usage;
+    in property <string> storage-unused;
+    in property <bool> storage-error;
+    in property <bool> storage-can-clean;
+    callback storage-clean();
     callback set-minimize(bool);
     in property <bool> s-pack-fx: true;
     in property <bool> s-beta;
@@ -589,6 +594,8 @@ export component MainWindow inherits Window {
             set-language(l) => { root.set-language(l); }
             set-tray(t) => { root.set-tray(t); }
             set-minimize(v) => { root.set-minimize(v); }
+            storage-usage: root.storage-usage; storage-unused: root.storage-unused; storage-error: root.storage-error; storage-can-clean: root.storage-can-clean;
+            storage-clean => { root.storage-clean(); }
             set-pack-fx(v) => { root.set-pack-fx(v); }
             set-beta(b) => { root.set-beta(b); }
             set-presence(p) => { root.set-presence(p); }

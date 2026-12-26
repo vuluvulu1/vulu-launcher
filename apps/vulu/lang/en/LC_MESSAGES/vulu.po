@@ -825,3 +825,15 @@ msgstr "Minimise when the game opens"
 
 msgid "Oyun kapanınca geri gelir"
 msgstr "Comes back when the game closes"
+
+msgid "DEPOLAMA"
+msgstr "STORAGE"
+
+msgid "Kaplanan yer"
+msgstr "Space used"
+
+msgid "Kullanılmayan dosyalar"
+msgstr "Unused files"
+
+msgid "Temizle"
+msgstr "Clean up"

@@ -57,6 +57,10 @@ pub enum Cmd {
     /// Paketi dünyaları ve modlarıyla kopyala.
     CopyInstance(String),
     SetRam { folder: String, gb: u32 },
+    /// Kaplanan yeri ölç.
+    LoadStorage,
+    /// Kullanılmayan dosyaları sil.
+    CleanStorage,
     /// Paketlerin yeni sırası (klasörler).
     SaveOrder(Vec<String>),
     /// Pakete özel oyun ayarları.
@@ -685,6 +689,33 @@ impl Worker {
         }
     }
 
+    async fn measure_storage(&self) {
+        let (paths, store) = (self.paths.clone(), self.store());
+        if let Ok(u) = tokio::task::spawn_blocking(move || vulu_core::storage::usage(&paths, &store.list())).await {
+            self.send(Update::Storage(u));
+        }
+    }
+
+    /// Hiçbir oyun, iş ya da kurulum sürmezken; bitene kadar yenisi başlayamaz.
+    async fn clean_storage(&self) -> Result<u64, String> {
+        let busy = || t(Msg::StorageBusy).to_string();
+        {
+            let playing = self.playing.lock().unwrap();
+            let (mut job, mut install) = (self.job.lock().unwrap(), self.install_job.lock().unwrap());
+            if !playing.is_empty() || job.is_some() || install.is_some() || self.store().list().iter().any(|m| self.game_open(&playing, &m.folder)) {
+                return Err(busy());
+            }
+            *job = Some(CancellationToken::new());
+            *install = Some(CancellationToken::new());
+            self.backup_busy.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        let (paths, store) = (self.paths.clone(), self.store());
+        let r = tokio::task::spawn_blocking(move || vulu_core::storage::clean(&paths, &store.list())).await;
+        *self.install_job.lock().unwrap() = None;
+        self.end_content_job();
+        r.map_err(|e| e.to_string())
+    }
+
     fn save_pack_game(&self, folder: &str, f: impl FnOnce(&mut vulu_core::instances::PackGame)) {
         let store = self.store();
         let Ok(mut meta) = store.get(folder) else { return };
@@ -831,6 +862,12 @@ impl Worker {
                 let mut st = self.ui_state();
                 st.selected = Some(folder);
                 let _ = st.save(&self.paths.ui_state());
+            }
+            Cmd::LoadStorage => self.measure_storage().await,
+            Cmd::CleanStorage => {
+                let r = self.clean_storage().await;
+                self.measure_storage().await;
+                self.send(Update::StorageCleaned(r));
             }
             Cmd::SaveOrder(order) => {
                 let _f = self.files.lock().unwrap();

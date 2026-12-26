@@ -520,6 +520,21 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_s_height(size_text(f.height));
     ui.set_s_fullscreen(f.fullscreen);
     ui.set_s_language(f.language.clone().into());
+    let s = &h.storage;
+    let usage = s.usage.map(|u| {
+        let label = |n| size_label(n);
+        t(Msg::StorageUsage).replace("{a}", &label(u.instances)).replace("{b}", &label(u.game)).replace("{c}", &label(u.backups))
+    });
+    ui.set_storage_usage(usage.unwrap_or_else(|| t(Msg::StorageMeasuring).into()).into());
+    let unused = match (&s.msg, s.usage) {
+        (Some((_, m)), _) => m.clone(),
+        (_, None) => String::new(),
+        (_, Some(u)) if u.unused == 0 => t(Msg::StorageNothing).into(),
+        (_, Some(u)) => t(Msg::StorageUnused).replace("{}", &size_label(u.unused)),
+    };
+    ui.set_storage_unused(unused.into());
+    ui.set_storage_error(s.msg.as_ref().is_some_and(|m| !m.0));
+    ui.set_storage_can_clean(!s.cleaning && s.usage.is_some_and(|u| u.unused > 0));
     ui.set_s_tray(f.tray);
     ui.set_s_minimize(f.minimize);
     ui.set_s_pack_fx(f.pack_fx);

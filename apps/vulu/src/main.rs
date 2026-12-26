@@ -1167,6 +1167,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_storage_clean(move || act(&|h| h.on_storage_clean()));
+    }
+    {
+        let act = act.clone();
         ui.on_set_pack_fx(move |v| act(&|h| h.on_settings(|f| f.pack_fx = v)));
     }
     {

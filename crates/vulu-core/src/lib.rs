@@ -19,6 +19,7 @@ pub mod publish;
 pub mod packs;
 pub mod paths;
 pub mod settings;
+pub mod storage;
 pub mod ui_state;
 
 pub use instances::{InstanceMeta, InstanceStore};

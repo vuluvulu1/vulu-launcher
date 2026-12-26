@@ -603,6 +603,14 @@ pub struct CareState {
     pub join: Option<Join>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StorageState {
+    /// Ölçülmediyse yok.
+    pub usage: Option<vulu_core::storage::Usage>,
+    pub cleaning: bool,
+    pub msg: Option<(bool, String)>,
+}
+
 /// Ayarlar katmanının alanları (`settings.json`'a C# adlarıyla yazılır).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsForm {
@@ -812,6 +820,10 @@ pub enum Update {
     /// Bakım katmanındaki "Kur" bitti: `remaining` hâlâ eksik olan kimlikler.
     /// Çökme kartından modlar kapatıldı (adları) ya da kapatılamadı.
     CareModOff { files: Vec<String>, result: Result<String, String> },
+    /// Kaplanan yer ölçüldü.
+    Storage(vulu_core::storage::Usage),
+    /// Temizlik bitti: açılan yer (bayt) ya da neden yapılamadığı.
+    StorageCleaned(Result<u64, String>),
     CareDone { ok: bool, text: String, remaining: Vec<String> },
     /// CurseForge içerik kurulumu bitti (`manual`: elle indirilecek dosya sayısı).
     ContentInstalled { text: String, manual: usize },
@@ -921,6 +933,8 @@ pub struct Home {
     pub community: crate::community::CommunityState,
     pub dm: crate::dms::DmState,
     pub radio: crate::radio::RadioState,
+    /// Ayarlar'daki depolama bölümü.
+    pub storage: StorageState,
     /// Paket ayarlarında açık düzenleme formu.
     pub edit: Option<EditState>,
     /// Formdaki ad alanına yazılacak metin; sayı artınca arayüz yazar.
@@ -1008,6 +1022,7 @@ impl Default for Home {
             dm: Default::default(),
             radio: Default::default(),
             pack_msg: None,
+            storage: Default::default(),
             edit: None,
             form_name: (0, String::new()),
             join_to: None,
@@ -1452,6 +1467,10 @@ impl Home {
             self.log_share = LogShare::Idle;
         }
         match m {
+            Modal::Settings => {
+                self.storage = StorageState { cleaning: self.storage.cleaning, ..Default::default() };
+                Some(Cmd::LoadStorage)
+            }
             Modal::Community => self.on_community_open(),
             Modal::Radio => self.on_radio_open(),
             Modal::Servers => self.on_servers_open(),
@@ -1520,6 +1539,16 @@ impl Home {
         self.care.busy = true;
         self.care.msg = Some((true, t(Msg::CareInstalling).to_string()));
         Some(Cmd::InstallMissing { folder: self.care.folder.clone(), ids })
+    }
+
+    /// Ayarlar'da "Temizle".
+    pub fn on_storage_clean(&mut self) -> Option<Cmd> {
+        if self.storage.cleaning || self.storage.usage.is_none_or(|u| u.unused == 0) {
+            return None;
+        }
+        self.storage.cleaning = true;
+        self.storage.msg = None;
+        Some(Cmd::CleanStorage)
     }
 
     /// Çökme kartındaki "Modu kapat" (satır `i`).
@@ -2399,6 +2428,14 @@ impl Home {
                 };
                 self.modal = Modal::Care;
             }
+            Update::Storage(u) => self.storage.usage = Some(u),
+            Update::StorageCleaned(r) => {
+                self.storage.cleaning = false;
+                self.storage.msg = Some(match r {
+                    Ok(n) => (true, t(Msg::StorageFreed).replace("{}", &crate::ui::size_label(n))),
+                    Err(e) => (false, e),
+                });
+            }
             Update::CareModOff { files, result } => {
                 self.care.busy = false;
                 if result.is_ok() {
@@ -2569,6 +2606,18 @@ mod tests {
         h.apply(Update::LoggedIn { user: "ali".into(), online: true, can_offline: false });
         h.apply(Update::Instances(list.iter().map(|f| inst(f)).collect()));
         h
+    }
+
+    #[test]
+    fn storage_is_measured_on_open_and_cleaned_once() {
+        let mut h = home(&["a"]);
+        assert_eq!(h.on_modal(Modal::Settings), Some(Cmd::LoadStorage));
+        assert!(h.on_storage_clean().is_none(), "ölçülmeden temizlenmez");
+        h.apply(Update::Storage(vulu_core::storage::Usage { unused: 5 << 20, ..Default::default() }));
+        assert_eq!(h.on_storage_clean(), Some(Cmd::CleanStorage));
+        assert!(h.on_storage_clean().is_none());
+        h.apply(Update::StorageCleaned(Ok(5 << 20)));
+        assert_eq!(h.storage.msg, Some((true, t(Msg::StorageFreed).replace("{}", "5.0 MB"))));
     }
 
     #[test]

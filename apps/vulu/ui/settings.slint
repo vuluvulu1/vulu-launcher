@@ -51,6 +51,11 @@ export component SettingsBody inherits Flickable {
     in property <bool> tray;
     in property <bool> minimize;
     callback set-minimize(bool);
+    in property <string> storage-usage;
+    in property <string> storage-unused;
+    in property <bool> storage-error;
+    in property <bool> storage-can-clean;
+    callback storage-clean();
     in property <bool> pack-fx: true;
     in property <bool> beta;
     /// "full", "online", "hidden"
@@ -130,6 +135,14 @@ export component SettingsBody inherits Flickable {
                 Chip { y: 5px; text: @tr("Gizli"); on: root.presence == "hidden"; clicked => { root.set-presence("hidden"); } }
             }
             SwitchRow { last: true; label: @tr("Discord'da ne oynadığım görünsün"); on: root.discord; toggled(v) => { root.set-discord(v); } }
+        }
+        Section {
+            title: @tr("DEPOLAMA");
+            Row { label: @tr("Kaplanan yer"); hint: root.storage-usage; }
+            Row {
+                last: true; label: @tr("Kullanılmayan dosyalar"); hint: root.storage-unused; hint-error: root.storage-error;
+                GhostButton { y: (parent.height - self.height) / 2; text: @tr("Temizle"); height: 28px; enabled: root.storage-can-clean; clicked => { root.storage-clean(); } }
+            }
         }
         HorizontalLayout {
             alignment: end;
