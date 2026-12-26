@@ -1,0 +1,43 @@
+import { Theme } from "theme.slint";
+import { GhostButton } from "widgets.slint";
+import { Row, Section } from "settings.slint";
+import { InstanceRow } from "home.slint";
+
+/// Kullanıcının seçebildiği bir görsel.
+component LookRow inherits Row {
+    in property <bool> own;
+    callback pick();
+    callback clear();
+    if root.own: GhostButton { y: (parent.height - self.height) / 2; height: 28px; text: @tr("Kaldır"); clicked => { root.clear(); } }
+    GhostButton { y: (parent.height - self.height) / 2; height: 28px; text: root.own ? @tr("Değiştir") : @tr("Resim seç"); clicked => { root.pick(); } }
+}
+
+/// Paketin kendi ayarları: görünüm.
+export component PackSettingsBody inherits VerticalLayout {
+    in property <InstanceRow> item;
+    /// vulu paketi değil: görünümü değiştirilebilir
+    in property <bool> own;
+    in property <string> msg;
+    in property <bool> msg-ok;
+    /// 0 arka plan, 1 logo, 2 simge
+    callback pick-look(int);
+    callback clear-look(int);
+    spacing: 8px;
+    Flickable {
+        vertical-stretch: 1; min-height: 0;
+        content-height: body.preferred-height;
+        body := VerticalLayout {
+            width: parent.width; alignment: start; spacing: 14px;
+            if root.own: Section {
+                title: @tr("GÖRÜNÜM");
+                LookRow { label: @tr("Simge"); own: root.item.own-icon; pick => { root.pick-look(2); } clear => { root.clear-look(2); } }
+                LookRow { label: @tr("Arka plan"); own: root.item.own-cover; pick => { root.pick-look(0); } clear => { root.clear-look(0); } }
+                LookRow {
+                    last: true; label: @tr("Logo"); hint: @tr("Adın yerinde görünür; saydam PNG en iyisi");
+                    own: root.item.own-logo; pick => { root.pick-look(1); } clear => { root.clear-look(1); }
+                }
+            }
+        }
+    }
+    if root.msg != "": Text { text: root.msg; color: root.msg-ok ? Theme.ok : Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
+}

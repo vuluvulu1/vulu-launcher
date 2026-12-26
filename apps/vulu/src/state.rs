@@ -465,6 +465,8 @@ pub enum Modal {
     Servers = 14,
     /// Radyo: tür, istasyonlar, çalar.
     Radio = 15,
+    /// Paket panelinin "Ayarlar" sekmesi.
+    PackSettings = 16,
 }
 
 /// Bakım katmanının içeriği.
@@ -671,6 +673,8 @@ pub enum Update {
     Backups { folder: String, worlds: Vec<WorldInfo> },
     /// Yedek galerisindeki son işin sonucu.
     BackupMsg { ok: bool, text: String },
+    /// Paket ayarlarındaki son işin sonucu (boş metin: ileti silinir).
+    PackMsg { ok: bool, text: String },
     /// CurseForge arama cevabı: (satırlar, toplam) ya da hata metni.
     CfResults { key: CfKey, result: Result<(Vec<CfRow>, u32), String> },
     CfDetails { id: u32, result: Result<CfDetail, String> },
@@ -802,6 +806,8 @@ pub struct Home {
     pub community: crate::community::CommunityState,
     pub dm: crate::dms::DmState,
     pub radio: crate::radio::RadioState,
+    /// Paket ayarları sekmesindeki ileti: (başarılı mı, metin).
+    pub pack_msg: Option<(bool, String)>,
     /// Oyun açılınca doğrudan girilecek sunucu ya da dünya (güncelleme sorusu arada kalabilir).
     pub join_to: Option<Join>,
     /// Gösterilmeyi bekleyen Windows bildirimleri.
@@ -882,6 +888,7 @@ impl Default for Home {
             community: Default::default(),
             dm: Default::default(),
             radio: Default::default(),
+            pack_msg: None,
             join_to: None,
             notes: vec![],
             log_share: LogShare::Idle,
@@ -1085,6 +1092,14 @@ impl Home {
         Some(Cmd::CopyInstance(folder))
     }
 
+    /// Paketin görselini seç (`pick`) ya da kaldır. vulu paketininki sunucudan gelir, değiştirilmez.
+    pub fn on_look(&mut self, kind: usize, pick: bool) -> Option<Cmd> {
+        let folder = self.current().filter(|c| !c.shared_pack)?.folder.clone();
+        let kind = *crate::art::Kind::ALL.get(kind)?;
+        self.pack_msg = None;
+        Some(if pick { Cmd::PickLook { folder, kind } } else { Cmd::ClearLook { folder, kind } })
+    }
+
     /// "Yerine koydum, denetle" (ve liste açıkken 3 sn'de bir): İndirilenler'de ve instance'ta aranır.
     pub fn on_recheck(&mut self) -> Option<Cmd> {
         if self.manual_scanning {
@@ -1277,7 +1292,7 @@ impl Home {
             self.on_community_closed();
         }
         // paket panelinin sekmeleri arasında gezinirken içerik listesi (arama, sekme, sonuçlar) yeniden kurulmaz
-        let pack_tab = |m: Modal| matches!(m, Modal::Instance | Modal::Backups | Modal::CfVersions | Modal::Content);
+        let pack_tab = |m: Modal| matches!(m, Modal::Instance | Modal::Backups | Modal::CfVersions | Modal::Content | Modal::PackSettings);
         if m == Modal::Content
             && pack_tab(self.modal)
             && self.content.error.is_none()
@@ -1290,6 +1305,7 @@ impl Home {
         }
         self.modal = m;
         self.backup_confirm = None;
+        self.pack_msg = None;
         if m == Modal::Console && self.log_share != LogShare::Busy {
             self.log_share = LogShare::Idle;
         }
@@ -1978,6 +1994,7 @@ impl Home {
                 }
             }
             Update::BackupMsg { ok, text } => self.backup_msg = Some((ok, text)),
+            Update::PackMsg { ok, text } => self.pack_msg = (!text.is_empty()).then_some((ok, text)),
             Update::CfResults { key, result } => {
                 if self.cf.requested.as_ref() != Some(&key) {
                     return;

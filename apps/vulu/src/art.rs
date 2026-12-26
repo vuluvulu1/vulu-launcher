@@ -20,9 +20,11 @@ pub struct ArtPaths {
     pub cover: Option<PathBuf>,
     pub logo: Option<PathBuf>,
     pub icon: Option<PathBuf>,
+    /// Kullanıcının seçtikleri (`look.rs`).
+    pub own: Vec<Kind>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Cover,
     Logo,
@@ -30,7 +32,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 3] = [Kind::Cover, Kind::Logo, Kind::Icon];
+    pub const ALL: [Kind; 3] = [Kind::Cover, Kind::Logo, Kind::Icon];
 
     fn name(self) -> &'static str {
         match self {
@@ -288,17 +290,29 @@ pub fn jar_icon(key: &str) -> Option<Vec<u8>> {
     None
 }
 
-/// Baytları çözer, sınıra sığdırır ve PNG olarak yazar (geçici dosya + yeniden adlandırma).
-pub fn store_sized(bytes: &[u8], (mw, mh): (u32, u32), file: &Path) -> anyhow::Result<()> {
-    // bozuk ya da kötü niyetli bir dosya belleği şişirmesin
+/// Baytları çözer; bozuk ya da kötü niyetli bir dosya belleği şişirmesin diye boyut sınırlıdır.
+pub fn decode(bytes: &[u8]) -> anyhow::Result<image::DynamicImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(256 * 1024 * 1024);
     reader.limits(limits);
-    let img = reader.decode()?;
-    let img = if img.width() > mw || img.height() > mh { img.resize(mw, mh, image::imageops::FilterType::Triangle) } else { img };
+    Ok(reader.decode()?)
+}
+
+/// Sınıra sığacak kadar küçültür (büyütmez).
+pub fn shrink(img: image::DynamicImage, (mw, mh): (u32, u32)) -> image::DynamicImage {
+    if img.width() > mw || img.height() > mh { img.resize(mw, mh, image::imageops::FilterType::Triangle) } else { img }
+}
+
+/// Baytları çözer, sınıra sığdırır ve PNG olarak yazar.
+pub fn store_sized(bytes: &[u8], bounds: (u32, u32), file: &Path) -> anyhow::Result<()> {
+    store_png(&shrink(decode(bytes)?, bounds), file)
+}
+
+/// PNG olarak yazar (geçici dosya + yeniden adlandırma).
+pub fn store_png(img: &image::DynamicImage, file: &Path) -> anyhow::Result<()> {
     if let Some(p) = file.parent() {
         std::fs::create_dir_all(p)?;
     }
@@ -417,10 +431,12 @@ pub fn set(folder: &str, paths: ArtPaths) -> bool {
 pub fn fill(folder: &str, row: &mut InstanceRow) {
     LOADED.with(|m| {
         if let Some((p, l)) = m.borrow().get(folder) {
-            row.has_cover = p.cover.is_some();
+            let own = |k| p.own.contains(&k);
+            (row.own_cover, row.own_logo, row.own_icon) = (own(Kind::Cover), own(Kind::Logo), own(Kind::Icon));
             if let Some(i) = &l.logo {
                 row.logo = i.clone();
-                row.has_logo = true;
+                // sunucudan gelen kapakta ad resmin içinde de yazılıdır: logo yinelenmez, ad sade yazılır
+                row.has_logo = p.cover.is_none() || own(Kind::Logo);
             }
             if let Some(i) = &l.icon {
                 row.icon = i.clone();

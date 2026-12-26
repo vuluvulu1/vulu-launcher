@@ -2,7 +2,7 @@ import { Theme } from "theme.slint";
 import { GhostButton, Chip, NumberField, Link, Caption, Switch } from "widgets.slint";
 
 /// Bir ayar: solda adı (ve kısa açıklaması), sağda denetimi.
-component Row inherits Rectangle {
+export component Row inherits Rectangle {
     in property <string> label;
     in property <string> hint;
     in property <bool> hint-error;
@@ -21,13 +21,13 @@ component Row inherits Rectangle {
 }
 
 /// Açık/kapalı ayar.
-component SwitchRow inherits Row {
+export component SwitchRow inherits Row {
     in property <bool> on;
     callback toggled(bool);
     Switch { y: (parent.height - self.height) / 2; label: root.label; on: root.on; toggled(v) => { root.toggled(v); } }
 }
 
-component Section inherits VerticalLayout {
+export component Section inherits VerticalLayout {
     in property <string> title;
     spacing: 6px;
     Caption { text: root.title; }

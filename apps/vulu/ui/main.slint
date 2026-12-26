@@ -12,6 +12,7 @@ import { CreateView } from "create_instance.slint";
 import { ContentBody, ContentView, ContentRowView } from "content.slint";
 import { BackupsBody, WorldRow, BackupRow } from "backups.slint";
 import { SettingsBody } from "settings.slint";
+import { PackSettingsBody } from "pack_settings.slint";
 import { AccountBody } from "account.slint";
 import { AnnounceBody } from "announce.slint";
 import { ConsoleBody } from "console.slint";
@@ -56,7 +57,7 @@ export component MainWindow inherits Window {
     in property <string> play-text: "OYNA";
     in property <string> play-status;
     in property <float> play-progress: -1;
-    /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu, 9 yedekler, 10 CurseForge sürümleri, 11 içerik, 12 bakım, 13 topluluk, 14 sunucular
+    /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu, 9 yedekler, 10 CurseForge sürümleri, 11 içerik, 12 bakım, 13 topluluk, 14 sunucular, 15 radyo, 16 paket ayarları
     in-out property <int> modal;
     /// pencere gösterilince true: içerik aşağıdan kayarak belirir
     in property <bool> entered: true;
@@ -128,6 +129,12 @@ export component MainWindow inherits Window {
     in property <string> change-summary;
     in property <[ChangeRow]> change-rows;
     in property <[ManualRow]> manual;
+    // paketin kendi ayarları
+    in property <bool> inst-own;
+    in property <string> pack-msg;
+    in property <bool> pack-msg-ok;
+    callback pick-look(int);
+    callback clear-look(int);
     // yedek galerisi
     in property <[WorldRow]> worlds;
     in property <int> world-sel;
@@ -458,10 +465,10 @@ export component MainWindow inherits Window {
     // paket paneli: içerik (11), yedekler (9), doğrula (2) ve modpack sürümü (10) aynı panelin sekmeleri
     PackPanel {
         backdrop: root.backdrop;
-        open: root.modal == 2 || root.modal == 9 || root.modal == 10 || root.modal == 11;
+        open: root.modal == 2 || root.modal == 9 || root.modal == 10 || root.modal == 11 || root.modal == 16;
         tab: root.modal;
         item: root.instances.length > 0 ? root.instances[root.selected] : { name: "" };
-        cf: root.inst-cf; ram: root.inst-ram; default-ram: root.s-ram; update: root.inst-update;
+        cf: root.inst-cf; own: root.inst-own; ram: root.inst-ram; default-ram: root.s-ram; update: root.inst-update;
         busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
         close => { root.close-modal(); }
         select-tab(m) => { if (root.modal != m) { root.open-modal(m); } }
@@ -511,6 +518,13 @@ export component MainWindow inherits Window {
             cancel-confirm => { root.cancel-backup-confirm(); }
             cancel-job => { root.cancel-job(); }
             open-folder => { root.open-backups-folder(); }
+        }
+        if root.modal == 16: PackSettingsBody {
+            vertical-stretch: 1;
+            item: root.instances.length > 0 ? root.instances[root.selected] : { name: "" };
+            own: root.inst-own; msg: root.pack-msg; msg-ok: root.pack-msg-ok;
+            pick-look(k) => { root.pick-look(k); }
+            clear-look(k) => { root.clear-look(k); }
         }
         if root.modal == 10: CfVersionsBody {
             vertical-stretch: 1;

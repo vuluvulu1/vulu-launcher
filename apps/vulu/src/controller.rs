@@ -57,6 +57,9 @@ pub enum Cmd {
     /// Paketi dünyaları ve modlarıyla kopyala.
     CopyInstance(String),
     SetRam { folder: String, gb: u32 },
+    /// Dosya seçiciyle paketin simgesi, arka planı ya da logosu.
+    PickLook { folder: String, kind: crate::art::Kind },
+    ClearLook { folder: String, kind: crate::art::Kind },
     OpenFolder(String),
     OpenUrl(String),
     RecheckManual(String),
@@ -237,19 +240,20 @@ async fn fetch_icons(net: Net, sink: Sink, dir: std::path::PathBuf, reqs: Vec<cr
 /// Aynı anda tek görsel indirme turu; sürerken gelen istek bir tur daha ister.
 static ART_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ART_AGAIN: Mutex<Option<ArtJob>> = Mutex::new(None);
+/// (veri klasörü, paketler, sunucudaki paketler)
 type ArtJob = (std::path::PathBuf, Vec<vulu_core::instances::InstanceMeta>, Vec<vulu_core::packs::SharedPack>);
 
 /// Eksik paket görsellerini indirir (her biri en çok 15 sn, 8 MB). Bir paketin eski revizyonu ancak yeni revizyonun
 /// bütün görselleri inince silinir: yarım inişte eski logo kaybolmaz.
-async fn fetch_art(net: Net, sink: Sink, dir: std::path::PathBuf, list: Vec<vulu_core::instances::InstanceMeta>, remote: Vec<vulu_core::packs::SharedPack>) {
+async fn fetch_art(net: Net, sink: Sink, data: std::path::PathBuf, list: Vec<vulu_core::instances::InstanceMeta>, remote: Vec<vulu_core::packs::SharedPack>) {
     use std::sync::atomic::Ordering;
     if ART_BUSY.swap(true, Ordering::AcqRel) {
-        *ART_AGAIN.lock().unwrap() = Some((dir, list, remote));
+        *ART_AGAIN.lock().unwrap() = Some((data, list, remote));
         return;
     }
-    let mut job = Some((dir, list, remote));
+    let mut job = Some((data, list, remote));
     loop {
-        let Some((dir, list, remote)) = job.take() else {
+        let Some((data, list, remote)) = job.take() else {
             ART_BUSY.store(false, Ordering::Release);
             // bayrak inerken gelen istek kaybolmasın
             let late = ART_AGAIN.lock().unwrap().take();
@@ -265,6 +269,7 @@ async fn fetch_art(net: Net, sink: Sink, dir: std::path::PathBuf, list: Vec<vulu
                 None => return,
             }
         };
+        let dir = crate::art::dir(&data);
         for m in &list {
             let pack = m.shared_pack_id.as_deref().and_then(|id| remote.iter().find(|p| p.id == id));
             let wants = crate::art::wants(m, pack, &dir);
@@ -292,14 +297,14 @@ async fn fetch_art(net: Net, sink: Sink, dir: std::path::PathBuf, list: Vec<vulu
             if !got {
                 continue;
             }
-            let (m2, dir2) = (m.clone(), dir.clone());
+            let (m2, dir2, data2) = (m.clone(), dir.clone(), data.clone());
             let all = wants.iter().all(|w| w.file.is_file());
             let prune = m.shared_pack_id.clone().zip(pack.map(|p| p.revision)).filter(|_| all);
             let paths = tokio::task::spawn_blocking(move || {
                 if let Some((id, rev)) = prune {
                     crate::art::prune(&dir2, &id, rev);
                 }
-                crate::art::cached(&m2, &dir2)
+                crate::look::paths(&m2, &data2)
             })
             .await
             .unwrap_or_default();
@@ -651,14 +656,20 @@ impl Worker {
             .collect();
         self.send(Update::Instances(views));
         // önbellektekiler hemen (boşsa da: aynı klasör adıyla yeni instance eskinin görselini taşımasın)
-        let dir = crate::art::dir(&self.paths.data);
         for m in &list {
-            self.send(Update::Art { folder: m.folder.clone(), paths: crate::art::cached(m, &dir) });
+            self.send(Update::Art { folder: m.folder.clone(), paths: crate::look::paths(m, &self.paths.data) });
         }
         // eksikler arka planda iner: kurulum/doğrulama gibi işlerin "bitti" iletisi görselleri beklemesin
         if online {
             let (net, sink) = (self.net.clone(), self.sink.clone());
-            tokio::spawn(fetch_art(net, sink, dir, list, remote));
+            tokio::spawn(fetch_art(net, sink, self.paths.data.clone(), list, remote));
+        }
+    }
+
+    /// Paketin görselleri değişti.
+    fn send_look(&self, folder: &str) {
+        if let Some(m) = self.store().try_load(folder) {
+            self.send(Update::Art { folder: folder.into(), paths: crate::look::paths(&m, &self.paths.data) });
         }
     }
 
@@ -805,6 +816,7 @@ impl Worker {
                     Err(e) => tracing::error!("silinemedi ({folder}): {e}"),
                     Ok(()) => {
                         vulu_core::playtime::remove(&self.paths.playtime(), &folder);
+                        crate::look::clear_all(&self.paths.data, &folder);
                         if let Some(n) = name.filter(|_| !cfg!(test)) {
                             Self::remove_shortcuts(&n, &folder);
                         }
@@ -821,6 +833,17 @@ impl Worker {
                     }
                 }
                 self.refresh_instances().await;
+            }
+            Cmd::PickLook { folder, kind } => {
+                let Some(from) = pick_file(t(Msg::PickPicture), "PNG, JPG, WebP", &crate::look::TYPES).await else { return };
+                let (data, f) = (self.paths.data.clone(), folder.clone());
+                let r = tokio::task::spawn_blocking(move || crate::look::set(&data, &f, kind, &from)).await.unwrap_or_else(|e| Err(e.to_string()));
+                self.send(Update::PackMsg { ok: r.is_ok(), text: r.err().unwrap_or_default() });
+                self.send_look(&folder);
+            }
+            Cmd::ClearLook { folder, kind } => {
+                crate::look::clear(&self.paths.data, &folder, kind);
+                self.send_look(&folder);
             }
             Cmd::OpenFolder(folder) => open_url(&self.store().path_of(&folder).display().to_string()),
             Cmd::OpenUrl(url) => open_url(&url),
@@ -1443,12 +1466,16 @@ impl Worker {
                 return;
             }
         };
-        let (store, c, f, progress) = (self.store(), cancel.clone(), folder, self.backup_progress(t(Msg::Copying).into()));
+        let shared = self.store().try_load(&folder).is_some_and(|m| m.shared_pack_id.is_some());
+        let (store, c, f, progress) = (self.store(), cancel.clone(), folder.clone(), self.backup_progress(t(Msg::Copying).into()));
         let r = tokio::task::spawn_blocking(move || store.duplicate(&f, &c, &progress)).await;
         self.backup_busy.store(false, std::sync::atomic::Ordering::SeqCst);
         *self.job.lock().unwrap() = None;
         let failed = match r {
             Ok(Ok(meta)) => {
+                if !shared {
+                    crate::look::copy(&self.paths.data, &folder, &meta.folder);
+                }
                 self.refresh_instances().await;
                 self.send(Update::Job(JobUpdate::Done { folder: meta.folder }));
                 return;
@@ -1993,6 +2020,9 @@ impl Worker {
             }
             _ => None,
         };
+        // kullanıcının seçtiği simge önce gelir
+        let own = icon_of.and_then(|f| crate::look::own(&self.paths.data, f, crate::art::Kind::Icon)).and_then(|p| std::fs::read(p).ok());
+        let icon = own.or_else(|| icon.map(|b| b.to_vec()));
         // büyük logo ya da JPEG de simge olabilsin: 256 px kareye sığdırılır
         let icon = icon.and_then(|b| icon_png(&b));
         let icons = self.paths.data.join("shortcuts");

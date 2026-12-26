@@ -12,10 +12,13 @@ export struct InstanceRow {
     /// paket görselleri (Rust önbellekten yükler); simge yoksa `icon` pakete özel çizilen manzaradır
     icon: image,
     has-icon: bool,
-    /// kapak arka planda (`MainWindow.backdrop`); burada yalnız var mı bilgisi
-    has-cover: bool,
+    /// adın yerinde gösterilecek logo
     logo: image,
     has-logo: bool,
+    /// kullanıcının seçtiği görseller
+    own-icon: bool,
+    own-cover: bool,
+    own-logo: bool,
 }
 
 /// Paketin simgesi; yoksa manzarasının küçüğü ve baş harfi.
@@ -307,8 +310,7 @@ export component HomeScreen inherits Rectangle {
                 x: 36px; width: min(parent.width - 72px, 640px);
                 y: 60px + (1 - root.enter) * 10px; height: parent.height - 60px - root.bar-h - 26px;
                 alignment: end; spacing: 0px;
-                // kapağı olan logolu pakette ad resmin içinde de yazılıdır: logo yinelenmez, ad sade yazılır
-                if root.cur.has-logo && !root.cur.has-cover: HorizontalLayout {
+                if root.cur.has-logo: HorizontalLayout {
                     alignment: start;
                     Image {
                         source: root.cur.logo; height: 92px; width: min(420px, self.height * root.cur.logo.width / max(1, root.cur.logo.height));
@@ -316,7 +318,7 @@ export component HomeScreen inherits Rectangle {
                     }
                 }
                 // uzun adlar küçülür ve en çok iki satıra kırılır
-                if !root.cur.has-logo || root.cur.has-cover: Text {
+                if !root.cur.has-logo: Text {
                     // büyük pencerede ad da büyür
                     property <length> size: (root.cur.name.character-count > 18 ? 32px : 44px) * clamp(root.width / 1040px, 1, 1.5);
                     text: root.cur.name; font-size: self.size; font-weight: 700; color: #ffffff;

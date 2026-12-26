@@ -410,6 +410,10 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_content(content_view(h));
     ui.set_content_cf(cf_view_for(&h.content.cf, h.content_can_change()));
     ui.set_inst_cf(cur.is_some_and(|c| c.cf_modpack));
+    ui.set_inst_own(cur.is_some_and(|c| !c.shared_pack));
+    let (pack_ok, pack_msg) = h.pack_msg.clone().unwrap_or_default();
+    ui.set_pack_msg(pack_msg.into());
+    ui.set_pack_msg_ok(pack_ok);
     ui.set_inst_modpack_version(cur.map(|c| c.modpack_version.clone()).unwrap_or_default().into());
     ui.set_inst_update(cur.is_some_and(|c| c.update_available) && h.online);
     ui.set_inst_ram(cur.map_or(0, |c| c.ram_gb as i32));

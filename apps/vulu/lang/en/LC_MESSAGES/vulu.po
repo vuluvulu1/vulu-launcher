@@ -747,3 +747,21 @@ msgstr "Notify me of messages and friend requests"
 
 msgid "{} arkadaşlık isteği"
 msgstr "{} friend request(s)"
+
+msgid "GÖRÜNÜM"
+msgstr "APPEARANCE"
+
+msgid "Simge"
+msgstr "Icon"
+
+msgid "Arka plan"
+msgstr "Background"
+
+msgid "Logo"
+msgstr "Logo"
+
+msgid "Adın yerinde görünür; saydam PNG en iyisi"
+msgstr "Shown instead of the name; a transparent PNG works best"
+
+msgid "Resim seç"
+msgstr "Choose a picture"

@@ -12,6 +12,7 @@ mod discord;
 mod chrome;
 mod fx;
 mod logging;
+mod look;
 mod messages;
 mod modes;
 mod notify;
@@ -630,6 +631,11 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         ui.on_open_folder(move || act(&|h| h.current().map(|c| Cmd::OpenFolder(c.folder.clone()))));
     }
     {
+        let (a, b) = (act.clone(), act.clone());
+        ui.on_pick_look(move |k| a(&|h| h.on_look(k.max(0) as usize, true)));
+        ui.on_clear_look(move |k| b(&|h| h.on_look(k.max(0) as usize, false)));
+    }
+    {
         let act = act.clone();
         ui.on_set_ram(move |gb| act(&|h| h.current().map(|c| Cmd::SetRam { folder: c.folder.clone(), gb: gb.max(0) as u32 })));
     }
@@ -815,6 +821,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 13 => Modal::Community,
                 14 => Modal::Servers,
                 15 => Modal::Radio,
+                16 => Modal::PackSettings,
                 _ => Modal::None,
             };
             act(&|h| h.on_modal(m))
