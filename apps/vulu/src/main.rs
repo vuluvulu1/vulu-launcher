@@ -866,6 +866,17 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         });
     }
     {
+        use vulu_auth::community::FriendAction as F;
+        let on = |action: F| {
+            let act = act.clone();
+            move |n: slint::SharedString| act(&|h| h.on_friend(action, &n))
+        };
+        ui.on_friend_add(on(F::Add));
+        ui.on_friend_accept(on(F::Accept));
+        ui.on_friend_drop(on(F::Drop));
+        ui.on_friend_remove(on(F::Remove));
+    }
+    {
         let act = act.clone();
         ui.on_select_server(move |i| act(&|h| h.on_select_server(i.max(0) as usize)));
     }

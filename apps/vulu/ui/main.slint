@@ -212,6 +212,11 @@ export component MainWindow inherits Window {
     in property <ServersView> servers;
     in-out property <string> chat-draft;
     callback community-tab(int);
+    in-out property <string> friend-draft;
+    callback friend-add(string);
+    callback friend-accept(string);
+    callback friend-drop(string);
+    callback friend-remove(string);
     callback select-server(int);
     callback join-server(int);
     callback servers-refresh();
@@ -561,8 +566,12 @@ export component MainWindow inherits Window {
     Modal { open: root.modal == 13; title: @tr("Topluluk"); card-width: 660px; card-height: 470px; close => { root.close-modal(); }
         CommunityBody {
             v: root.community; dm: root.dm; dm-draft <=> root.dm-draft; dm-pass <=> root.dm-pass;
+            friend-draft <=> root.friend-draft;
             set-tab(i) => { root.community-tab(i); }
-            open-url(u) => { root.open-url(u); }
+            friend-add(n) => { root.friend-add(n); }
+            friend-accept(n) => { root.friend-accept(n); }
+            friend-drop(n) => { root.friend-drop(n); }
+            friend-remove(n) => { root.friend-remove(n); }
             dm-open(n) => { root.dm-open(n); }
             dm-back => { root.dm-back(); }
             dm-send(t) => { root.dm-send(t); }

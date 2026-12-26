@@ -117,6 +117,8 @@ pub enum Cmd {
     RollbackMod { folder: String, project_id: u32 },
     /// Kim oynuyor + arkadaşlar.
     LoadCommunity,
+    /// Arkadaşlık isteği / kabul / ret / çıkarma.
+    Friend { action: community::FriendAction, name: String },
     /// Sunucu listesi; ardından her sunucunun durumu ayrı ayrı gelir.
     LoadServers,
     LoadChat { id: String, from: ChatFrom },
@@ -696,6 +698,14 @@ impl Worker {
             }
             Cmd::Play { folder, update, join } => self.play(folder, update, true, join).await,
             Cmd::PlayAnyway { folder, join } => self.play(folder, false, false, join).await,
+            Cmd::Friend { action, name } => {
+                let r = async {
+                    community::friend_action(&self.net, action, &name).await?;
+                    community::friends(&self.net).await
+                };
+                let result = r.await.map_err(|e| auth_error_text(&e));
+                self.send(Update::Community(CommunityUpdate::Friend { action, name, result }));
+            }
             Cmd::LoadCommunity => {
                 let r = tokio::try_join!(community::presence(&self.net), community::friends(&self.net));
                 self.send(Update::Community(CommunityUpdate::People(r.map_err(|e| auth_error_text(&e)))));

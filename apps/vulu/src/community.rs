@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use slint::{ModelRc, VecModel};
-use vulu_auth::community::{ChatFrom, ChatLine, ChatPage, Friends, Presence, ServerInfo};
+use vulu_auth::community::{ChatFrom, ChatLine, ChatPage, FriendAction, Friends, Presence, ServerInfo};
 use vulu_net::ping::ServerStatus;
 
 use crate::controller::Cmd;
 use crate::messages::{Msg, t};
-use crate::state::{Join, Home, Modal, Screen};
+use crate::state::{Home, Join, Modal, Screen};
 use crate::{ChatRow, CommunityView, MainWindow, PersonRow, ServerRow, ServersView};
 
 /// Arayüz yoklama aralığı.
@@ -28,6 +28,12 @@ pub struct CommunityState {
     pub friends: Friends,
     pub loaded: bool,
     pub error: Option<String>,
+    /// Arkadaşlık işlemi sürüyor.
+    pub friend_busy: bool,
+    /// Son arkadaşlık işleminin sonucu (başarılı mı, metin).
+    pub friend_msg: Option<(bool, String)>,
+    /// İstek gönderilince artar (ad alanı temizlenir).
+    pub friend_rev: u64,
     ticks: u32,
     pub servers: Vec<ServerInfo>,
     pub servers_loaded: bool,
@@ -54,6 +60,8 @@ pub struct CommunityState {
 #[derive(Debug, Clone)]
 pub enum CommunityUpdate {
     People(Result<(Vec<Presence>, Friends), String>),
+    /// Arkadaşlık işlemi bitti; başarılıysa yenilenen liste.
+    Friend { action: FriendAction, name: String, result: Result<Friends, String> },
     Servers(Result<Vec<ServerInfo>, String>),
     Status { id: String, result: Result<ServerStatus, String> },
     Chat { id: String, from: ChatFrom, result: Result<ChatPage, String> },
@@ -99,6 +107,31 @@ impl Home {
     pub fn on_community_tab(&mut self, i: usize) {
         self.community.rev += 1;
         self.community.tab = i.min(1);
+        self.community.friend_msg = None;
+    }
+
+    /// Arkadaşlık isteği gönder, kabul et, reddet/geri al ya da arkadaşlıktan çıkar.
+    pub fn on_friend(&mut self, action: FriendAction, name: &str) -> Option<Cmd> {
+        let name = name.trim();
+        if name.is_empty() || self.community.friend_busy || !self.community_ready() {
+            return None;
+        }
+        let c = &mut self.community;
+        c.rev += 1;
+        let same = |l: &[String]| l.iter().any(|n| n.eq_ignore_ascii_case(name));
+        let refused = match action {
+            FriendAction::Add if self.account.as_deref().is_some_and(|me| me.eq_ignore_ascii_case(name)) => Some(t(Msg::FriendSelf).to_string()),
+            FriendAction::Add if same(&c.friends.friends) => Some(t(Msg::FriendAlready).replace("{}", name)),
+            FriendAction::Add if same(&c.friends.outgoing) => Some(t(Msg::FriendPending).replace("{}", name)),
+            _ => None,
+        };
+        if let Some(text) = refused {
+            c.friend_msg = Some((false, text));
+            return None;
+        }
+        c.friend_busy = true;
+        c.friend_msg = None;
+        Some(Cmd::Friend { action, name: name.into() })
     }
 
     /// Sunucular katmanı açıldı.
@@ -283,6 +316,26 @@ impl Home {
                 c.error = None;
             }
             CommunityUpdate::People(Err(e)) => c.error = Some(e),
+            CommunityUpdate::Friend { action, name, result } => {
+                c.friend_busy = false;
+                match result {
+                    Ok(friends) => {
+                        let now_friend = friends.friends.iter().any(|f| f.eq_ignore_ascii_case(&name));
+                        c.friends = friends;
+                        // iki taraf da istek gönderdiyse sunucu doğrudan arkadaş yapabilir: metin yeni listeye göre
+                        let text = match action {
+                            FriendAction::Add | FriendAction::Accept if now_friend => Some(Msg::FriendNow),
+                            FriendAction::Add => Some(Msg::FriendSent),
+                            _ => None,
+                        };
+                        c.friend_msg = text.map(|m| (true, t(m).replace("{}", &name)));
+                        if action == FriendAction::Add {
+                            c.friend_rev += 1;
+                        }
+                    }
+                    Err(e) => c.friend_msg = Some((false, e)),
+                }
+            }
             CommunityUpdate::Servers(Ok(list)) => {
                 let keep = c.servers.get(c.sel).map(|s| s.id.clone());
                 c.servers = list;
@@ -384,6 +437,7 @@ pub fn community_view(h: &Home) -> CommunityView {
             active: p.state == "playing",
             can_dm: p.friend || talked(&p.username),
             unread: unread(&p.username),
+            kind: 0,
         })
         .collect();
     // arkadaşlar sekmesi: arkadaşlar ve arkadaş olmayan yazışılan kişiler
@@ -400,16 +454,26 @@ pub fn community_view(h: &Home) -> CommunityView {
                 Some(p) => (presence_detail(p), true),
                 None => (t(Msg::PresenceOffline).to_string(), false),
             };
-            PersonRow { name: f.clone().into(), detail: detail.into(), friend, active, can_dm: true, unread: unread(f) }
+            PersonRow { name: f.clone().into(), detail: detail.into(), friend, active, can_dm: true, unread: unread(f), kind: 0 }
         })
         .collect();
     friends.sort_by_key(|r| (r.unread == 0, !r.active, r.name.to_lowercase()));
+    // gelen istekler en üstte, gönderilenler en altta
+    let request = |n: &String, kind: i32, m: Msg| PersonRow { name: n.clone().into(), detail: t(m).into(), kind, ..Default::default() };
+    let friends: Vec<PersonRow> = (c.friends.incoming.iter().map(|n| request(n, 1, Msg::FriendWantsYou)))
+        .chain(friends)
+        .chain(c.friends.outgoing.iter().map(|n| request(n, 2, Msg::FriendWaiting)))
+        .collect();
     let incoming = c.friends.incoming.len();
+    let (friend_ok, friend_msg) = c.friend_msg.clone().unwrap_or_default();
     CommunityView {
         tab: c.tab as i32,
         people: model(people),
         friends: model(friends),
-        incoming: if incoming == 0 { "".into() } else { t(Msg::FriendRequests).replace("{}", &incoming.to_string()).into() },
+        incoming: incoming as i32,
+        friend_busy: c.friend_busy,
+        friend_msg: friend_msg.into(),
+        friend_ok,
         msg: c.error.clone().unwrap_or_default().into(),
         loading: !c.loaded && c.error.is_none(),
     }
@@ -490,6 +554,7 @@ pub fn servers_view(h: &Home) -> ServersView {
 
 thread_local! {
     static DRAFT_REV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static FRIEND_REV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Son çizilen görünümün anahtarı: (katman, değişiklik sayacı, OYNA kilitli mi, hesap).
@@ -516,6 +581,11 @@ pub fn render(ui: &MainWindow, h: &Home) {
             ui.set_chat_draft("".into());
         }
     });
+    FRIEND_REV.with(|r| {
+        if r.replace(h.community.friend_rev) != h.community.friend_rev {
+            ui.set_friend_draft("".into());
+        }
+    });
 }
 
 #[cfg(test)]
@@ -539,6 +609,35 @@ mod tests {
 
     fn line(seq: u64, text: &str) -> ChatLine {
         ChatLine { seq, kind: "chat".into(), name: "ali".into(), text: text.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn friend_requests_are_sent_answered_and_listed() {
+        let mut h = home();
+        let friends = |f: &[&str], i: &[&str], o: &[&str]| {
+            let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            Friends { friends: v(f), incoming: v(i), outgoing: v(o) }
+        };
+        h.apply_community(CommunityUpdate::People(Ok((vec![], friends(&["ali"], &["veli"], &["can"])))));
+        let v = community_view(&h);
+        let kinds: Vec<_> = (0..3).map(|i| slint::Model::row_data(&v.friends, i).unwrap()).map(|r| (r.name.to_string(), r.kind)).collect();
+        assert_eq!(kinds, [("veli".to_string(), 1), ("ali".to_string(), 0), ("can".to_string(), 2)]);
+        assert_eq!(v.incoming, 1);
+        // kendisi, zaten arkadaş, zaten istek gönderilmiş
+        for n in ["Ben", "ALI", "can"] {
+            assert!(h.on_friend(FriendAction::Add, n).is_none(), "{n}");
+            assert!(h.community.friend_msg.as_ref().is_some_and(|m| !m.0));
+        }
+        assert!(matches!(h.on_friend(FriendAction::Add, " ece "), Some(Cmd::Friend { action: FriendAction::Add, name }) if name == "ece"));
+        assert!(h.on_friend(FriendAction::Accept, "veli").is_none(), "iş sürerken ikinci istek gitmez");
+        h.apply_community(CommunityUpdate::Friend { action: FriendAction::Add, name: "ece".into(), result: Err("yok".into()) });
+        assert_eq!((h.community.friend_rev, h.community.friend_msg.clone()), (0, Some((false, "yok".into()))));
+        h.on_friend(FriendAction::Add, "ece").unwrap();
+        h.apply_community(CommunityUpdate::Friend { action: FriendAction::Add, name: "ece".into(), result: Ok(friends(&["ali"], &["veli"], &["can", "ece"])) });
+        assert_eq!((h.community.friend_rev, h.community.friend_busy), (1, false));
+        h.on_friend(FriendAction::Accept, "veli").unwrap();
+        h.apply_community(CommunityUpdate::Friend { action: FriendAction::Accept, name: "veli".into(), result: Ok(friends(&["ali", "veli"], &[], &[])) });
+        assert_eq!(h.community.friend_msg, Some((true, t(Msg::FriendNow).replace("{}", "veli"))));
     }
 
     #[test]
@@ -649,8 +748,8 @@ mod tests {
         let names: Vec<String> = slint::Model::iter(&v.people).map(|r| r.name.to_string()).collect();
         assert_eq!(names, ["ayse", "can", "zeki"]);
         let friends: Vec<(String, bool)> = slint::Model::iter(&v.friends).map(|r| (r.name.to_string(), r.active)).collect();
-        assert_eq!(friends, [("ayse".to_string(), true), ("deniz".to_string(), false)]);
-        assert!(!v.incoming.is_empty());
+        assert_eq!(friends, [("x".to_string(), false), ("ayse".to_string(), true), ("deniz".to_string(), false)]);
+        assert!(v.incoming > 0);
     }
 
     #[test]
