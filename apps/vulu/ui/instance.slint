@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip, Tile, Icon, RowCard, IconButton } from "widgets.slint";
+import { JobStrip, PrimaryButton, GhostButton, Chip, Tile, Icon, RowCard, IconButton } from "widgets.slint";
 import { InstanceRow, PackIcon } from "home.slint";
 
 export struct ManualRow {
@@ -153,6 +153,7 @@ export component VerifyBody inherits VerticalLayout {
     in property <bool> busy;
     in property <bool> job-active;
     in property <string> job-text;
+    in property <int> job-pct: -1;
     in property <string> verify-msg;
     in property <bool> verify-ok;
     in property <string> modpack-version;
@@ -176,11 +177,7 @@ export component VerifyBody inherits VerticalLayout {
             PrimaryButton { y: (parent.height - self.height) / 2; width: 120px; icon: "shield"; text: @tr("Doğrula"); enabled: !root.busy; clicked => { root.verify(); } }
         }
     }
-    if root.job-active: HorizontalLayout {
-        spacing: 8px; height: 30px;
-        Text { text: root.job-text; color: Theme.ink-soft; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-        GhostButton { height: 30px; text: @tr("İptal"); tint: Theme.danger-soft; clicked => { root.cancel-job(); } }
-    }
+    if root.job-active: JobStrip { text: root.job-text; pct: root.job-pct; cancel => { root.cancel-job(); } }
     if root.verify-msg != "": Text { text: root.verify-msg; color: root.verify-ok ? Theme.ok : Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
     if root.modpack-version != "": Text { text: @tr("Modpack sürümü: {}", root.modpack-version); color: Theme.muted; font-size: 12px; }
 }

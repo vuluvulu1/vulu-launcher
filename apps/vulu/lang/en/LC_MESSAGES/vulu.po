@@ -651,3 +651,9 @@ msgstr "Connects to vuluvulu.com.tr for sign-in, packs and updates."
 
 msgid "Gizlilik politikası"
 msgstr "Privacy policy"
+
+msgid "Kurulum tamamlanamadı"
+msgstr "Installation failed"
+
+msgid "Kurulumu iptal et"
+msgstr "Cancel installation"

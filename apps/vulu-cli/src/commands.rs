@@ -197,7 +197,7 @@ pub async fn pack_install(ctx: &Ctx, key: &str, update: bool) -> Result<()> {
             c.cancel();
         }
     });
-    let log = |s: &str| eprintln!("{s}");
+    let log = |s: &str, _: Option<u8>| eprintln!("{s}");
     let job = Job { cancel: &cancel, log: &log };
     let store = ctx.store();
     let meta = if update {

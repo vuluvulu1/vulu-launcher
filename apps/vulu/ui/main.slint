@@ -64,9 +64,19 @@ export component MainWindow inherits Window {
     in property <bool> celebrate;
     // paket ekle
     in property <[PackRow]> packs;
+    // yeni paket kurulumu (öteki işlerle aynı anda sürebilir)
+    in property <bool> install-active;
+    in property <string> install-pack;
+    in property <string> install-title;
+    in property <string> install-text;
+    in property <int> install-pct: -1;
+    in property <string> install-error;
+    in property <string> packs-error;
+    callback cancel-install();
+    callback dismiss-install-error();
     in property <bool> job-active;
-    in property <string> job-pack;
     in property <string> job-text;
+    in property <int> job-pct: -1;
     in property <string> job-error;
     // seçili instance
     in property <CfView> cf;
@@ -120,6 +130,7 @@ export component MainWindow inherits Window {
     in property <bool> bk-enabled;
     in property <bool> bk-busy;
     in property <string> bk-job-text;
+    in property <int> bk-job-pct: -1;
     in property <int> bk-confirm-kind;
     in property <string> bk-confirm-file;
     in property <string> bk-msg;
@@ -249,7 +260,6 @@ export component MainWindow inherits Window {
     callback register();
     callback play();
     callback select(int);
-    callback pack-hover(int);
     callback open-modal(int);
     callback close-modal();
     /// Katman değişti (Rust durumu eşitler).
@@ -326,9 +336,12 @@ export component MainWindow inherits Window {
         instances: root.instances; selected <=> root.selected; account: root.account; online: root.online;
         has-unseen: root.has-unseen; play-kind: root.play-kind; play-text: root.play-text; play-status: root.play-status;
         play-progress: root.play-progress;
+        install-active: root.install-active; install-title: root.install-title; install-text: root.install-text;
+        install-pct: root.install-pct; install-error: root.install-error;
+        cancel-install => { root.cancel-install(); }
+        dismiss-install-error => { root.dismiss-install-error(); }
         play => { root.play(); }
         select(i) => { root.select(i); }
-        pack-hover(i) => { root.pack-hover(i); }
         open-modal(m) => { root.open-modal(m); }
         radio-now: root.radio-now; radio-playing: root.radio-playing; volume: root.radio-level; dm-unread: root.dm-unread;
         radio-toggle => { root.radio-toggle(); }
@@ -386,7 +399,9 @@ export component MainWindow inherits Window {
         visible: root.celebrate;
     }
 
+    // Tıklamayla odak almaz: bütün ekranı kapladığı için odağı yokken ilk tıklamayı yutardı.
     keys := FocusScope {
+        focus-on-click: false;
         // yalnız katman açıkken Esc'i yakalar
         key-pressed(e) => {
             if (root.modal != 0 && e.text == Key.Escape) {
@@ -399,7 +414,7 @@ export component MainWindow inherits Window {
 
     Modal { open: root.modal == 1; title: @tr("Paket ekle"); card-width: 760px; card-height: 500px; close => { root.close-modal(); }
         AddPackBody {
-            packs: root.packs; job-active: root.job-active; job-pack: root.job-pack; job-text: root.job-text; job-error: root.job-error;
+            packs: root.packs; job-active: root.install-active; job-pack: root.install-pack; job-text: root.install-text; job-pct: root.install-pct; job-error: root.install-error; packs-error: root.packs-error;
             cf: root.cf;
             create: root.create; create-name <=> root.create-name;
             create-open => { root.create-open(); }
@@ -418,7 +433,7 @@ export component MainWindow inherits Window {
             cf-install => { root.cf-install(); }
             cf-import-zip => { root.cf-import-zip(); }
             install(id) => { root.install(id); }
-            cancel-job => { root.cancel-job(); }
+            cancel-job => { root.cancel-install(); }
         } }
     // paket paneli: içerik (11), yedekler (9), doğrula (2) ve modpack sürümü (10) aynı panelin sekmeleri
     PackPanel {
@@ -437,14 +452,14 @@ export component MainWindow inherits Window {
         delete => { root.delete-instance(); }
         if root.modal == 2: VerifyBody {
             busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
-            job-active: root.job-active; job-text: root.job-text; verify-msg: root.verify-msg; verify-ok: root.verify-ok;
+            job-active: root.job-active; job-text: root.job-text; job-pct: root.job-pct; verify-msg: root.verify-msg; verify-ok: root.verify-ok;
             modpack-version: root.inst-cf ? root.inst-modpack-version : "";
             verify => { root.verify-instance(); }
             cancel-job => { root.cancel-job(); }
         }
         if root.modal == 11: ContentBody {
             vertical-stretch: 1;
-            v: root.content; cf: root.content-cf; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
+            v: root.content; cf: root.content-cf; job-active: root.job-active; job-text: root.job-text; job-pct: root.job-pct; job-error: root.job-error;
             tab(i) => { root.content-tab(i); }
             toggle(i) => { root.content-toggle(i); }
             remove(i) => { root.content-remove(i); }
@@ -465,7 +480,7 @@ export component MainWindow inherits Window {
         if root.modal == 9: BackupsBody {
             vertical-stretch: 1;
             worlds: root.worlds; selected: root.world-sel; backups: root.backup-rows; enabled: root.bk-enabled;
-            busy: root.bk-busy; job-text: root.bk-job-text; confirm-kind: root.bk-confirm-kind; confirm-file: root.bk-confirm-file;
+            busy: root.bk-busy; job-text: root.bk-job-text; job-pct: root.bk-job-pct; confirm-kind: root.bk-confirm-kind; confirm-file: root.bk-confirm-file;
             msg: root.bk-msg; msg-ok: root.bk-msg-ok;
             select-world(i) => { root.select-world(i); }
             backup-world(w) => { root.backup-world(w); }
@@ -477,7 +492,7 @@ export component MainWindow inherits Window {
         }
         if root.modal == 10: CfVersionsBody {
             vertical-stretch: 1;
-            v: root.cf-ver; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
+            v: root.cf-ver; job-active: root.job-active; job-text: root.job-text; job-pct: root.job-pct; job-error: root.job-error;
             choose(i) => { root.cf-switch(i); }
             cancel-job => { root.cancel-job(); }
         }

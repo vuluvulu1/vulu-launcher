@@ -259,6 +259,7 @@ export component SlimSlider inherits Rectangle {
     accessible-value-minimum: 0;
     accessible-value-maximum: 100;
     accessible-value-step: 5;
+    accessible-action-set-value(v) => { root.changed(clamp(v.to-float(), 0, 100)); }
     accessible-action-increment => { root.changed(min(100, root.value + 5)); }
     accessible-action-decrement => { root.changed(max(0, root.value - 5)); }
     Rectangle {
@@ -287,8 +288,9 @@ export component SlimSlider inherits Rectangle {
             }
         }
     }
-    // klavye: sol/sağ ok 5'er, Home/End uçlara
+    // klavye: sol/sağ ok 5'er, Home/End uçlara. Tıklamayı kendine almaz: üstte durduğu için kaydırıcı hiç basılmazdı.
     keys := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.changed(max(0, root.value - 5)); return accept; }
             if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.changed(min(100, root.value + 5)); return accept; }
@@ -376,4 +378,38 @@ export component Thumb inherits Rectangle {
         accessible-role: none;
     }
     if !root.has-image && root.letter == "": Icon { name: root.glyph; tint: Theme.muted; size: root.size * 0.5; }
+}
+
+/// İlerleme çizgisi: oranı biliniyorsa dolar, bilinmiyorsa (`pct` < 0) kayan parça.
+export component Bar inherits Rectangle {
+    in property <int> pct: -1;
+    height: 4px; border-radius: 2px; clip: true; background: Theme.rule;
+    accessible-role: progress-indicator;
+    accessible-value: root.pct >= 0 ? root.pct : "";
+    if root.pct >= 0: Rectangle {
+        x: 0; width: parent.width * min(root.pct, 100) / 100; background: Theme.accent;
+        animate width { duration: 200ms; }
+    }
+    if root.pct < 0: Rectangle {
+        x: (parent.width + self.width) * Math.mod(animation-tick() / 1600ms, 1) - self.width;
+        width: parent.width * 0.35; background: Theme.accent;
+    }
+}
+
+/// Süren iş: ne yapıldığı, yüzdesi, çubuğu ve iptal.
+export component JobStrip inherits HorizontalLayout {
+    in property <string> text;
+    in property <int> pct: -1;
+    callback cancel();
+    spacing: 12px; height: 34px;
+    VerticalLayout {
+        alignment: center; spacing: 6px; horizontal-stretch: 1;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: root.text; color: Theme.ink-soft; font-size: 12px; overflow: elide; horizontal-stretch: 1; min-width: 0; }
+            if root.pct >= 0: Text { text: "%" + root.pct; color: Theme.ink; font-size: 12px; font-weight: 600; horizontal-stretch: 0; }
+        }
+        Bar { pct: root.pct; }
+    }
+    GhostButton { y: 2px; height: 30px; text: @tr("İptal"); tint: Theme.danger-soft; clicked => { root.cancel(); } }
 }

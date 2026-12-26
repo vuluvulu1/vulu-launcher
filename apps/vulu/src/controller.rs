@@ -45,6 +45,7 @@ pub enum Cmd {
     InstallMissing { folder: String, ids: Vec<String> },
     InstallPack(String),
     CancelJob,
+    CancelInstall,
     /// Seçim değişti (ui-state.json'a yazılır).
     Select(String),
     LoadPacks,
@@ -349,7 +350,10 @@ struct Worker {
     sink: Sink,
     user: Mutex<Option<String>>,
     online: Mutex<bool>,
+    /// Kurulu instance'lardaki işler (içerik, yedek, doğrulama, sürüm): aynı anda bir tane.
     job: Mutex<Option<CancellationToken>>,
+    /// Yeni paket kurulumu: ayrı klasöre yazdığı için `job` ile aynı anda sürebilir.
+    install_job: Mutex<Option<CancellationToken>>,
     /// Oyunu hazırlanan ya da açık olan instance klasörleri (o sırada dünya yedeklenmez/geri yüklenmez).
     playing: Mutex<Vec<String>>,
     /// Yedekleme/geri yükleme işi sürüyor (OYNA başlamaz). `playing` kilidi altında okunur/yazılır.
@@ -451,7 +455,7 @@ async fn dispatch(w: &Arc<Worker>, cmd: Cmd) {
     {
         let w = w.clone();
         // açık sohbet hemen bildirilir: ardından gelen yükleme okundu işaretini buna göre koyar
-        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::DmFocus(_)) {
+        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::DmFocus(_)) {
             w.handle(cmd).await;
         } else {
             tokio::spawn(async move { w.handle(cmd).await });
@@ -479,6 +483,7 @@ impl Worker {
             user: Mutex::new(None),
             online: Mutex::new(true),
             job: Mutex::new(None),
+            install_job: Mutex::new(None),
             playing: Mutex::new(Vec::new()),
             backup_busy: std::sync::atomic::AtomicBool::new(false),
             channel_gen: std::sync::atomic::AtomicU64::new(0),
@@ -528,8 +533,10 @@ impl Worker {
         if let Some(p) = self.radio.get() {
             p.shutdown();
         }
-        if let Some(t) = self.job.lock().unwrap().as_ref() {
-            t.cancel();
+        for slot in [&self.job, &self.install_job] {
+            if let Some(t) = slot.lock().unwrap().as_ref() {
+                t.cancel();
+            }
         }
         // önce bildirim kapanır, sonra (yoldaki bildirim bitince) listeden düşülür
         self.closing.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -537,7 +544,8 @@ impl Worker {
             self.drop_presence().await;
         }
         let until = std::time::Instant::now() + limit;
-        while self.job.lock().unwrap().is_some() && std::time::Instant::now() < until {
+        let busy = || self.job.lock().unwrap().is_some() || self.install_job.lock().unwrap().is_some();
+        while busy() && std::time::Instant::now() < until {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     }
@@ -701,7 +709,7 @@ impl Worker {
                 }
                 let src = match &station.url {
                     Some(u) => Ok(vulu_radio::player::Source::Url(u.clone())),
-                    None => self.radio_songs.file(&self.net, &station.id, &station.content_type).await.map(vulu_radio::player::Source::File),
+                    None => self.radio_songs.open(&self.net, &station.id, &station.content_type).await,
                 };
                 // indirme sürerken durdurulduysa ya da başka istasyon seçildiyse çalınmaz
                 if self.radio_run.load(std::sync::atomic::Ordering::SeqCst) != run {
@@ -749,6 +757,11 @@ impl Worker {
             Cmd::InstallPack(id) => self.install(id).await,
             Cmd::CancelJob => {
                 if let Some(t) = self.job.lock().unwrap().as_ref() {
+                    t.cancel();
+                }
+            }
+            Cmd::CancelInstall => {
+                if let Some(t) = self.install_job.lock().unwrap().as_ref() {
                     t.cancel();
                 }
             }
@@ -1190,7 +1203,7 @@ impl Worker {
                 self.send(Update::Packs(rows));
                 self.icons(reqs);
             }
-            Err(e) => self.send(Update::Job(JobUpdate::Failed(format!("{}: {e}", t(Msg::PacksFailed))))),
+            Err(e) => self.send(Update::PacksFailed(format!("{}: {e}", t(Msg::PacksFailed)))),
         }
     }
 
@@ -1271,12 +1284,12 @@ impl Worker {
         self.send(Update::CfVersions { folder, result });
     }
 
-    /// Tek iş yuvası: boşsa alır; doluysa arayüzdeki iş kapatılır.
-    fn cf_take_job(&self) -> Option<CancellationToken> {
-        let mut job = self.job.lock().unwrap();
+    /// Kurulum yuvası: boşsa alır (aynı anda tek kurulum).
+    fn take_install_job(&self) -> Option<CancellationToken> {
+        let mut job = self.install_job.lock().unwrap();
         if job.is_some() {
             drop(job);
-            self.send(Update::Job(JobUpdate::Refused(t(Msg::BackupBusy).into())));
+            self.send(Update::Install(JobUpdate::Refused(t(Msg::BackupBusy).into())));
             return None;
         }
         let c = CancellationToken::new();
@@ -1284,41 +1297,52 @@ impl Worker {
         Some(c)
     }
 
-    fn cf_log(&self) -> Box<dyn Fn(&str) + Send + Sync> {
+    /// İşin ilerlemesini arayüze yollayan günlük (`wrap`: `Update::Job` ya da `Update::Install`).
+    fn job_log(&self, wrap: fn(JobUpdate) -> Update) -> Box<dyn Fn(&str, Option<u8>) + Send + Sync> {
         let sink = self.sink.clone();
-        Box::new(move |s| sink(Update::Job(JobUpdate::Progress { text: s.to_string() })))
+        Box::new(move |s, pct| sink(wrap(JobUpdate::Progress { text: s.to_string(), pct })))
     }
 
     /// İşi bitirir: iş yuvası bırakılır, liste yenilenir, sonuç bildirilir.
-    async fn cf_finish(&self, r: vulu_core::Result<String>, cancel: &CancellationToken) {
-        *self.job.lock().unwrap() = None;
-        match r {
+    async fn finish_job(
+        &self,
+        slot: &Mutex<Option<CancellationToken>>,
+        wrap: fn(JobUpdate) -> Update,
+        r: vulu_core::Result<String>,
+        cancel: &CancellationToken,
+    ) {
+        *slot.lock().unwrap() = None;
+        self.send(wrap(match r {
             Ok(folder) => {
                 self.refresh_instances().await;
-                self.send(Update::Job(JobUpdate::Done { folder }));
+                JobUpdate::Done { folder }
             }
-            Err(_) if cancel.is_cancelled() => self.send(Update::Job(JobUpdate::Cancelled)),
-            Err(e) => self.send(Update::Job(JobUpdate::Failed(Self::cf_error(&e)))),
-        }
+            Err(_) if cancel.is_cancelled() => JobUpdate::Cancelled,
+            Err(e) => JobUpdate::Failed(Self::cf_error(&e)),
+        }));
+    }
+
+    async fn finish_install(&self, r: vulu_core::Result<vulu_core::instances::InstanceMeta>, cancel: &CancellationToken) {
+        self.finish_job(&self.install_job, Update::Install, r.map(|m| m.folder), cancel).await;
     }
 
     async fn cf_install(&self, id: u32, file: Option<u32>) {
-        let Some(cancel) = self.cf_take_job() else { return };
-        let log = self.cf_log();
+        let Some(cancel) = self.take_install_job() else { return };
+        let log = self.job_log(Update::Install);
         let r = cf_modpack::install_modpack(&self.net, &self.store(), id, file, &Job { cancel: &cancel, log: &*log }).await;
-        self.cf_finish(r.map(|m| m.folder), &cancel).await;
+        self.finish_install(r, &cancel).await;
     }
 
     async fn cf_import_zip(&self) {
         let Some(path) = pick_file(t(Msg::PickModpack), "zip", &["zip"]).await else {
             // seçici kapatıldı: arayüzün açtığı iş kapanır
-            self.send(Update::Job(JobUpdate::Cancelled));
+            self.send(Update::Install(JobUpdate::Cancelled));
             return;
         };
-        let Some(cancel) = self.cf_take_job() else { return };
-        let log = self.cf_log();
+        let Some(cancel) = self.take_install_job() else { return };
+        let log = self.job_log(Update::Install);
         let r = cf_modpack::import_zip(&self.net, &self.store(), &path, &Job { cancel: &cancel, log: &*log }).await;
-        self.cf_finish(r.map(|m| m.folder), &cancel).await;
+        self.finish_install(r, &cancel).await;
     }
 
     /// Bir instance'ta uzun iş başlatır: oyun o instance'ta açıksa `game_msg` ile `Failed`, başka iş sürüyorsa `Refused`.
@@ -1357,10 +1381,10 @@ impl Worker {
 
     async fn cf_switch(&self, folder: String, file: u32) {
         let Some(cancel) = self.take_instance_job(&folder, Msg::CfGameRunning) else { return };
-        let log = self.cf_log();
+        let log = self.job_log(Update::Job);
         let r = cf_modpack::switch_version(&self.net, &self.store(), &self.paths, &folder, file, &Job { cancel: &cancel, log: &*log }).await;
         self.backup_busy.store(false, std::sync::atomic::Ordering::SeqCst);
-        self.cf_finish(r.map(|m| m.folder), &cancel).await;
+        self.finish_job(&self.job, Update::Job, r.map(|m| m.folder), &cancel).await;
     }
 
     // --- Kendi instance'ım ve içerik ---
@@ -1493,7 +1517,7 @@ impl Worker {
 
     async fn cf_install_content(&self, folder: String, id: u32, file: Option<u32>) {
         let Some(cancel) = self.take_instance_job(&folder, Msg::ContentGameRunning) else { return };
-        let log = self.cf_log();
+        let log = self.job_log(Update::Job);
         let r = content::install_cf(&self.net, &self.store(), &folder, id, file, &Job { cancel: &cancel, log: &*log }).await;
         self.end_content_job();
         match r {
@@ -1520,7 +1544,7 @@ impl Worker {
                 return;
             }
         };
-        let log = self.cf_log();
+        let log = self.job_log(Update::Job);
         let r = content::verify(&self.net, &self.store(), &folder, &Job { cancel: &cancel, log: &*log }).await;
         self.end_content_job();
         self.refresh_instances().await;
@@ -1539,7 +1563,7 @@ impl Worker {
     /// Güncellemeleri sırayla uygular; biri başarısız olursa diğerlerine devam edilir, hatalar özetlenir.
     async fn update_mods(&self, folder: String, items: Vec<(u32, u32)>) {
         let Some(cancel) = self.take_instance_job(&folder, Msg::ContentGameRunning) else { return };
-        let log = self.cf_log();
+        let log = self.job_log(Update::Job);
         let (mut done, mut names, mut errors) = (Vec::<u32>::new(), Vec::<String>::new(), Vec::<String>::new());
         let mut manual_count = 0usize;
         for (project, file) in items {
@@ -1667,11 +1691,11 @@ impl Worker {
     /// İlerleme bildirimi: yüzde değiştikçe iş şeridi metni güncellenir.
     fn backup_progress(&self, label: String) -> impl Fn(u64, u64) + Send + 'static {
         let sink = self.sink.clone();
-        let last = std::sync::atomic::AtomicU32::new(u32::MAX);
+        let last = std::sync::atomic::AtomicU8::new(u8::MAX);
         move |done, total| {
-            let pct = (done.saturating_mul(100) / total.max(1)).min(100) as u32;
+            let pct = (done.saturating_mul(100) / total.max(1)).min(100) as u8;
             if last.swap(pct, std::sync::atomic::Ordering::Relaxed) != pct {
-                sink(Update::Job(JobUpdate::Progress { text: format!("{label} %{pct}") }));
+                sink(Update::Job(JobUpdate::Progress { text: label.clone(), pct: Some(pct) }));
             }
         }
     }
@@ -1683,7 +1707,7 @@ impl Worker {
         };
         let Some(cancel) = self.begin_backup_job(folder) else { return };
         let world_dir = self.store().path_of(folder).join("saves").join(world);
-        self.send(Update::Job(JobUpdate::Progress { text: t(Msg::BackingUp).replace("{}", world) }));
+        self.send(Update::Job(JobUpdate::Progress { text: t(Msg::BackingUp).replace("{}", world), pct: None }));
         let progress = self.backup_progress(t(Msg::BackingUp).replace("{}", world));
         let c = cancel.clone();
         let r = tokio::task::spawn_blocking(move || backups::backup(&world_dir, &bd, backups::Kind::Manual, &c, &progress)).await;
@@ -1704,7 +1728,7 @@ impl Worker {
         };
         let Some(cancel) = self.begin_backup_job(folder) else { return };
         let world_dir = self.store().path_of(folder).join("saves").join(world);
-        self.send(Update::Job(JobUpdate::Progress { text: t(Msg::Restoring).replace("{}", world) }));
+        self.send(Update::Job(JobUpdate::Progress { text: t(Msg::Restoring).replace("{}", world), pct: None }));
         let progress = self.backup_progress(t(Msg::Restoring).replace("{}", world));
         let c = cancel.clone();
         let r = tokio::task::spawn_blocking(move || backups::restore(&zip, &world_dir, &bd, &c, &progress)).await;
@@ -1743,7 +1767,11 @@ impl Worker {
             Err(e) => return Err(format!("{}: {e}", t(Msg::BackupFailedUpdate))),
         }
         let ev = events.clone();
-        let log: Box<dyn Fn(&str) + Send + Sync> = Box::new(move |s| ev(Event::Log(s.to_string())));
+        ev(Event::Stage(vulu_play::Stage::Pack));
+        let log: Box<dyn Fn(&str, Option<u8>) + Send + Sync> = Box::new(move |s, pct| match pct {
+            Some(p) => ev(Event::Progress { done: p.into(), total: 100 }),
+            None => ev(Event::Log(s.to_string())),
+        });
         let key = store.try_load(folder).and_then(|m| m.shared_pack_id).unwrap_or_default();
         pack_apply::update(&self.net, &store, &key, &Job { cancel: &cancel, log: &*log })
             .await
@@ -2081,7 +2109,7 @@ impl Worker {
             let found = vulu_core::modscan::resolve_cf(&self.net, &meta.mc_version, &meta.loader, &ids).await?;
             not_found.extend(ids.iter().filter(|i| !found.iter().any(|(f, _)| f == *i)).cloned());
             for (_, project) in found {
-                let log: Box<dyn Fn(&str) + Send + Sync> = Box::new(|_| {});
+                let log: Box<dyn Fn(&str, Option<u8>) + Send + Sync> = Box::new(|_, _| {});
                 let (done, _) = content::install_cf(&self.net, &store, folder, project.id, None, &Job { cancel, log: &*log }).await?;
                 installed.extend(done);
             }
@@ -2098,21 +2126,13 @@ impl Worker {
     }
 
     async fn install(&self, id: String) {
-        let cancel = CancellationToken::new();
-        *self.job.lock().unwrap() = Some(cancel.clone());
-        let sink = self.sink.clone();
-        let log: Box<dyn Fn(&str) + Send + Sync> = Box::new(move |s| sink(Update::Job(JobUpdate::Progress { text: s.to_string() })));
-        let store = InstanceStore::new(&self.paths.instances());
-        let r = pack_apply::install(&self.net, &store, &id, &Job { cancel: &cancel, log: &*log }).await;
-        *self.job.lock().unwrap() = None;
-        match r {
-            Ok(meta) => {
-                self.refresh_instances().await;
-                self.send(Update::Job(JobUpdate::Done { folder: meta.folder }));
-                self.load_packs().await;
-            }
-            Err(_) if cancel.is_cancelled() => self.send(Update::Job(JobUpdate::Cancelled)),
-            Err(e) => self.send(Update::Job(JobUpdate::Failed(e.to_string()))),
+        let Some(cancel) = self.take_install_job() else { return };
+        let log = self.job_log(Update::Install);
+        let r = pack_apply::install(&self.net, &self.store(), &id, &Job { cancel: &cancel, log: &*log }).await;
+        let ok = r.is_ok();
+        self.finish_install(r, &cancel).await;
+        if ok {
+            self.load_packs().await;
         }
     }
 }
@@ -2573,10 +2593,13 @@ mod tests {
         let w2 = w.clone();
         let job = tokio::spawn(async move { w2.handle(Cmd::InstallPack("p1".into())).await });
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-        w.clone().handle(Cmd::CancelJob).await;
+        // kurulum sürerken başka instance'ta iş başlayabilir
+        assert!(w.begin_backup_job("inst").is_some());
+        w.clone().handle(Cmd::CancelInstall).await;
         job.await.unwrap();
         let ups = got.lock().unwrap();
-        assert!(ups.iter().any(|u| matches!(u, Update::Job(JobUpdate::Cancelled))), "{ups:?}");
+        assert!(ups.iter().any(|u| matches!(u, Update::Install(JobUpdate::Cancelled))), "{ups:?}");
+        assert!(w.job.lock().unwrap().is_some(), "öteki iş sürer");
         assert!(InstanceStore::new(&dir.path().join("instances")).list().is_empty(), "yarım instance silinmeli");
     }
 
@@ -2587,7 +2610,7 @@ mod tests {
         let (w, got) = worker(port, dir.path());
         w.clone().handle(Cmd::InstallPack("p1".into())).await;
         let ups = got.lock().unwrap();
-        assert!(ups.iter().any(|u| matches!(u, Update::Job(JobUpdate::Done { folder }) if !folder.is_empty())), "{ups:?}");
+        assert!(ups.iter().any(|u| matches!(u, Update::Install(JobUpdate::Done { folder }) if !folder.is_empty())), "{ups:?}");
         assert!(ups.iter().any(|u| matches!(u, Update::Packs(p) if p.len() == 1 && p[0].installed)), "{ups:?}");
     }
 
@@ -2911,7 +2934,7 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         w.shutdown(std::time::Duration::from_secs(5)).await;
         assert!(InstanceStore::new(&dir.path().join("instances")).list().is_empty(), "yarım instance silinmeli");
-        assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::Job(JobUpdate::Cancelled))));
+        assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::Install(JobUpdate::Cancelled))));
         job.await.unwrap();
     }
 
@@ -3054,6 +3077,7 @@ mod tests {
         assert!(w.job.lock().unwrap().is_none() && !w.backup_busy.load(std::sync::atomic::Ordering::SeqCst));
         w.playing.lock().unwrap().clear();
         *w.job.lock().unwrap() = Some(CancellationToken::new());
+        *w.install_job.lock().unwrap() = Some(CancellationToken::new());
         w.clone().handle(Cmd::CfSwitch { folder: "Paket".into(), file: 1 }).await;
         w.clone().handle(Cmd::CfInstall { id: 1, file: None }).await;
         assert!(w.job.lock().unwrap().is_some(), "çalışan işin yuvası bozulmaz");
@@ -3067,8 +3091,9 @@ mod tests {
             })
             .collect();
         assert_eq!(fails, [t(Msg::CfGameRunning)], "meşgulken Failed gönderilmez (çalışan işin şeridi silinirdi)");
-        let refused = got.lock().unwrap().iter().filter(|u| matches!(u, Update::Job(JobUpdate::Refused(m)) if *m == t(Msg::BackupBusy))).count();
-        assert_eq!(refused, 2);
+        let got = got.lock().unwrap();
+        assert!(got.iter().any(|u| matches!(u, Update::Job(JobUpdate::Refused(m)) if *m == t(Msg::BackupBusy))));
+        assert!(got.iter().any(|u| matches!(u, Update::Install(JobUpdate::Refused(m)) if *m == t(Msg::BackupBusy))), "ikinci kurulum");
     }
 
     // --- F5c: kendi instance ve içerik ---

@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, RowCard, Icon } from "widgets.slint";
+import { JobStrip, PrimaryButton, GhostButton, RowCard, Icon } from "widgets.slint";
 
 export struct WorldRow {
     name: string,
@@ -26,6 +26,7 @@ export component BackupsBody inherits VerticalLayout {
     in property <bool> enabled;
     in property <bool> busy;
     in property <string> job-text;
+    in property <int> job-pct: -1;
     /// 0 yok, 1 geri yükle, 2 sil onayı bekliyor
     in property <int> confirm-kind;
     in property <string> confirm-file;
@@ -128,11 +129,7 @@ export component BackupsBody inherits VerticalLayout {
             }
         }
     }
-    if root.busy: HorizontalLayout {
-        height: 30px; spacing: 8px;
-        Text { text: root.job-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-        GhostButton { width: 80px; height: 30px; text: @tr("İptal"); tint: Theme.danger-soft; clicked => { root.cancel-job(); } }
-    }
+    if root.busy: JobStrip { text: root.job-text; pct: root.job-pct; cancel => { root.cancel-job(); } }
     if root.msg != "" && !root.busy: Text {
         text: root.msg; color: root.msg-ok ? Theme.ok : Theme.danger-soft; font-size: 12px; wrap: word-wrap;
     }

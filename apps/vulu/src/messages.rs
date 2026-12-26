@@ -35,6 +35,7 @@ pub fn lang() -> Lang {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Msg {
     Play,
+    StagePack,
     StageJava,
     StageLoader,
     StageFiles,
@@ -153,6 +154,7 @@ pub enum Msg {
     PresenceOnline,
     PresenceOffline,
     CommunityOffline,
+    ServersOffline,
     FriendRequests,
     ServerDown,
     JoinNeedPack,
@@ -195,6 +197,7 @@ pub enum Msg {
 #[cfg(test)]
 pub const ALL: &[Msg] = &[
     Msg::Play,
+    Msg::StagePack,
     Msg::StageJava,
     Msg::StageLoader,
     Msg::StageFiles,
@@ -307,6 +310,7 @@ pub const ALL: &[Msg] = &[
     Msg::PresenceOnline,
     Msg::PresenceOffline,
     Msg::CommunityOffline,
+    Msg::ServersOffline,
     Msg::FriendRequests,
     Msg::ServerDown,
     Msg::JoinNeedPack,
@@ -349,6 +353,7 @@ pub const ALL: &[Msg] = &[
 pub fn text(key: Msg, lang: Lang) -> &'static str {
     let (tr, en) = match key {
         Msg::Play => ("OYNA", "PLAY"),
+        Msg::StagePack => ("Paket güncelleniyor", "Updating the pack"),
         Msg::StageJava => ("Java hazırlanıyor", "Preparing Java"),
         Msg::StageLoader => ("Mod yükleyici hazırlanıyor", "Preparing mod loader"),
         Msg::StageFiles => ("Dosyalar denetleniyor", "Checking files"),
@@ -525,6 +530,7 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         Msg::PresenceOnline => ("Çevrimiçi", "Online"),
         Msg::PresenceOffline => ("Çevrimdışı", "Offline"),
         Msg::CommunityOffline => ("Çevrimdışıyken topluluk görünmez.", "Community is unavailable offline."),
+        Msg::ServersOffline => ("Çevrimdışısın. Sunucular internete bağlanınca görünür.", "You are offline. Servers appear once you reconnect."),
         Msg::FriendRequests => ("{} arkadaşlık isteği bekliyor (sitede yönet)", "{} friend request(s) waiting (manage on the site)"),
         Msg::ServerDown => ("Kapalı", "Offline"),
         Msg::JoinNeedPack => ("Bu sunucunun paketi kurulu değil; önce Paket ekle'den kur.", "This server's pack isn't installed; install it from Add pack first."),

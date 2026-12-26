@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip, RowCard, Icon, Thumb } from "widgets.slint";
+import { JobStrip, PrimaryButton, GhostButton, Chip, RowCard, Icon, Thumb } from "widgets.slint";
 import { CfBody, CfView } from "curseforge.slint";
 
 export struct ContentRowView {
@@ -40,6 +40,7 @@ export component ContentBody inherits VerticalLayout {
     in property <CfView> cf;
     in property <bool> job-active;
     in property <string> job-text;
+    in property <int> job-pct: -1;
     in property <string> job-error;
     callback tab(int);
     callback toggle(int);
@@ -87,7 +88,7 @@ export component ContentBody inherits VerticalLayout {
     if root.v.cf-open: CfBody {
         vertical-stretch: 1;
         content-mode: true;
-        v: root.cf; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
+        v: root.cf; job-active: root.job-active; job-text: root.job-text; job-pct: root.job-pct; job-error: root.job-error;
         search(q, m) => { root.cf-search(q); }
         set-sort(i) => { root.cf-set-sort(i); }
         page(d) => { root.cf-page(d); }
@@ -137,10 +138,6 @@ export component ContentBody inherits VerticalLayout {
     if !root.v.cf-open && root.v.msg != "": Text {
         text: root.v.msg; color: root.v.msg-ok ? Theme.ok : Theme.danger-soft; font-size: 12px; wrap: word-wrap;
     }
-    if !root.v.cf-open && root.job-active: HorizontalLayout {
-        spacing: 8px; height: 30px;
-        Text { text: root.job-text; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; }
-        GhostButton { text: @tr("İptal"); tint: Theme.danger-soft; clicked => { root.cancel-job(); } }
-    }
+    if !root.v.cf-open && root.job-active: JobStrip { text: root.job-text; pct: root.job-pct; cancel => { root.cancel-job(); } }
     if !root.v.cf-open && !root.job-active && root.job-error != "": Text { text: root.job-error; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
 }
