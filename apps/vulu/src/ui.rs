@@ -823,6 +823,33 @@ mod tests {
     }
 
     #[test]
+    fn packs_are_reordered_by_dragging_and_selected_by_clicking() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let ui = window();
+        ui.set_screen(2);
+        let rows: Vec<InstanceRow> = ["a", "b", "c"].iter().map(|n| InstanceRow { name: (*n).into(), ..Default::default() }).collect();
+        ui.set_instances(slint::ModelRc::new(slint::VecModel::from(rows)));
+        let got = Rc::new(RefCell::new(Vec::<String>::new()));
+        let (g1, g2) = (got.clone(), got.clone());
+        ui.on_select(move |i| g1.borrow_mut().push(format!("select {i}")));
+        ui.on_reorder(move |a, b| g2.borrow_mut().push(format!("{a} -> {b}")));
+        let first = el(&ui, "a").absolute_position();
+        let at = |row: f32| slint::LogicalPosition::new(first.x + 40.0, first.y + 26.0 + row * 54.0);
+        let drag = |steps: &[f32]| {
+            ui.window().dispatch_event(WindowEvent::PointerMoved { position: at(steps[0]) });
+            ui.window().dispatch_event(WindowEvent::PointerPressed { position: at(steps[0]), button: PointerEventButton::Left });
+            steps[1..].iter().for_each(|s| ui.window().dispatch_event(WindowEvent::PointerMoved { position: at(*s) }));
+            ui.window().dispatch_event(WindowEvent::PointerReleased { position: at(steps[steps.len() - 1]), button: PointerEventButton::Left });
+        };
+        drag(&[1.0]);
+        drag(&[1.0, 1.05]);
+        drag(&[0.0, 0.7, 1.4, 1.9]);
+        drag(&[2.0, 1.0, -3.0]);
+        drag(&[0.0, 9.0]);
+        assert_eq!(*got.borrow(), ["select 1", "select 1", "0 -> 2", "2 -> 0", "0 -> 2"]);
+    }
+
+    #[test]
     fn servers_layer_selects_and_joins() {
         use crate::{ServerRow, ServersView};
         let ui = window();

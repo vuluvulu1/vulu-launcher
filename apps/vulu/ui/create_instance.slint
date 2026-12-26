@@ -67,7 +67,7 @@ export component CreateBody inherits VerticalLayout {
             Flickable {
                 content-height: ml.preferred-height;
                 ml := VerticalLayout {
-                    spacing: 2px;
+                    alignment: start; spacing: 2px;
                     for m[i] in root.v.mc: PickRow { text: m; on: i == root.v.mc-sel; clicked => { root.pick-mc(i); } }
                 }
             }
@@ -78,7 +78,7 @@ export component CreateBody inherits VerticalLayout {
             Flickable {
                 content-height: ll.preferred-height;
                 ll := VerticalLayout {
-                    spacing: 2px;
+                    alignment: start; spacing: 2px;
                     for m[i] in root.v.lv: PickRow { text: m; on: i == root.v.lv-sel; clicked => { root.pick-lv(i); } }
                 }
             }

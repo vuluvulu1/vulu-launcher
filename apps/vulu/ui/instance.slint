@@ -106,7 +106,8 @@ export component PackPanel inherits Rectangle {
                 VerticalLayout {
                     alignment: end; horizontal-stretch: 0; spacing: 4px;
                     if root.ram-warning != "": HorizontalLayout {
-                        alignment: end;
+                        // sağ üstteki kapatma düğmesine yer kalsın
+                        alignment: end; padding-right: 32px;
                         Rectangle {
                             height: 20px; width: rw.preferred-width + 16px; border-radius: 6px; background: #101012d9;
                             rw := Text { text: root.ram-warning; color: Theme.danger-soft; font-size: 11px; vertical-alignment: center; }

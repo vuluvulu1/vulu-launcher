@@ -150,7 +150,7 @@ export component ContentBody inherits VerticalLayout {
         vertical-stretch: 1;
         content-height: list.preferred-height;
         list := VerticalLayout {
-            spacing: 3px;
+            alignment: start; spacing: 3px;
             for r[i] in root.v.rows: RowCard {
                 height: 48px; hoverable: false;
                 opacity: r.enabled ? 1 : 0.6;
