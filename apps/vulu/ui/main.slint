@@ -181,6 +181,8 @@ export component MainWindow inherits Window {
     in property <bool> s-fullscreen;
     in property <string> s-language: "tr";
     in property <bool> s-tray;
+    in property <bool> s-minimize;
+    callback set-minimize(bool);
     in property <bool> s-pack-fx: true;
     in property <bool> s-beta;
     in property <string> s-presence: "full";
@@ -576,7 +578,7 @@ export component MainWindow inherits Window {
     Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 700px; card-height: 590px; close => { root.close-modal(); }
         SettingsBody {
             ram: root.s-ram; ram-warning: root.s-ram-warning; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
-            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; pack-fx: root.s-pack-fx; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord; notify: root.s-notify; can-notify: root.s-can-notify;
+            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; minimize: root.s-minimize; pack-fx: root.s-pack-fx; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord; notify: root.s-notify; can-notify: root.s-can-notify;
             version: root.version; check-text: root.check-text; check-error: root.check-error;
             check-update => { root.check-update(); }
             set-ram(gb) => { root.set-default-ram(gb); }
@@ -586,6 +588,7 @@ export component MainWindow inherits Window {
             set-fullscreen(f) => { root.set-fullscreen(f); }
             set-language(l) => { root.set-language(l); }
             set-tray(t) => { root.set-tray(t); }
+            set-minimize(v) => { root.set-minimize(v); }
             set-pack-fx(v) => { root.set-pack-fx(v); }
             set-beta(b) => { root.set-beta(b); }
             set-presence(p) => { root.set-presence(p); }

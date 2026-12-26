@@ -49,6 +49,8 @@ export component SettingsBody inherits Flickable {
     in property <bool> fullscreen;
     in property <string> language;
     in property <bool> tray;
+    in property <bool> minimize;
+    callback set-minimize(bool);
     in property <bool> pack-fx: true;
     in property <bool> beta;
     /// "full", "online", "hidden"
@@ -98,6 +100,7 @@ export component SettingsBody inherits Flickable {
                 Text { text: "×"; color: Theme.muted; vertical-alignment: center; }
                 h := NumberField { y: 5px; label: @tr("Yükseklik"); text: root.game-height; edited(t) => { root.set-size(w.text, t); } }
             }
+            SwitchRow { label: @tr("Oyun açılınca küçült"); hint: @tr("Oyun kapanınca geri gelir"); on: root.minimize; toggled(v) => { root.set-minimize(v); } }
             SwitchRow { last: true; label: @tr("Oyunu tam ekran aç"); on: root.fullscreen; toggled(v) => { root.set-fullscreen(v); } }
         }
         Section {

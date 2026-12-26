@@ -3096,6 +3096,7 @@ mod tests {
             fullscreen: false,
             language: "en".into(),
             tray: true,
+            minimize: true,
             notify: false,
             beta: false,
             presence: "online".into(),
@@ -3108,6 +3109,7 @@ mod tests {
         assert_eq!(v["uiScale"], 1.25);
         assert_eq!(v["defaultRamGb"], 8);
         assert_eq!(v["javaMode"], "custom");
+        assert_eq!(v["onGameStart"], "minimize");
         assert_eq!(v["customJavaPath"], "/usr/bin/java");
         assert_eq!((v["gameWidth"].as_u64(), v["gameHeight"].as_u64()), (Some(1280), Some(720)));
         assert_eq!(v["language"], "en");

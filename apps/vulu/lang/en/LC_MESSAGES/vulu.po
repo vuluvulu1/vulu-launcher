@@ -819,3 +819,9 @@ msgstr "Select all"
 
 msgid "Hiçbirini seçme"
 msgstr "Select none"
+
+msgid "Oyun açılınca küçült"
+msgstr "Minimise when the game opens"
+
+msgid "Oyun kapanınca geri gelir"
+msgstr "Comes back when the game closes"

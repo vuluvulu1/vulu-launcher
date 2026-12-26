@@ -152,6 +152,25 @@ fn window_shown(ui: &MainWindow) {
     HOME.with(|h| ui::sync_fx(ui, &h.borrow()));
 }
 
+/// Ayarlıysa oyun penceresi açılınca launcher küçülür, oyun kapanınca geri gelir.
+fn minimize_for_game(ui: &MainWindow, e: &vulu_play::Event) {
+    thread_local!(static MINIMIZED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    match e {
+        vulu_play::Event::Started if HOME.with(|h| h.borrow().settings.minimize) => {
+            // tepsideyse ya da kullanıcı zaten küçülttüyse dokunulmaz
+            if ui.window().is_visible() && !ui.window().is_minimized() {
+                ui.window().set_minimized(true);
+                MINIMIZED.set(true);
+            }
+        }
+        vulu_play::Event::Exited(_) if MINIMIZED.take() => {
+            ui.window().set_minimized(false);
+            window_shown(ui);
+        }
+        _ => {}
+    }
+}
+
 /// Bildirime tıklandı: pencere öne gelir, mesajsa o kişiyle sohbet, istekse arkadaşlar açılır.
 fn open_from_note(w: slint::Weak<MainWindow>, tx: Option<tokio::sync::mpsc::UnboundedSender<Cmd>>, n: notify::Note) {
     let _ = w.upgrade_in_event_loop(move |ui| {
@@ -356,6 +375,9 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                     r.set(Some(started.elapsed()));
                 }
             });
+            if let (Update::Play(e), Some(ui)) = (&u, w.upgrade()) {
+                minimize_for_game(&ui, e);
+            }
             HOME.with(|h| {
                 let offered = matches!(&u, Update::UpdateAvailable { .. });
                 h.borrow_mut().apply(u);
@@ -1138,6 +1160,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     {
         let act = act.clone();
         ui.on_set_tray(move |v| act(&|h| h.on_settings(|f| f.tray = v)));
+    }
+    {
+        let act = act.clone();
+        ui.on_set_minimize(move |v| act(&|h| h.on_settings(|f| f.minimize = v)));
     }
     {
         let act = act.clone();

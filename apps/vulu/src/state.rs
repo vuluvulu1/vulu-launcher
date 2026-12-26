@@ -617,6 +617,8 @@ pub struct SettingsForm {
     /// "tr" ya da "en".
     pub language: String,
     pub tray: bool,
+    /// Oyun açılınca küçül (settings.json `onGameStart: "minimize"`).
+    pub minimize: bool,
     /// Beta güncelleme kanalı (settings.json `updateChannel: "beta"`).
     pub beta: bool,
     /// "full", "online" ya da "hidden" (settings.json `presenceMode`).
@@ -646,6 +648,7 @@ impl SettingsForm {
             fullscreen: s.fullscreen,
             language: if s.language.as_deref() == Some("en") { "en".into() } else { "tr".into() },
             tray: s.close_to_tray,
+            minimize: s.on_game_start.as_deref() == Some("minimize"),
             beta: s.update_channel.as_deref() == Some("beta"),
             presence: s.presence_mode().into(),
             discord: s.discord_enabled(),
@@ -664,6 +667,7 @@ impl SettingsForm {
         s.fullscreen = self.fullscreen;
         s.language = Some(self.language.clone());
         s.close_to_tray = self.tray;
+        s.on_game_start = self.minimize.then(|| "minimize".to_string());
         s.update_channel = self.beta.then(|| "beta".to_string());
         s.presence_mode = Some(self.presence.clone());
         s.discord_presence = Some(self.discord);
