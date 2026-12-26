@@ -26,7 +26,7 @@ Karşılaştırılanlar: eski launcher'ın **meşale** teması, Prism, Modrinth 
 
 | Özellik | Öneri |
 | --- | --- |
-| Açılırken "12 sn / genelde 40 sn" | **Ekle.** Küçük iş, bekleyişi anlaşılır yapar |
+| Açılırken "12 sn / genelde 40 sn" | Deneysel dalda |
 | Oynama süresi (paket adının altında) | **Ekle.** Tek satır yazı |
 | Paket güncellemesinde nelerin değiştiği | **Ekle.** Güncelleme sorusunun içinde |
 | Paketleri sürükleyerek sıralama | Sonra; paket sayısı artarsa |
@@ -43,10 +43,9 @@ Karşılaştırılanlar: eski launcher'ın **meşale** teması, Prism, Modrinth 
 
 ## Sıradaki, önerdiğim sıra
 
-1. Açılış süresi ("12 sn / genelde 40 sn")
-2. Paket ayarlarının üst kısmı ve boş sayfalar
-3. Güncellemede nelerin değiştiği
-4. Oynama süresi
+1. Paket ayarlarının üst kısmı ve boş sayfalar
+2. Güncellemede nelerin değiştiği
+3. Oynama süresi
 
 ## Deneysel dal nasıl çalışır
 
@@ -54,6 +53,7 @@ Dal: `deneysel-arayuz`. Her değişiklik tek kayıttır; `git revert <kayıt>` y
 
 - `11aba17` ayarlar ekranı
 - `80799a3` Durdur düğmesi
+- `d651ce1` açılış süresi
 
 ## Kaynaklar
 
