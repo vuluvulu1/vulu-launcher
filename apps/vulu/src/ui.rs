@@ -9,7 +9,7 @@ use vulu_play::Stage;
 use crate::messages::{Msg, t};
 use crate::state::{Home, Modal, PlayButton, Screen};
 use crate::state::CfFileRow as StFile;
-use crate::{CareRow, ChangeRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InstanceRow, MainWindow, ManualRow, PackRow, WorldRow};
+use crate::{CareRow, ChangeRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InstanceRow, MainWindow, ManualRow, PackGameView, PackRow, WorldRow};
 use crate::state::CfState;
 use vulu_core::backups::Kind;
 
@@ -146,6 +146,12 @@ fn kind_text(k: Kind) -> &'static str {
     })
 }
 
+/// Oyuna bu kadar bellek ayırmak bilgisayara fazlaysa uyarı (0 GB: seçim yok).
+fn ram_warning(gb: u32) -> slint::SharedString {
+    static TOTAL: std::sync::LazyLock<Option<u64>> = std::sync::LazyLock::new(vulu_core::memory::total);
+    vulu_core::memory::too_much(gb, *TOTAL).map(|t_gb| t(Msg::RamTooMuch).replace("{}", &t_gb.to_string())).unwrap_or_default().into()
+}
+
 fn size_text(n: u32) -> slint::SharedString {
     if n == 0 { "".into() } else { n.to_string().into() }
 }
@@ -169,7 +175,7 @@ fn strings(v: &[String]) -> ModelRc<slint::SharedString> {
 
 /// Oluşturma formu.
 pub fn create_view(h: &Home) -> CreateView {
-    let c = &h.create;
+    let c = h.form();
     let status = if let Some(e) = &c.error {
         e.clone()
     } else if c.loading || c.lv_loading {
@@ -213,13 +219,16 @@ pub fn content_view(h: &Home) -> ContentView {
             enabled: r.enabled,
             locked: r.locked,
             confirm: c.confirm.as_deref() == Some(r.file.as_str()),
+            picked: c.picked.as_ref().is_some_and(|p| p.contains(&r.file)),
         }})
         .collect();
-    let empty = rows.is_empty() && c.error.is_none() && !c.loading;
+    let empty = rows.is_empty() && c.filter.is_empty() && c.error.is_none() && !c.loading;
     let status = if let Some(e) = &c.error {
         e.clone()
     } else if c.loading {
         t(Msg::CfLoading).into()
+    } else if rows.is_empty() && !empty {
+        t(Msg::ContentNoMatch).into()
     } else {
         String::new()
     };
@@ -238,6 +247,9 @@ pub fn content_view(h: &Home) -> ContentView {
         cf_open: c.cf_open,
         checking: c.checking,
         has_stable_updates: c.updates.iter().any(|u| u.stable),
+        picking: c.picked.is_some(),
+        picked: c.picked.as_ref().map_or(0, |p| p.len() as i32),
+        all_picked: h.content_all_picked(),
     }
 }
 
@@ -408,11 +420,32 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_cf_ver(cf_ver_view(h));
     ui.set_create(create_view(h));
     ui.set_content(content_view(h));
+    if ui.get_content_filter() != h.content.filter.as_str() {
+        ui.set_content_filter(h.content.filter.as_str().into());
+    }
     ui.set_content_cf(cf_view_for(&h.content.cf, h.content_can_change()));
     ui.set_inst_cf(cur.is_some_and(|c| c.cf_modpack));
+    ui.set_inst_own(cur.is_some_and(|c| !c.shared_pack));
+    ui.set_editing(h.edit.is_some());
+    ui.set_edit_name_only(cur.is_some_and(|c| c.modpack));
+    let g = cur.map(|c| c.game.clone()).unwrap_or_default();
+    ui.set_pack_game(PackGameView {
+        java: g.java_path.unwrap_or_default().into(),
+        jvm: g.jvm_args.unwrap_or_default().into(),
+        width: size_text(g.width),
+        height: size_text(g.height),
+        fullscreen: g.fullscreen.map_or(0, |f| if f { 1 } else { 2 }),
+    });
+    let (pack_ok, pack_msg) = h.pack_msg.clone().unwrap_or_default();
+    ui.set_pack_msg(pack_msg.into());
+    ui.set_pack_msg_ok(pack_ok);
     ui.set_inst_modpack_version(cur.map(|c| c.modpack_version.clone()).unwrap_or_default().into());
     ui.set_inst_update(cur.is_some_and(|c| c.update_available) && h.online);
-    ui.set_inst_ram(cur.map_or(0, |c| c.ram_gb as i32));
+    let ram = cur.map_or(0, |c| c.ram_gb);
+    ui.set_inst_ram(ram as i32);
+    // 0: paket Ayarlar'daki değeri, o da yoksa 4 GB'ı kullanır
+    let general = if h.settings.ram_gb > 0 { h.settings.ram_gb } else { 4 };
+    ui.set_inst_ram_warning(ram_warning(if ram > 0 { ram } else { general }));
     let (note, summary, rows) = cur.map(|c| changes_view(&c.changes)).unwrap_or_default();
     ui.set_change_note(note.into());
     ui.set_change_summary(summary.into());
@@ -432,7 +465,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
         .unwrap_or_default();
     ui.set_manual(ModelRc::from(Rc::new(VecModel::from(manual))));
     let care: Vec<CareRow> =
-        h.care.rows.iter().map(|r| CareRow { title: r.title.clone().into(), detail: r.detail.clone().into(), fix: r.fix.clone().into(), install: !r.install_ids.is_empty() }).collect();
+        h.care.rows.iter().map(|r| CareRow { title: r.title.clone().into(), detail: r.detail.clone().into(), fix: r.fix.clone().into(), install: !r.install_ids.is_empty(), turn_off: !r.culprits.is_empty() }).collect();
     ui.set_care_rows(ModelRc::from(Rc::new(VecModel::from(care))));
     let (care_heading, care_primary) = match h.care.mode {
         crate::state::CareMode::Crash => (t(Msg::CrashHeading), t(Msg::CrashOpenConsole)),
@@ -480,13 +513,30 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_bk_msg_ok(bk_ok);
     let f = &h.settings;
     ui.set_s_ram(f.ram_gb as i32);
+    ui.set_s_ram_warning(ram_warning(f.ram_gb));
     ui.set_s_java_custom(f.java_custom);
     ui.set_s_java_path(f.java_path.clone().into());
     ui.set_s_width(size_text(f.width));
     ui.set_s_height(size_text(f.height));
     ui.set_s_fullscreen(f.fullscreen);
     ui.set_s_language(f.language.clone().into());
+    let s = &h.storage;
+    let usage = s.usage.map(|u| {
+        let label = |n| size_label(n);
+        t(Msg::StorageUsage).replace("{a}", &label(u.instances)).replace("{b}", &label(u.game)).replace("{c}", &label(u.backups))
+    });
+    ui.set_storage_usage(usage.unwrap_or_else(|| t(Msg::StorageMeasuring).into()).into());
+    let unused = match (&s.msg, s.usage) {
+        (Some((_, m)), _) => m.clone(),
+        (_, None) => String::new(),
+        (_, Some(u)) if u.unused == 0 => t(Msg::StorageNothing).into(),
+        (_, Some(u)) => t(Msg::StorageUnused).replace("{}", &size_label(u.unused)),
+    };
+    ui.set_storage_unused(unused.into());
+    ui.set_storage_error(s.msg.as_ref().is_some_and(|m| !m.0));
+    ui.set_storage_can_clean(!s.cleaning && s.usage.is_some_and(|u| u.unused > 0));
     ui.set_s_tray(f.tray);
+    ui.set_s_minimize(f.minimize);
     ui.set_s_pack_fx(f.pack_fx);
     ui.set_s_beta(f.beta);
     ui.set_s_presence(f.presence.clone().into());
@@ -540,9 +590,9 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_play_progress(progress);
     sync_boot(ui, h);
     NAME_REV.with(|r| {
-        if r.get() != h.create.name_rev {
-            r.set(h.create.name_rev);
-            ui.set_create_name("".into());
+        if r.get() != h.form_name.0 {
+            r.set(h.form_name.0);
+            ui.set_create_name(h.form_name.1.as_str().into());
         }
     });
     crate::community::render(ui, h);
@@ -770,6 +820,33 @@ mod tests {
         el(&ui, "Büyük Paket").invoke_accessible_default_action();
         el(&ui, "Ara").invoke_accessible_default_action();
         assert_eq!(*opened.borrow(), ["open", "details 0", "search |"]);
+    }
+
+    #[test]
+    fn packs_are_reordered_by_dragging_and_selected_by_clicking() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let ui = window();
+        ui.set_screen(2);
+        let rows: Vec<InstanceRow> = ["a", "b", "c"].iter().map(|n| InstanceRow { name: (*n).into(), ..Default::default() }).collect();
+        ui.set_instances(slint::ModelRc::new(slint::VecModel::from(rows)));
+        let got = Rc::new(RefCell::new(Vec::<String>::new()));
+        let (g1, g2) = (got.clone(), got.clone());
+        ui.on_select(move |i| g1.borrow_mut().push(format!("select {i}")));
+        ui.on_reorder(move |a, b| g2.borrow_mut().push(format!("{a} -> {b}")));
+        let first = el(&ui, "a").absolute_position();
+        let at = |row: f32| slint::LogicalPosition::new(first.x + 40.0, first.y + 26.0 + row * 54.0);
+        let drag = |steps: &[f32]| {
+            ui.window().dispatch_event(WindowEvent::PointerMoved { position: at(steps[0]) });
+            ui.window().dispatch_event(WindowEvent::PointerPressed { position: at(steps[0]), button: PointerEventButton::Left });
+            steps[1..].iter().for_each(|s| ui.window().dispatch_event(WindowEvent::PointerMoved { position: at(*s) }));
+            ui.window().dispatch_event(WindowEvent::PointerReleased { position: at(steps[steps.len() - 1]), button: PointerEventButton::Left });
+        };
+        drag(&[1.0]);
+        drag(&[1.0, 1.05]);
+        drag(&[0.0, 0.7, 1.4, 1.9]);
+        drag(&[2.0, 1.0, -3.0]);
+        drag(&[0.0, 9.0]);
+        assert_eq!(*got.borrow(), ["select 1", "select 1", "0 -> 2", "2 -> 0", "0 -> 2"]);
     }
 
     #[test]

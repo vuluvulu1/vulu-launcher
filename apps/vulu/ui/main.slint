@@ -12,6 +12,7 @@ import { CreateView } from "create_instance.slint";
 import { ContentBody, ContentView, ContentRowView } from "content.slint";
 import { BackupsBody, WorldRow, BackupRow } from "backups.slint";
 import { SettingsBody } from "settings.slint";
+import { PackSettingsBody, PackGameView } from "pack_settings.slint";
 import { AccountBody } from "account.slint";
 import { AnnounceBody } from "announce.slint";
 import { ConsoleBody } from "console.slint";
@@ -21,7 +22,7 @@ import { CommunityBody, ServersBody, CommunityView, ServersView, PersonRow, Serv
 import { RadioBody, RadioView, RadioRow } from "radio.slint";
 import { SetupWindow } from "setup.slint";
 import { UninstallWindow } from "uninstall.slint";
-export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow }
+export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow, PackGameView }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -56,7 +57,7 @@ export component MainWindow inherits Window {
     in property <string> play-text: "OYNA";
     in property <string> play-status;
     in property <float> play-progress: -1;
-    /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu, 9 yedekler, 10 CurseForge sürümleri, 11 içerik, 12 bakım, 13 topluluk, 14 sunucular
+    /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu, 9 yedekler, 10 CurseForge sürümleri, 11 içerik, 12 bakım, 13 topluluk, 14 sunucular, 15 radyo, 16 paket ayarları
     in-out property <int> modal;
     /// pencere gösterilince true: içerik aşağıdan kayarak belirir
     in property <bool> entered: true;
@@ -107,6 +108,12 @@ export component MainWindow inherits Window {
     // içerik
     in property <ContentView> content;
     in property <CfView> content-cf;
+    in-out property <string> content-filter;
+    callback content-search(string);
+    callback content-pick-mode(bool);
+    callback content-pick(int);
+    callback content-pick-all();
+    callback content-picked-enable(bool);
     callback content-tab(int);
     callback content-toggle(int);
     callback content-remove(int);
@@ -124,10 +131,27 @@ export component MainWindow inherits Window {
     callback content-cf-install(int);
     in property <bool> inst-update;
     in property <int> inst-ram;
+    in property <string> inst-ram-warning;
+    in property <string> s-ram-warning;
     in property <string> change-note;
     in property <string> change-summary;
     in property <[ChangeRow]> change-rows;
     in property <[ManualRow]> manual;
+    // paketin kendi ayarları
+    in property <bool> inst-own;
+    in property <string> pack-msg;
+    in property <bool> pack-msg-ok;
+    callback pick-look(int);
+    callback clear-look(int);
+    in property <PackGameView> pack-game;
+    callback pack-java(bool);
+    callback pack-jvm(string);
+    callback pack-size(string, string);
+    callback pack-fullscreen(int);
+    in property <bool> editing;
+    in property <bool> edit-name-only;
+    callback edit-open();
+    callback edit-cancel();
     // yedek galerisi
     in property <[WorldRow]> worlds;
     in property <int> world-sel;
@@ -157,6 +181,13 @@ export component MainWindow inherits Window {
     in property <bool> s-fullscreen;
     in property <string> s-language: "tr";
     in property <bool> s-tray;
+    in property <bool> s-minimize;
+    in property <string> storage-usage;
+    in property <string> storage-unused;
+    in property <bool> storage-error;
+    in property <bool> storage-can-clean;
+    callback storage-clean();
+    callback set-minimize(bool);
     in property <bool> s-pack-fx: true;
     in property <bool> s-beta;
     in property <string> s-presence: "full";
@@ -261,6 +292,7 @@ export component MainWindow inherits Window {
     in property <bool> care-busy;
     in property <string> care-primary;
     callback care-install(int);
+    callback care-mod-off(int);
     callback care-primary-clicked();
     callback open-logs();
     callback install(string);
@@ -277,6 +309,7 @@ export component MainWindow inherits Window {
     callback register();
     callback play();
     callback select(int);
+    callback reorder(int, int);
     callback open-modal(int);
     callback close-modal();
     /// Katman değişti (Rust durumu eşitler).
@@ -362,6 +395,7 @@ export component MainWindow inherits Window {
         play => { root.play(); }
         cancel-play => { root.cancel-play(); }
         select(i) => { root.select(i); }
+        reorder(a, b) => { root.reorder(a, b); }
         open-modal(m) => { root.open-modal(m); }
         radio-now: root.radio-now; radio-playing: root.radio-playing; volume: root.radio-level; dm-unread: root.dm-unread; friend-requests: root.friend-requests;
         radio-toggle => { root.radio-toggle(); }
@@ -458,10 +492,10 @@ export component MainWindow inherits Window {
     // paket paneli: içerik (11), yedekler (9), doğrula (2) ve modpack sürümü (10) aynı panelin sekmeleri
     PackPanel {
         backdrop: root.backdrop;
-        open: root.modal == 2 || root.modal == 9 || root.modal == 10 || root.modal == 11;
+        open: root.modal == 2 || root.modal == 9 || root.modal == 10 || root.modal == 11 || root.modal == 16;
         tab: root.modal;
         item: root.instances.length > 0 ? root.instances[root.selected] : { name: "" };
-        cf: root.inst-cf; ram: root.inst-ram; default-ram: root.s-ram; update: root.inst-update;
+        cf: root.inst-cf; ram: root.inst-ram; ram-warning: root.inst-ram-warning; default-ram: root.s-ram; update: root.inst-update;
         busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
         close => { root.close-modal(); }
         select-tab(m) => { if (root.modal != m) { root.open-modal(m); } }
@@ -481,6 +515,12 @@ export component MainWindow inherits Window {
         if root.modal == 11: ContentBody {
             vertical-stretch: 1;
             v: root.content; cf: root.content-cf; job-active: root.job-active; job-text: root.job-text; job-pct: root.job-pct; job-error: root.job-error;
+            filter <=> root.content-filter;
+            filter-edited(q) => { root.content-search(q); }
+            pick-mode(on) => { root.content-pick-mode(on); }
+            pick(i) => { root.content-pick(i); }
+            pick-all => { root.content-pick-all(); }
+            picked-enable(on) => { root.content-picked-enable(on); }
             tab(i) => { root.content-tab(i); }
             toggle(i) => { root.content-toggle(i); }
             remove(i) => { root.content-remove(i); }
@@ -512,6 +552,27 @@ export component MainWindow inherits Window {
             cancel-job => { root.cancel-job(); }
             open-folder => { root.open-backups-folder(); }
         }
+        if root.modal == 16: PackSettingsBody {
+            vertical-stretch: 1;
+            item: root.instances.length > 0 ? root.instances[root.selected] : { name: "" };
+            own: root.inst-own; msg: root.pack-msg; msg-ok: root.pack-msg-ok;
+            pick-look(k) => { root.pick-look(k); }
+            clear-look(k) => { root.clear-look(k); }
+            busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
+            game: root.pack-game;
+            set-java(o) => { root.pack-java(o); }
+            set-jvm(a) => { root.pack-jvm(a); }
+            set-size(w, h) => { root.pack-size(w, h); }
+            set-fullscreen(f) => { root.pack-fullscreen(f); }
+            editing: root.editing; name-only: root.edit-name-only; form: root.create; name <=> root.create-name;
+            edit => { root.edit-open(); }
+            edit-cancel => { root.edit-cancel(); }
+            form-open => { root.create-open(); }
+            pick-mc(i) => { root.create-pick-mc(i); }
+            pick-loader(i) => { root.create-pick-loader(i); }
+            pick-lv(i) => { root.create-pick-lv(i); }
+            submit(n) => { root.create-submit(n); }
+        }
         if root.modal == 10: CfVersionsBody {
             vertical-stretch: 1;
             v: root.cf-ver; job-active: root.job-active; job-text: root.job-text; job-pct: root.job-pct; job-error: root.job-error;
@@ -521,8 +582,8 @@ export component MainWindow inherits Window {
     }
     Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 700px; card-height: 590px; close => { root.close-modal(); }
         SettingsBody {
-            ram: root.s-ram; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
-            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; pack-fx: root.s-pack-fx; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord; notify: root.s-notify; can-notify: root.s-can-notify;
+            ram: root.s-ram; ram-warning: root.s-ram-warning; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
+            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; minimize: root.s-minimize; pack-fx: root.s-pack-fx; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord; notify: root.s-notify; can-notify: root.s-can-notify;
             version: root.version; check-text: root.check-text; check-error: root.check-error;
             check-update => { root.check-update(); }
             set-ram(gb) => { root.set-default-ram(gb); }
@@ -532,6 +593,9 @@ export component MainWindow inherits Window {
             set-fullscreen(f) => { root.set-fullscreen(f); }
             set-language(l) => { root.set-language(l); }
             set-tray(t) => { root.set-tray(t); }
+            set-minimize(v) => { root.set-minimize(v); }
+            storage-usage: root.storage-usage; storage-unused: root.storage-unused; storage-error: root.storage-error; storage-can-clean: root.storage-can-clean;
+            storage-clean => { root.storage-clean(); }
             set-pack-fx(v) => { root.set-pack-fx(v); }
             set-beta(b) => { root.set-beta(b); }
             set-presence(p) => { root.set-presence(p); }
@@ -565,6 +629,7 @@ export component MainWindow inherits Window {
             primary-text: root.care-primary; can-share: root.care-can-share;
             share => { root.care-share(); }
             install(i) => { root.care-install(i); }
+            mod-off(i) => { root.care-mod-off(i); }
             primary => { root.care-primary-clicked(); }
             close => { root.close-modal(); }
         } }

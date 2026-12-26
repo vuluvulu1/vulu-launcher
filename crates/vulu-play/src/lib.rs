@@ -54,6 +54,8 @@ pub struct CrashReport {
     /// Çökme raporu dosyasının adı (`crash-reports/` içinde), yoksa `None`.
     pub report_name: Option<String>,
     pub findings: Vec<vulu_core::crash::Finding>,
+    /// Çökmenin suçlusu görünen, kullanıcının kapatabildiği modlar.
+    pub culprits: Vec<vulu_core::content::Culprit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,6 +202,7 @@ pub fn java_override(s: &Settings) -> Option<PathBuf> {
 pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
     let store = InstanceStore::new(&p.paths.instances());
     let mut meta = store.get(folder).map_err(|e| PlayError::Other(e.into()))?;
+    let settings = &meta.game.over(p.settings);
     // Elle indirilip yerine konmuş (sha1'i tutan) dosyalar listeden düşer
     let before = meta.pending_manual.len();
     let dir = store.path_of(&meta.folder);
@@ -222,7 +225,7 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
     };
 
     let loader = (meta.loader != "vanilla").then(|| format!("{}:{}", meta.loader, meta.loader_version.clone().unwrap_or_default()));
-    let ready = prepare(p.net, &p.paths.core(), &meta.mc_version, loader.as_deref(), java_override(p.settings), p.existing, &p.events).await?;
+    let ready = prepare(p.net, &p.paths.core(), &meta.mc_version, loader.as_deref(), java_override(settings), p.existing, &p.events).await?;
 
     (p.events)(Event::Stage(Stage::Skins));
     let outcome = match tokio::time::timeout(Duration::from_secs(6), skins).await {
@@ -241,12 +244,12 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
     let (session, agent_jvm) = session_for(outcome, p.account)?;
     (p.events)(Event::Log(note));
 
-    let user_jvm: Vec<String> = p.settings.jvm_args.as_deref().unwrap_or("").split_whitespace().map(str::to_string).collect();
+    let user_jvm: Vec<String> = settings.jvm_args.as_deref().unwrap_or("").split_whitespace().map(str::to_string).collect();
     let ctx = LaunchContext {
         core: p.paths.core(),
         game_dir: dir,
         java: ready.java,
-        max_ram_mb: ram_for(&meta, p.settings) * 1024,
+        max_ram_mb: ram_for(&meta, settings) * 1024,
         agent_jvm,
         user_jvm,
         session: session.clone(),
@@ -254,7 +257,7 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
         launcher_version: vulu_core::VERSION.into(),
         quick_play_world: p.quick_play_world.clone(),
         quick_play_server: p.quick_play_server.clone(),
-        window: window_for(p.settings),
+        window: window_for(settings),
     };
     let cmd = vulu_launch::args::build(&ready.prepared.version, &ready.prepared.libs, &ctx, &vulu_launch::Env::current())
         .map_err(|e| PlayError::Other(e.into()))?;

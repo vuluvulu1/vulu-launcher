@@ -747,3 +747,93 @@ msgstr "Notify me of messages and friend requests"
 
 msgid "{} arkadaşlık isteği"
 msgstr "{} friend request(s)"
+
+msgid "GÖRÜNÜM"
+msgstr "APPEARANCE"
+
+msgid "Simge"
+msgstr "Icon"
+
+msgid "Arka plan"
+msgstr "Background"
+
+msgid "Logo"
+msgstr "Logo"
+
+msgid "Adın yerinde görünür; saydam PNG en iyisi"
+msgstr "Shown instead of the name; a transparent PNG works best"
+
+msgid "Resim seç"
+msgstr "Choose a picture"
+
+msgid "PAKET"
+msgstr "PACK"
+
+msgid "Ad ve sürüm"
+msgstr "Name and version"
+
+msgid "Ad"
+msgstr "Name"
+
+msgid "Düzenle"
+msgstr "Edit"
+
+msgid "Kaydet"
+msgstr "Save"
+
+msgid "Sürüm değişince modlar uyumsuz kalabilir. Daha eski bir sürüme dönmek dünyaları bozabilir; önce yedek al."
+msgstr "Mods may stop working after a version change. Going back to an older version can break worlds; make a backup first."
+
+msgid "OYUN AYARLARI (yalnız bu pakette)"
+msgstr "GAME SETTINGS (this pack only)"
+
+msgid "Genel ayar"
+msgstr "General setting"
+
+msgid "Ek Java argümanları"
+msgstr "Extra Java arguments"
+
+msgid "Bilmiyorsan boş bırak"
+msgstr "Leave empty if unsure"
+
+msgid "Boşsa genel ayar"
+msgstr "General setting if empty"
+
+msgid "Açık"
+msgstr "On"
+
+msgid "Kapalı"
+msgstr "Off"
+
+msgid "Modu kapat"
+msgstr "Turn the mod off"
+
+msgid "Seç"
+msgstr "Select"
+
+msgid "{} seçili"
+msgstr "{} selected"
+
+msgid "Hepsini seç"
+msgstr "Select all"
+
+msgid "Hiçbirini seçme"
+msgstr "Select none"
+
+msgid "Oyun açılınca küçült"
+msgstr "Minimise when the game opens"
+
+msgid "Oyun kapanınca geri gelir"
+msgstr "Comes back when the game closes"
+
+msgid "DEPOLAMA"
+msgstr "STORAGE"
+
+msgid "Kaplanan yer"
+msgstr "Space used"
+
+msgid "Kullanılmayan dosyalar"
+msgstr "Unused files"
+
+msgid "Temizle"
+msgstr "Clean up"

@@ -12,6 +12,7 @@ mod discord;
 mod chrome;
 mod fx;
 mod logging;
+mod look;
 mod messages;
 mod modes;
 mod notify;
@@ -149,6 +150,25 @@ fn quit_if_restart_due() {
 fn window_shown(ui: &MainWindow) {
     chrome::round_corners(ui.window());
     HOME.with(|h| ui::sync_fx(ui, &h.borrow()));
+}
+
+/// Ayarlıysa oyun penceresi açılınca launcher küçülür, oyun kapanınca geri gelir.
+fn minimize_for_game(ui: &MainWindow, e: &vulu_play::Event) {
+    thread_local!(static MINIMIZED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    match e {
+        vulu_play::Event::Started if HOME.with(|h| h.borrow().settings.minimize) => {
+            // tepsideyse ya da kullanıcı zaten küçülttüyse dokunulmaz
+            if ui.window().is_visible() && !ui.window().is_minimized() {
+                ui.window().set_minimized(true);
+                MINIMIZED.set(true);
+            }
+        }
+        vulu_play::Event::Exited(_) if MINIMIZED.take() => {
+            ui.window().set_minimized(false);
+            window_shown(ui);
+        }
+        _ => {}
+    }
 }
 
 /// Bildirime tıklandı: pencere öne gelir, mesajsa o kişiyle sohbet, istekse arkadaşlar açılır.
@@ -355,6 +375,9 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                     r.set(Some(started.elapsed()));
                 }
             });
+            if let (Update::Play(e), Some(ui)) = (&u, w.upgrade()) {
+                minimize_for_game(&ui, e);
+            }
             HOME.with(|h| {
                 let offered = matches!(&u, Update::UpdateAvailable { .. });
                 h.borrow_mut().apply(u);
@@ -493,6 +516,8 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     {
         let act = act.clone();
         let weak = ui.as_weak();
+        let a = act.clone();
+        ui.on_reorder(move |from, to| a(&|h| h.on_reorder(from.max(0) as usize, to.max(0) as usize)));
         ui.on_select(move |i| {
             let i = i.max(0) as usize;
             // efekt kararı için seçimden önceki durum
@@ -615,6 +640,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_care_mod_off(move |i| act(&|h| h.on_care_mod_off(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
         ui.on_care_primary_clicked(move || act(&|h| h.on_care_primary()));
     }
     {
@@ -628,6 +657,48 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             move || act(&|h| h.on_copy())
         });
         ui.on_open_folder(move || act(&|h| h.current().map(|c| Cmd::OpenFolder(c.folder.clone()))));
+    }
+    {
+        let (a, b) = (act.clone(), act.clone());
+        ui.on_pick_look(move |k| a(&|h| h.on_look(k.max(0) as usize, true)));
+        ui.on_clear_look(move |k| b(&|h| h.on_look(k.max(0) as usize, false)));
+    }
+    {
+        // paketin oyun ayarları
+        let a = act.clone();
+        ui.on_pack_java(move |own| {
+            a(&|h| {
+                if own {
+                    h.current().map(|c| Cmd::PickPackJava(c.folder.clone()))
+                } else {
+                    h.on_pack_game(|g| g.java_path = None)
+                }
+            })
+        });
+        let a = act.clone();
+        ui.on_pack_jvm(move |s| a(&|h| h.on_pack_game(|g| g.jvm_args = Some(s.trim().to_string()).filter(|s| !s.is_empty()))));
+        let a = act.clone();
+        ui.on_pack_size(move |w, hh| {
+            let n = |s: &str| s.trim().parse().unwrap_or(0);
+            a(&|h| h.on_pack_game(|g| (g.width, g.height) = (n(&w), n(&hh))))
+        });
+        let a = act.clone();
+        ui.on_pack_fullscreen(move |k| a(&|h| h.on_pack_game(|g| g.fullscreen = [None, Some(true), Some(false)][k.clamp(0, 2) as usize])));
+    }
+    {
+        let (a, b) = (act.clone(), act.clone());
+        ui.on_edit_open(move || {
+            a(&|h| {
+                h.on_edit_open();
+                None
+            })
+        });
+        ui.on_edit_cancel(move || {
+            b(&|h| {
+                h.on_edit_cancel();
+                None
+            })
+        });
     }
     {
         let act = act.clone();
@@ -731,6 +802,39 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         });
     }
     {
+        // arama ve çoklu seçim
+        let a = act.clone();
+        ui.on_content_search(move |q| {
+            a(&|h| {
+                h.on_content_filter(&q);
+                None
+            })
+        });
+        let a = act.clone();
+        ui.on_content_pick_mode(move |on| {
+            a(&|h| {
+                h.on_content_pick_mode(on);
+                None
+            })
+        });
+        let a = act.clone();
+        ui.on_content_pick(move |i| {
+            a(&|h| {
+                h.on_content_pick(i.max(0) as usize);
+                None
+            })
+        });
+        let a = act.clone();
+        ui.on_content_pick_all(move || {
+            a(&|h| {
+                h.on_content_pick_all();
+                None
+            })
+        });
+        let a = act.clone();
+        ui.on_content_picked_enable(move |on| a(&|h| h.on_content_picked_enable(on)));
+    }
+    {
         let act = act.clone();
         ui.on_content_toggle(move |i| act(&|h| h.on_content_toggle(i.max(0) as usize)));
     }
@@ -815,6 +919,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 13 => Modal::Community,
                 14 => Modal::Servers,
                 15 => Modal::Radio,
+                16 => Modal::PackSettings,
                 _ => Modal::None,
             };
             act(&|h| h.on_modal(m))
@@ -1055,6 +1160,14 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     {
         let act = act.clone();
         ui.on_set_tray(move |v| act(&|h| h.on_settings(|f| f.tray = v)));
+    }
+    {
+        let act = act.clone();
+        ui.on_set_minimize(move |v| act(&|h| h.on_settings(|f| f.minimize = v)));
+    }
+    {
+        let act = act.clone();
+        ui.on_storage_clean(move || act(&|h| h.on_storage_clean()));
     }
     {
         let act = act.clone();

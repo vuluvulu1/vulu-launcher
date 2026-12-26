@@ -192,6 +192,33 @@ pub fn set_enabled(store: &InstanceStore, folder: &str, kind: Kind, file: &str, 
     item_of(store, folder, &base)
 }
 
+/// Kapatılabilen bir mod.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Culprit {
+    pub id: String,
+    pub name: String,
+    /// `mods/<dosya>`
+    pub file: String,
+}
+
+/// Bu kimlikleri veren, açık ve kullanıcının kapatabildiği modlar (paketten gelenler hariç).
+pub fn culprits(store: &InstanceStore, folder: &str, ids: &[String]) -> Vec<Culprit> {
+    let Ok(meta) = writable(store, folder) else { return vec![] };
+    if ids.is_empty() {
+        return vec![];
+    }
+    let mods = crate::modscan::scan(&store.path_of(folder), &meta.loader).mods;
+    ids.iter()
+        .filter_map(|id| {
+            let has = |v: &[String]| v.iter().any(|x| x.eq_ignore_ascii_case(id));
+            // gömülü kütüphanenin suçlu olduğu durumda onu taşıyan mod
+            let m = mods.iter().find(|m| has(&m.primary_ids)).or_else(|| mods.iter().find(|m| has(&m.ids)))?;
+            let file = format!("mods/{}", m.file);
+            (!locked(&meta, &file)).then(|| Culprit { id: id.clone(), name: m.name.clone(), file })
+        })
+        .collect()
+}
+
 fn rename(from: &Path, to: &Path) -> Result<()> {
     make_writable(from);
     vulu_net::place::rename(from, to).map_err(|e| Error::io(from, e))
@@ -1845,6 +1872,24 @@ mod tests {
         assert!(files_in(&e, &m.folder, BACKUP_DIR).is_empty(), "başarısız güncelleme yedeği siler");
         let meta = e.store.get(&m.folder).unwrap();
         assert_eq!((meta.content[0].version_id.as_str(), meta.update_history.len()), ("1", 0));
+    }
+
+    #[test]
+    fn culprits_are_only_mods_the_user_can_turn_off() {
+        use std::io::Write as _;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        for id in ["kotu", "paketten"] {
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+            z.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(format!(r#"{{"id":"{id}","name":"Mod {id}"}}"#).as_bytes()).unwrap();
+            e.put(&m.folder, &format!("mods/{id}-1.jar"), &z.finish().unwrap().into_inner());
+        }
+        e.record(&m.folder, "mods/paketten-1.jar", "P", true);
+        let got = culprits(&e.store, &m.folder, &["KOTU".into(), "paketten".into(), "yok".into()]);
+        assert_eq!(got, [Culprit { id: "KOTU".into(), name: "Mod kotu".into(), file: "mods/kotu-1.jar".into() }]);
+        set_enabled(&e.store, &m.folder, Kind::Mod, &got[0].file, false).unwrap();
+        assert!(culprits(&e.store, &m.folder, &["kotu".into()]).is_empty(), "kapalı mod yeniden önerilmez");
     }
 
     #[tokio::test]

@@ -46,6 +46,8 @@ export component PackPanel inherits Rectangle {
     in property <int> ram;
     /// Ayarlar'daki değer: pakete özel seçim yoksa bu geçerli
     in property <int> default-ram;
+    /// seçilen bellek bilgisayara fazla
+    in property <string> ram-warning;
     in property <bool> update;
     in property <bool> busy;
     callback close();
@@ -102,7 +104,15 @@ export component PackPanel inherits Rectangle {
                     Text { text: root.item.meta; color: Theme.ink-soft; font-size: 12px; overflow: elide; }
                 }
                 VerticalLayout {
-                    alignment: end; horizontal-stretch: 0;
+                    alignment: end; horizontal-stretch: 0; spacing: 4px;
+                    if root.ram-warning != "": HorizontalLayout {
+                        // sağ üstteki kapatma düğmesine yer kalsın
+                        alignment: end; padding-right: 32px;
+                        Rectangle {
+                            height: 20px; width: rw.preferred-width + 16px; border-radius: 6px; background: #101012d9;
+                            rw := Text { text: root.ram-warning; color: Theme.danger-soft; font-size: 11px; vertical-alignment: center; }
+                        }
+                    }
                     // resmin üstünde okunsun diye kendi koyu zemininde
                     Rectangle {
                         height: 38px; width: mem.preferred-width; border-radius: 10px; background: #101012d9;
@@ -121,6 +131,7 @@ export component PackPanel inherits Rectangle {
                 height: 42px; padding-left: 10px; padding-right: 14px; spacing: 2px;
                 if !root.confirm: PanelTab { text: @tr("İçerik"); on: root.tab == 11; clicked => { root.select-tab(11); } }
                 if !root.confirm: PanelTab { text: @tr("Dünyalar"); on: root.tab == 9; clicked => { root.select-tab(9); } }
+                if !root.confirm: PanelTab { text: @tr("Ayarlar"); on: root.tab == 16; clicked => { root.select-tab(16); } }
                 if !root.confirm: PanelTab { text: @tr("Doğrula"); on: root.tab == 2; clicked => { root.select-tab(2); } }
                 if !root.confirm && root.cf: PanelTab { text: @tr("Sürüm"); on: root.tab == 10; clicked => { root.select-tab(10); } }
                 if root.confirm: Text {

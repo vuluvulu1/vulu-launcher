@@ -29,6 +29,7 @@ export component Field inherits Rectangle {
     in property <bool> secret: false;
     in-out property <string> text;
     callback accepted();
+    callback edited(string);
     // etiketsiz alan (yalnız yer tutucu) daha alçak
     height: root.label == "" ? 36px : 58px;
     VerticalLayout {
@@ -51,6 +52,7 @@ export component Field inherits Rectangle {
                 font-size: 14px;
                 accessible-label: root.label != "" ? root.label : root.placeholder;
                 accepted => { root.accepted(); }
+                edited => { root.edited(self.text); }
             }
             if root.text == "" && !input.has-focus: Text {
                 x: 12px; text: root.placeholder; color: Theme.faint; font-size: 14px; vertical-alignment: center;

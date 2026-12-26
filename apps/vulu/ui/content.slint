@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Empty, JobStrip, PrimaryButton, GhostButton, Chip, RowCard, Icon, Thumb } from "widgets.slint";
+import { Empty, JobStrip, PrimaryButton, GhostButton, Chip, RowCard, Icon, Thumb, Field } from "widgets.slint";
 import { CfBody, CfView } from "curseforge.slint";
 
 export struct ContentRowView {
@@ -14,6 +14,7 @@ export struct ContentRowView {
     icon: image,
     has-icon: bool,
     initial: string,
+    picked: bool,
 }
 
 /// İçerik katmanının görünümü (Rust `ui::render` doldurur).
@@ -34,6 +35,22 @@ export struct ContentView {
     cf-open: bool,
     checking: bool,
     has-stable-updates: bool,
+    /// Çoklu seçim açık.
+    picking: bool,
+    picked: int,
+    all-picked: bool,
+}
+
+/// Çoklu seçimde satır başındaki kutu (tıklamayı satır alır).
+component PickMark inherits Rectangle {
+    in property <bool> on;
+    in property <string> label;
+    callback toggled();
+    width: 18px; height: 18px; border-width: 1px; border-radius: 5px;
+    border-color: root.on ? Theme.accent : Theme.rule; background: root.on ? Theme.accent : Theme.well;
+    accessible-role: checkbox; accessible-label: root.label; accessible-checkable: true; accessible-checked: root.on;
+    accessible-action-default => { root.toggled(); }
+    if root.on: Icon { name: "check"; tint: Theme.accent-ink; size: 14px; }
 }
 
 /// Instance içeriği: sekmeler, aç-kapat, sil, CurseForge'dan ve bilgisayardan ekle.
@@ -44,6 +61,12 @@ export component ContentBody inherits VerticalLayout {
     in property <string> job-text;
     in property <int> job-pct: -1;
     in property <string> job-error;
+    in-out property <string> filter;
+    callback filter-edited(string);
+    callback pick-mode(bool);
+    callback pick(int);
+    callback pick-all();
+    callback picked-enable(bool);
     callback tab(int);
     callback toggle(int);
     callback remove(int);
@@ -68,10 +91,25 @@ export component ContentBody inherits VerticalLayout {
         Chip { y: 3px; text: @tr("Kaynak paketleri"); on: root.v.tab == 1; clicked => { root.tab(1); } }
         Chip { y: 3px; text: @tr("Shader'lar"); on: root.v.tab == 2; clicked => { root.tab(2); } }
         Rectangle { }
+        if !root.v.cf-open && !root.v.empty: Field {
+            width: 200px; height: 34px; placeholder: @tr("Ara"); text <=> root.filter; edited(q) => { root.filter-edited(q); }
+        }
+        if !root.v.cf-open && !root.v.empty && root.v.editable && !root.v.picking: GhostButton {
+            text: @tr("Seç"); enabled: root.v.can-change; clicked => { root.pick-mode(true); }
+        }
         if root.v.cf-open: GhostButton { icon: "left"; text: @tr("Listeye dön"); clicked => { root.cf-back(); } }
     }
+    // çoklu seçimde eylemlerin yerinde seçilenlere yapılacaklar durur
+    if !root.v.cf-open && root.v.picking: HorizontalLayout {
+        spacing: 6px; height: 34px;
+        Text { text: @tr("{} seçili", root.v.picked); color: Theme.ink-soft; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+        GhostButton { text: root.v.all-picked ? @tr("Hiçbirini seçme") : @tr("Hepsini seç"); clicked => { root.pick-all(); } }
+        GhostButton { text: @tr("Kapat"); enabled: root.v.picked > 0 && root.v.can-change; clicked => { root.picked-enable(false); } }
+        GhostButton { text: @tr("Aç"); enabled: root.v.picked > 0 && root.v.can-change; clicked => { root.picked-enable(true); } }
+        GhostButton { text: @tr("Vazgeç"); clicked => { root.pick-mode(false); } }
+    }
     // eylemler ayrı satırda: sekmelerle aynı satıra sığmıyorlar
-    if !root.v.cf-open && (root.v.editable || root.v.has-stable-updates): HorizontalLayout {
+    if !root.v.cf-open && !root.v.picking && (root.v.editable || root.v.has-stable-updates): HorizontalLayout {
         spacing: 6px; height: 34px; alignment: end;
         if root.v.editable: GhostButton {
             icon: "search"; text: @tr("CurseForge'dan ekle"); enabled: root.v.cf-enabled && root.v.can-change; clicked => { root.cf-open(); }
@@ -112,12 +150,17 @@ export component ContentBody inherits VerticalLayout {
         vertical-stretch: 1;
         content-height: list.preferred-height;
         list := VerticalLayout {
-            spacing: 3px;
+            alignment: start; spacing: 3px;
             for r[i] in root.v.rows: RowCard {
                 height: 48px; hoverable: false;
                 opacity: r.enabled ? 1 : 0.6;
+                if root.v.picking && !r.locked: TouchArea { mouse-cursor: pointer; clicked => { root.pick(i); } }
                 HorizontalLayout {
                     padding-left: 7px; padding-right: 6px; spacing: 10px;
+                    if root.v.picking: Rectangle {
+                        width: 22px;
+                        if !r.locked: PickMark { x: 4px; y: (parent.height - self.height) / 2; on: r.picked; label: r.title; toggled => { root.pick(i); } }
+                    }
                     Thumb { y: 7px; size: 34px; image: r.icon; has-image: r.has-icon; letter: r.initial; }
                     VerticalLayout {
                         alignment: center; spacing: 1px; horizontal-stretch: 1;
@@ -130,13 +173,13 @@ export component ContentBody inherits VerticalLayout {
                         lk := Text { text: @tr("paketten"); color: Theme.muted; font-size: 11px; }
                     }
                     if r.locked: Rectangle { width: 4px; }
-                    if r.update != "" && !r.locked: GhostButton { y: 8px; height: 30px; text: @tr("Güncelle"); tint: Theme.accent-edge; enabled: root.v.can-change; clicked => { root.update(i); } }
-                    if r.can-rollback && !r.locked: GhostButton { y: 8px; height: 30px; text: @tr("Geri al"); enabled: root.v.can-change; clicked => { root.rollback(i); } }
-                    if !r.locked && root.v.editable: GhostButton {
+                    if r.update != "" && !r.locked && !root.v.picking: GhostButton { y: 8px; height: 30px; text: @tr("Güncelle"); tint: Theme.accent-edge; enabled: root.v.can-change; clicked => { root.update(i); } }
+                    if r.can-rollback && !r.locked && !root.v.picking: GhostButton { y: 8px; height: 30px; text: @tr("Geri al"); enabled: root.v.can-change; clicked => { root.rollback(i); } }
+                    if !r.locked && root.v.editable && !root.v.picking: GhostButton {
                         y: 8px; height: 30px; text: r.enabled ? @tr("Kapat") : @tr("Aç"); enabled: root.v.can-change; clicked => { root.toggle(i); }
                     }
-                    if !r.locked && root.v.editable && r.confirm: GhostButton { y: 8px; height: 30px; text: @tr("Vazgeç"); clicked => { root.cancel-confirm(); } }
-                    if !r.locked && root.v.editable: GhostButton {
+                    if !r.locked && root.v.editable && !root.v.picking && r.confirm: GhostButton { y: 8px; height: 30px; text: @tr("Vazgeç"); clicked => { root.cancel-confirm(); } }
+                    if !r.locked && root.v.editable && !root.v.picking: GhostButton {
                         y: 8px; height: 30px; text: r.confirm ? @tr("Emin misin? Sil") : @tr("Sil"); tint: Theme.danger-soft;
                         enabled: root.v.can-change; clicked => { root.remove(i); }
                     }

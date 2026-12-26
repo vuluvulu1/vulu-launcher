@@ -57,6 +57,19 @@ pub enum Cmd {
     /// Paketi dünyaları ve modlarıyla kopyala.
     CopyInstance(String),
     SetRam { folder: String, gb: u32 },
+    /// Kaplanan yeri ölç.
+    LoadStorage,
+    /// Kullanılmayan dosyaları sil.
+    CleanStorage,
+    /// Paketlerin yeni sırası (klasörler).
+    SaveOrder(Vec<String>),
+    /// Pakete özel oyun ayarları.
+    SetPackGame { folder: String, game: vulu_core::instances::PackGame },
+    /// Dosya seçiciyle yalnız bu pakette kullanılacak Java.
+    PickPackJava(String),
+    /// Dosya seçiciyle paketin simgesi, arka planı ya da logosu.
+    PickLook { folder: String, kind: crate::art::Kind },
+    ClearLook { folder: String, kind: crate::art::Kind },
     OpenFolder(String),
     OpenUrl(String),
     RecheckManual(String),
@@ -102,8 +115,14 @@ pub enum Cmd {
     /// Yükleyici sürümleri (`loader`: fabric/forge/neoforge/quilt).
     LoaderVersions { loader: String, mc: String },
     CreateInstance { name: String, mc: String, loader: String, loader_version: Option<String> },
+    /// Kendi paketinin adı ve sürümleri.
+    EditInstance { folder: String, name: String, mc: String, loader: String, loader_version: Option<String> },
     LoadContent(String),
     SetContentEnabled { folder: String, kind: ContentKind, file: String, on: bool },
+    /// Çoklu seçimle aç/kapat.
+    SetManyEnabled { folder: String, kind: ContentKind, files: Vec<String>, on: bool },
+    /// Çökmenin suçlusu görünen modları kapat.
+    TurnModsOff { folder: String, mods: Vec<content::Culprit> },
     RemoveContent { folder: String, kind: ContentKind, file: String },
     /// Dosya seçiciyle bilgisayardan `.jar`/`.zip` ekle.
     AddLocalContent { folder: String, kind: ContentKind },
@@ -237,19 +256,20 @@ async fn fetch_icons(net: Net, sink: Sink, dir: std::path::PathBuf, reqs: Vec<cr
 /// Aynı anda tek görsel indirme turu; sürerken gelen istek bir tur daha ister.
 static ART_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ART_AGAIN: Mutex<Option<ArtJob>> = Mutex::new(None);
+/// (veri klasörü, paketler, sunucudaki paketler)
 type ArtJob = (std::path::PathBuf, Vec<vulu_core::instances::InstanceMeta>, Vec<vulu_core::packs::SharedPack>);
 
 /// Eksik paket görsellerini indirir (her biri en çok 15 sn, 8 MB). Bir paketin eski revizyonu ancak yeni revizyonun
 /// bütün görselleri inince silinir: yarım inişte eski logo kaybolmaz.
-async fn fetch_art(net: Net, sink: Sink, dir: std::path::PathBuf, list: Vec<vulu_core::instances::InstanceMeta>, remote: Vec<vulu_core::packs::SharedPack>) {
+async fn fetch_art(net: Net, sink: Sink, data: std::path::PathBuf, list: Vec<vulu_core::instances::InstanceMeta>, remote: Vec<vulu_core::packs::SharedPack>) {
     use std::sync::atomic::Ordering;
     if ART_BUSY.swap(true, Ordering::AcqRel) {
-        *ART_AGAIN.lock().unwrap() = Some((dir, list, remote));
+        *ART_AGAIN.lock().unwrap() = Some((data, list, remote));
         return;
     }
-    let mut job = Some((dir, list, remote));
+    let mut job = Some((data, list, remote));
     loop {
-        let Some((dir, list, remote)) = job.take() else {
+        let Some((data, list, remote)) = job.take() else {
             ART_BUSY.store(false, Ordering::Release);
             // bayrak inerken gelen istek kaybolmasın
             let late = ART_AGAIN.lock().unwrap().take();
@@ -265,6 +285,7 @@ async fn fetch_art(net: Net, sink: Sink, dir: std::path::PathBuf, list: Vec<vulu
                 None => return,
             }
         };
+        let dir = crate::art::dir(&data);
         for m in &list {
             let pack = m.shared_pack_id.as_deref().and_then(|id| remote.iter().find(|p| p.id == id));
             let wants = crate::art::wants(m, pack, &dir);
@@ -292,14 +313,14 @@ async fn fetch_art(net: Net, sink: Sink, dir: std::path::PathBuf, list: Vec<vulu
             if !got {
                 continue;
             }
-            let (m2, dir2) = (m.clone(), dir.clone());
+            let (m2, dir2, data2) = (m.clone(), dir.clone(), data.clone());
             let all = wants.iter().all(|w| w.file.is_file());
             let prune = m.shared_pack_id.clone().zip(pack.map(|p| p.revision)).filter(|_| all);
             let paths = tokio::task::spawn_blocking(move || {
                 if let Some((id, rev)) = prune {
                     crate::art::prune(&dir2, &id, rev);
                 }
-                crate::art::cached(&m2, &dir2)
+                crate::look::paths(&m2, &data2)
             })
             .await
             .unwrap_or_default();
@@ -316,6 +337,11 @@ async fn pick_file(title: &str, filter: &str, ext: &[&str]) -> Option<std::path:
         d = d.add_filter(filter, ext);
     }
     d.pick_file().await.map(|f| f.path().to_path_buf())
+}
+
+async fn pick_java() -> Option<String> {
+    let ext: &[&str] = if cfg!(windows) { &["exe"] } else { &[] };
+    pick_file(t(Msg::PickJava), "Java", ext).await.map(|p| p.display().to_string())
 }
 
 /// Adresi varsayılan tarayıcıda / klasörü dosya yöneticisinde açar.
@@ -465,7 +491,7 @@ async fn dispatch(w: &Arc<Worker>, cmd: Cmd) {
     {
         let w = w.clone();
         // açık sohbet hemen bildirilir: ardından gelen yükleme okundu işaretini buna göre koyar
-        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::CancelPlay | Cmd::DmFocus(_)) {
+        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SetPackGame { .. } | Cmd::SaveOrder(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::CancelPlay | Cmd::DmFocus(_)) {
             w.handle(cmd).await;
         } else {
             tokio::spawn(async move { w.handle(cmd).await });
@@ -636,7 +662,9 @@ impl Worker {
 
     async fn refresh_instances(&self) {
         let store = InstanceStore::new(&self.paths.instances());
-        let list = store.list();
+        let mut list = store.list();
+        let st = self.ui_state();
+        list.sort_by_key(|m| st.rank(&m.folder));
         let online = *self.online.lock().unwrap();
         let remote = if online { packs::list(&self.net).await.unwrap_or_default() } else { vec![] };
         let played = vulu_core::playtime::load(&self.paths.playtime());
@@ -651,14 +679,56 @@ impl Worker {
             .collect();
         self.send(Update::Instances(views));
         // önbellektekiler hemen (boşsa da: aynı klasör adıyla yeni instance eskinin görselini taşımasın)
-        let dir = crate::art::dir(&self.paths.data);
         for m in &list {
-            self.send(Update::Art { folder: m.folder.clone(), paths: crate::art::cached(m, &dir) });
+            self.send(Update::Art { folder: m.folder.clone(), paths: crate::look::paths(m, &self.paths.data) });
         }
         // eksikler arka planda iner: kurulum/doğrulama gibi işlerin "bitti" iletisi görselleri beklemesin
         if online {
             let (net, sink) = (self.net.clone(), self.sink.clone());
-            tokio::spawn(fetch_art(net, sink, dir, list, remote));
+            tokio::spawn(fetch_art(net, sink, self.paths.data.clone(), list, remote));
+        }
+    }
+
+    async fn measure_storage(&self) {
+        let (paths, store) = (self.paths.clone(), self.store());
+        if let Ok(u) = tokio::task::spawn_blocking(move || vulu_core::storage::usage(&paths, &store.list())).await {
+            self.send(Update::Storage(u));
+        }
+    }
+
+    /// Hiçbir oyun, iş ya da kurulum sürmezken; bitene kadar yenisi başlayamaz.
+    async fn clean_storage(&self) -> Result<u64, String> {
+        let busy = || t(Msg::StorageBusy).to_string();
+        {
+            let playing = self.playing.lock().unwrap();
+            let (mut job, mut install) = (self.job.lock().unwrap(), self.install_job.lock().unwrap());
+            if !playing.is_empty() || job.is_some() || install.is_some() || self.store().list().iter().any(|m| self.game_open(&playing, &m.folder)) {
+                return Err(busy());
+            }
+            *job = Some(CancellationToken::new());
+            *install = Some(CancellationToken::new());
+            self.backup_busy.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        let (paths, store) = (self.paths.clone(), self.store());
+        let r = tokio::task::spawn_blocking(move || vulu_core::storage::clean(&paths, &store.list())).await;
+        *self.install_job.lock().unwrap() = None;
+        self.end_content_job();
+        r.map_err(|e| e.to_string())
+    }
+
+    fn save_pack_game(&self, folder: &str, f: impl FnOnce(&mut vulu_core::instances::PackGame)) {
+        let store = self.store();
+        let Ok(mut meta) = store.get(folder) else { return };
+        f(&mut meta.game);
+        if let Err(e) = store.save(&meta) {
+            tracing::error!("paket ayarları kaydedilemedi: {e}");
+        }
+    }
+
+    /// Paketin görselleri değişti.
+    fn send_look(&self, folder: &str) {
+        if let Some(m) = self.store().try_load(folder) {
+            self.send(Update::Art { folder: folder.into(), paths: crate::look::paths(&m, &self.paths.data) });
         }
     }
 
@@ -793,6 +863,18 @@ impl Worker {
                 st.selected = Some(folder);
                 let _ = st.save(&self.paths.ui_state());
             }
+            Cmd::LoadStorage => self.measure_storage().await,
+            Cmd::CleanStorage => {
+                let r = self.clean_storage().await;
+                self.measure_storage().await;
+                self.send(Update::StorageCleaned(r));
+            }
+            Cmd::SaveOrder(order) => {
+                let _f = self.files.lock().unwrap();
+                let mut st = self.ui_state();
+                st.order = order;
+                let _ = st.save(&self.paths.ui_state());
+            }
             Cmd::LoadPacks => self.load_packs().await,
             Cmd::DeleteInstance(folder) => {
                 // oyun açıkken silinmez (launcher arada kapatılıp açıldıysa da): açık dünya bozulur
@@ -805,6 +887,7 @@ impl Worker {
                     Err(e) => tracing::error!("silinemedi ({folder}): {e}"),
                     Ok(()) => {
                         vulu_core::playtime::remove(&self.paths.playtime(), &folder);
+                        crate::look::clear_all(&self.paths.data, &folder);
                         if let Some(n) = name.filter(|_| !cfg!(test)) {
                             Self::remove_shortcuts(&n, &folder);
                         }
@@ -821,6 +904,24 @@ impl Worker {
                     }
                 }
                 self.refresh_instances().await;
+            }
+            Cmd::SetPackGame { folder, game } => self.save_pack_game(&folder, |g| *g = game),
+            Cmd::PickPackJava(folder) => {
+                if let Some(path) = pick_java().await {
+                    self.save_pack_game(&folder, |g| g.java_path = Some(path.clone()));
+                    self.send(Update::PackJava { folder, path });
+                }
+            }
+            Cmd::PickLook { folder, kind } => {
+                let Some(from) = pick_file(t(Msg::PickPicture), "PNG, JPG, WebP", &crate::look::TYPES).await else { return };
+                let (data, f) = (self.paths.data.clone(), folder.clone());
+                let r = tokio::task::spawn_blocking(move || crate::look::set(&data, &f, kind, &from)).await.unwrap_or_else(|e| Err(e.to_string()));
+                self.send(Update::PackMsg { ok: r.is_ok(), text: r.err().unwrap_or_default() });
+                self.send_look(&folder);
+            }
+            Cmd::ClearLook { folder, kind } => {
+                crate::look::clear(&self.paths.data, &folder, kind);
+                self.send_look(&folder);
             }
             Cmd::OpenFolder(folder) => open_url(&self.store().path_of(&folder).display().to_string()),
             Cmd::OpenUrl(url) => open_url(&url),
@@ -930,12 +1031,12 @@ impl Worker {
                 self.account_done(r, true).await;
             }
             Cmd::PickJava => {
-                if let Some(path) = pick_file(t(Msg::PickJava), "Java", if cfg!(windows) { &["exe"] } else { &[] }).await {
+                if let Some(path) = pick_java().await {
                     let _f = self.files.lock().unwrap();
                     let p = self.paths.settings();
                     let mut s = Settings::load_or_default(&p);
                     s.java_mode = Some("custom".into());
-                    s.custom_java_path = Some(path.display().to_string());
+                    s.custom_java_path = Some(path);
                     if let Err(e) = s.save(&p) {
                         tracing::error!("ayarlar kaydedilemedi: {e}");
                     }
@@ -982,8 +1083,22 @@ impl Worker {
             Cmd::LoadCreateOptions => self.load_create_options().await,
             Cmd::LoaderVersions { loader, mc } => self.load_loader_versions(loader, mc).await,
             Cmd::CreateInstance { name, mc, loader, loader_version } => self.create_instance(name, mc, loader, loader_version).await,
+            Cmd::EditInstance { folder, name, mc, loader, loader_version } => {
+                let r = self.edit_instance(&folder, name, mc, loader, loader_version).await;
+                self.send(Update::Edited(r));
+            }
             Cmd::LoadContent(folder) => self.load_content(&folder).await,
             Cmd::SetContentEnabled { folder, kind, file, on } => self.content_change(&folder, move |s, f| content::set_enabled(s, f, kind, &file, on).map(|_| ())).await,
+            Cmd::SetManyEnabled { folder, kind, files, on } => {
+                // biri olmazsa ötekiler yine yapılır; ilk hata gösterilir
+                let each = move |s: &InstanceStore, f: &str| files.iter().map(|x| content::set_enabled(s, f, kind, x, on).map(|_| ())).fold(Ok(()), |a, r| a.and(r));
+                self.content_change(&folder, each).await
+            }
+            Cmd::TurnModsOff { folder, mods } => {
+                let result = self.turn_mods_off(&folder, mods.clone()).await;
+                self.send(Update::CareModOff { files: mods.into_iter().map(|m| m.file).collect(), result });
+                self.load_content(&folder).await;
+            }
             Cmd::RemoveContent { folder, kind, file } => self.content_change(&folder, move |s, f| content::remove(s, f, kind, &file)).await,
             Cmd::AddLocalContent { folder, kind } => self.add_local_content(folder, kind).await,
             Cmd::CfContentSearch { folder, kind, query, sort, page } => self.cf_content_search(CfContentKey { folder, kind, query, sort, page }).await,
@@ -1443,12 +1558,16 @@ impl Worker {
                 return;
             }
         };
-        let (store, c, f, progress) = (self.store(), cancel.clone(), folder, self.backup_progress(t(Msg::Copying).into()));
+        let shared = self.store().try_load(&folder).is_some_and(|m| m.shared_pack_id.is_some());
+        let (store, c, f, progress) = (self.store(), cancel.clone(), folder.clone(), self.backup_progress(t(Msg::Copying).into()));
         let r = tokio::task::spawn_blocking(move || store.duplicate(&f, &c, &progress)).await;
         self.backup_busy.store(false, std::sync::atomic::Ordering::SeqCst);
         *self.job.lock().unwrap() = None;
         let failed = match r {
             Ok(Ok(meta)) => {
+                if !shared {
+                    crate::look::copy(&self.paths.data, &folder, &meta.folder);
+                }
                 self.refresh_instances().await;
                 self.send(Update::Job(JobUpdate::Done { folder: meta.folder }));
                 return;
@@ -1502,6 +1621,24 @@ impl Worker {
         }
     }
 
+    async fn edit_instance(&self, folder: &str, name: String, mc: String, loader: String, lv: Option<String>) -> Result<(), String> {
+        self.try_take_instance_job(folder, Msg::EditGameRunning).map_err(|(m, _)| t(m).to_string())?;
+        let old = self.store().try_load(folder).map(|m| m.name);
+        let (store, f) = (self.store(), folder.to_string());
+        let r = tokio::task::spawn_blocking(move || store.edit(&f, &name, &mc, &loader, lv.as_deref())).await;
+        self.end_content_job();
+        let meta = r.map_err(|e| e.to_string())?.map_err(|e| Self::cf_error(&e))?;
+        // masaüstündeki kısayol da yeni adını alır
+        if let Some(old) = old.filter(|o| *o != meta.name && !cfg!(test))
+            && Self::remove_shortcuts(&old, folder)
+            && let Err(e) = self.make_shortcut(&meta.name, &["--play".into(), folder.into()], Some(folder)).await
+        {
+            tracing::warn!("kısayol yenilenemedi: {e}");
+        }
+        self.refresh_instances().await;
+        Ok(())
+    }
+
     /// Küçük görselleri arka planda getirir.
     fn icons(&self, reqs: Vec<crate::art::IconReq>) {
         if reqs.is_empty() {
@@ -1541,6 +1678,20 @@ impl Worker {
             Err(e) => self.send(Update::ContentMsg { ok: false, text: e.to_string() }),
         }
         self.load_content(folder).await;
+    }
+
+    async fn turn_mods_off(&self, folder: &str, mods: Vec<content::Culprit>) -> Result<String, String> {
+        self.try_take_instance_job(folder, Msg::ContentGameRunning).map_err(|(m, _)| t(m).to_string())?;
+        let (store, f) = (self.store(), folder.to_string());
+        let r = tokio::task::spawn_blocking(move || {
+            for m in &mods {
+                content::set_enabled(&store, &f, ContentKind::Mod, &m.file, false).map_err(|e| e.to_string())?;
+            }
+            Ok(mods.into_iter().map(|m| m.name).collect::<Vec<_>>().join(", "))
+        });
+        let r = r.await.unwrap_or_else(|e| Err(e.to_string()));
+        self.end_content_job();
+        r
     }
 
     async fn add_local_content(&self, folder: String, kind: ContentKind) {
@@ -1993,6 +2144,9 @@ impl Worker {
             }
             _ => None,
         };
+        // kullanıcının seçtiği simge önce gelir
+        let own = icon_of.and_then(|f| crate::look::own(&self.paths.data, f, crate::art::Kind::Icon)).and_then(|p| std::fs::read(p).ok());
+        let icon = own.or_else(|| icon.map(|b| b.to_vec()));
         // büyük logo ya da JPEG de simge olabilsin: 256 px kareye sığdırılır
         let icon = icon.and_then(|b| icon_png(&b));
         let icons = self.paths.data.join("shortcuts");
@@ -2008,11 +2162,10 @@ impl Worker {
         Ok(made)
     }
 
-    /// Silinen paketin kısayolları (masaüstü ve menü).
-    fn remove_shortcuts(name: &str, folder: &str) {
-        for dir in vulu_update::shortcut::desktop_dir().into_iter().chain(vulu_update::shortcut::menu_dir()) {
-            vulu_update::shortcut::remove_play(&dir, name, folder);
-        }
+    /// Paketin kısayollarını siler (masaüstü ve menü); vardıysa true.
+    fn remove_shortcuts(name: &str, folder: &str) -> bool {
+        let dirs = vulu_update::shortcut::desktop_dir().into_iter().chain(vulu_update::shortcut::menu_dir());
+        dirs.filter(|d| vulu_update::shortcut::remove_play(d, name, folder)).count() > 0
     }
 
     /// Radyo çaları; ilk çağrıda kaydedilen ses düzeyiyle açılır.
@@ -2980,6 +3133,7 @@ mod tests {
             fullscreen: false,
             language: "en".into(),
             tray: true,
+            minimize: true,
             notify: false,
             beta: false,
             presence: "online".into(),
@@ -2992,6 +3146,7 @@ mod tests {
         assert_eq!(v["uiScale"], 1.25);
         assert_eq!(v["defaultRamGb"], 8);
         assert_eq!(v["javaMode"], "custom");
+        assert_eq!(v["onGameStart"], "minimize");
         assert_eq!(v["customJavaPath"], "/usr/bin/java");
         assert_eq!((v["gameWidth"].as_u64(), v["gameHeight"].as_u64()), (Some(1280), Some(720)));
         assert_eq!(v["language"], "en");

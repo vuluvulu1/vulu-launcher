@@ -26,8 +26,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "unstable-winit-030"] }
 tokio.workspace = true
 png = "0.18"
-# paket görsellerini küçültmek için (Slint zaten aynı sürümü png+jpeg ile derliyor)
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# paket görsellerini küçültmek için (Slint aynı sürümü png+jpeg ile derliyor; webp: seçilen ve eski launcher'dan taşınan resimler)
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 # jar içindeki mod simgesi ve sunucu simgesi (base64) için; çalışma alanında zaten derleniyor
 serde.workspace = true
 serde_json.workspace = true

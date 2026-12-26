@@ -9,6 +9,7 @@ pub mod fsutil;
 pub mod game_marker;
 pub mod instances;
 pub mod manual;
+pub mod memory;
 pub mod migrate;
 pub mod modscan;
 pub mod pack_apply;
@@ -18,6 +19,7 @@ pub mod publish;
 pub mod packs;
 pub mod paths;
 pub mod settings;
+pub mod storage;
 pub mod ui_state;
 
 pub use instances::{InstanceMeta, InstanceStore};

@@ -7,6 +7,8 @@ export struct CareRow {
     fix: string,
     /// "Kur" düğmesi gösterilsin mi.
     install: bool,
+    /// "Modu kapat" düğmesi gösterilsin mi.
+    turn-off: bool,
 }
 
 /// Bakım katmanı (çökme bulguları ve eksik bağımlılık uyarısı): bulgu/eksik satırları, isteğe bağlı "Kur", alttaki ana düğme.
@@ -22,6 +24,7 @@ export component CareBody inherits VerticalLayout {
     in property <bool> can-share;
     callback share();
     callback install(int);
+    callback mod-off(int);
     callback primary();
     callback close();
     spacing: 8px;
@@ -43,6 +46,7 @@ export component CareBody inherits VerticalLayout {
                         if r.fix != "": Text { text: r.fix; color: Theme.accent-edge; font-size: 11px; wrap: word-wrap; }
                     }
                     if r.install: GhostButton { icon: "download"; text: @tr("Kur"); enabled: !root.busy; clicked => { root.install(i); } }
+                    if r.turn-off: GhostButton { text: @tr("Modu kapat"); enabled: !root.busy; clicked => { root.mod-off(i); } }
                 }
             }
         }
