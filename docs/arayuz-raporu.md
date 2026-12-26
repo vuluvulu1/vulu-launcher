@@ -19,8 +19,8 @@ Karşılaştırılanlar: eski launcher'ın **meşale** teması, Prism, Modrinth 
 | Çevrimdışıyken Sunucular "topluluk görünmez" diyordu | İleti yanlış yerden söz ediyor | Düzeldi |
 | Ayarlar tek düz listeydi; Discord açma/kapama, seçeneklerle aynı görünüyordu | Neyin seçenek, neyin anahtar olduğu anlaşılmıyor | Deneysel dalda |
 | Başlayan açılış durdurulamıyordu | Yanlış pakete basan beklemek zorunda | Deneysel dalda |
-| Boş sayfalar tek satır yazı (ör. "Bu sekmede içerik yok.") | Ne yapılacağını söylemiyor | Açık |
-| Paket ayarlarında RAM seçimi resmin üstünde, "Ayarlardaki" yazısı belirsiz | Zor okunuyor, anlamı tahmin ediliyor | Açık |
+| Boş sayfalar tek satır yazı (ör. "Bu sekmede içerik yok.") | Ne yapılacağını söylemiyor | Deneysel dalda |
+| Paket ayarlarında RAM seçimi resmin üstünde, "Ayarlardaki" yazısı belirsiz | Zor okunuyor, anlamı tahmin ediliyor | Deneysel dalda |
 
 ## Meşalede olup bizde olmayan
 
@@ -43,9 +43,8 @@ Karşılaştırılanlar: eski launcher'ın **meşale** teması, Prism, Modrinth 
 
 ## Sıradaki, önerdiğim sıra
 
-1. Paket ayarlarının üst kısmı ve boş sayfalar
-2. Güncellemede nelerin değiştiği
-3. Oynama süresi
+1. Güncellemede nelerin değiştiği
+2. Oynama süresi
 
 ## Deneysel dal nasıl çalışır
 
@@ -54,6 +53,8 @@ Dal: `deneysel-arayuz`. Her değişiklik tek kayıttır; `git revert <kayıt>` y
 - `11aba17` ayarlar ekranı
 - `80799a3` Durdur düğmesi
 - `d651ce1` açılış süresi
+- `c8c90cc` Oyna'nın altında çubuk, mod kurulumu sol altta
+- `d347f32` paket ayarlarının üstü ve boş sayfalar
 
 ## Kaynaklar
 
