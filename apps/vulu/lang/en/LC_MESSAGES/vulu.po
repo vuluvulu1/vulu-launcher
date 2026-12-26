@@ -657,3 +657,33 @@ msgstr "Installation failed"
 
 msgid "Kurulumu iptal et"
 msgstr "Cancel installation"
+
+msgid "OYUN"
+msgstr "GAME"
+
+msgid "LAUNCHER"
+msgstr "LAUNCHER"
+
+msgid "BAŞKALARI NE GÖRSÜN"
+msgstr "WHAT OTHERS SEE"
+
+msgid "Oyunu tam ekran aç"
+msgstr "Open the game in full screen"
+
+msgid "Kapatınca tepside kal"
+msgstr "Stay in the tray when closed"
+
+msgid "Paket geçişinde efekt"
+msgstr "Effect when switching packs"
+
+msgid "Sürüm {}"
+msgstr "Version {}"
+
+msgid "Toplulukta"
+msgstr "In the community"
+
+msgid "Ne oynadığım"
+msgstr "What I'm playing"
+
+msgid "Discord'da ne oynadığım görünsün"
+msgstr "Show what I'm playing on Discord"

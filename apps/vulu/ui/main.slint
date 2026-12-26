@@ -497,7 +497,7 @@ export component MainWindow inherits Window {
             cancel-job => { root.cancel-job(); }
         }
     }
-    Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 700px; card-height: 510px; close => { root.close-modal(); }
+    Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 700px; card-height: 590px; close => { root.close-modal(); }
         SettingsBody {
             ram: root.s-ram; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
             game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; pack-fx: root.s-pack-fx; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord;
