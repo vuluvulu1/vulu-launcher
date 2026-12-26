@@ -279,6 +279,7 @@ export component MainWindow inherits Window {
     in property <bool> care-busy;
     in property <string> care-primary;
     callback care-install(int);
+    callback care-mod-off(int);
     callback care-primary-clicked();
     callback open-logs();
     callback install(string);
@@ -604,6 +605,7 @@ export component MainWindow inherits Window {
             primary-text: root.care-primary; can-share: root.care-can-share;
             share => { root.care-share(); }
             install(i) => { root.care-install(i); }
+            mod-off(i) => { root.care-mod-off(i); }
             primary => { root.care-primary-clicked(); }
             close => { root.close-modal(); }
         } }

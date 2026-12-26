@@ -44,7 +44,14 @@ pub fn crash_event(dir: &Path, started: SystemTime, code: Option<i32>, tail: &Ve
     let output = tail.iter().map(String::as_str).collect::<Vec<_>>().join("\n");
     let owner = vulu_core::modscan::class_owner(dir);
     let findings = crash::analyze(ExitFacts { code, jvm_crashed: inputs.jvm_crashed }, &inputs.report, &inputs.log, &output, Some(&*owner));
-    (!findings.is_empty()).then_some(Event::Crash(CrashReport { folder: dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), report_name: inputs.report_name, findings }))
+    if findings.is_empty() {
+        return None;
+    }
+    let folder = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let guilty = findings.iter().filter(|f| matches!(f.kind, crash::Kind::ModError | crash::Kind::Mixin));
+    let ids: Vec<String> = guilty.flat_map(|f| f.mod_ids.clone()).collect();
+    let culprits = dir.parent().map(|p| vulu_core::content::culprits(&vulu_core::InstanceStore::new(p), &folder, &ids)).unwrap_or_default();
+    Some(Event::Crash(CrashReport { folder, report_name: inputs.report_name, findings, culprits }))
 }
 
 impl Running {

@@ -804,3 +804,6 @@ msgstr "On"
 
 msgid "Kapalı"
 msgstr "Off"
+
+msgid "Modu kapat"
+msgstr "Turn the mod off"

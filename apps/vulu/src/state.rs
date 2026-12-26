@@ -579,6 +579,8 @@ pub struct CareRowData {
     pub fix: String,
     /// "Kur" ile kurulacak mod kimlikleri; boşsa düğme yok.
     pub install_ids: Vec<String>,
+    /// "Modu kapat" ile kapatılacak modlar; boşsa düğme yok.
+    pub culprits: Vec<vulu_core::content::Culprit>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -795,6 +797,8 @@ pub enum Update {
     /// `server`: Katıl'dan geldiyse "Yine de oyna" da o sunucuya bağlanır.
     MissingDeps { folder: String, items: Vec<(String, Vec<String>)>, join: Option<Join> },
     /// Bakım katmanındaki "Kur" bitti: `remaining` hâlâ eksik olan kimlikler.
+    /// Çökme kartından modlar kapatıldı (adları) ya da kapatılamadı.
+    CareModOff { files: Vec<String>, result: Result<String, String> },
     CareDone { ok: bool, text: String, remaining: Vec<String> },
     /// CurseForge içerik kurulumu bitti (`manual`: elle indirilecek dosya sayısı).
     ContentInstalled { text: String, manual: usize },
@@ -1490,6 +1494,20 @@ impl Home {
         self.care.busy = true;
         self.care.msg = Some((true, t(Msg::CareInstalling).to_string()));
         Some(Cmd::InstallMissing { folder: self.care.folder.clone(), ids })
+    }
+
+    /// Çökme kartındaki "Modu kapat" (satır `i`).
+    pub fn on_care_mod_off(&mut self, i: usize) -> Option<Cmd> {
+        if self.care.busy || self.game_active() {
+            return None;
+        }
+        let mods = self.care.rows.get(i)?.culprits.clone();
+        if mods.is_empty() {
+            return None;
+        }
+        self.care.busy = true;
+        self.care.msg = None;
+        Some(Cmd::TurnModsOff { folder: self.care.folder.clone(), mods })
     }
 
     /// Görülmemiş duyuru var mı (zil noktası).
@@ -2294,12 +2312,23 @@ impl Home {
                             detail: t(Msg::MissingRequiredBy).replace("{}", &by.join(", ")),
                             fix: String::new(),
                             install_ids: vec![id],
+                            culprits: vec![],
                         })
                         .collect(),
                     msg: None,
                     join,
                 };
                 self.modal = Modal::Care;
+            }
+            Update::CareModOff { files, result } => {
+                self.care.busy = false;
+                if result.is_ok() {
+                    self.care.rows.iter_mut().for_each(|r| r.culprits.retain(|c| !files.contains(&c.file)));
+                }
+                self.care.msg = Some(match result {
+                    Ok(names) => (true, t(Msg::CrashModOff).replace("{}", &names)),
+                    Err(e) => (false, e),
+                });
             }
             Update::CareDone { ok, text, remaining } => {
                 self.care.busy = false;
@@ -2405,7 +2434,9 @@ impl Home {
                         .map(|f| {
                             let (title, detail, fix) = crate::messages::crash_text(&f);
                             let missing = f.kind == vulu_core::crash::Kind::Missing;
-                            CareRowData { title, detail, fix, install_ids: if missing { f.mod_ids } else { vec![] } }
+                            let guilty = matches!(f.kind, vulu_core::crash::Kind::ModError | vulu_core::crash::Kind::Mixin);
+                            let culprits = c.culprits.iter().filter(|x| guilty && f.mod_ids.contains(&x.id)).cloned().collect();
+                            CareRowData { title, detail, fix, install_ids: if missing { f.mod_ids } else { vec![] }, culprits }
                         })
                         .collect(),
                     msg: None,
@@ -2610,12 +2641,17 @@ mod tests {
         let mut h = home(&[]);
         h.apply(Update::Instances(vec![inst("a")]));
         let finding = vulu_core::crash::Finding { kind: vulu_core::crash::Kind::ModError, mod_ids: vec!["x".into()], args: vec![] };
+        let culprit = vulu_core::content::Culprit { id: "x".into(), name: "X".into(), file: "mods/x.jar".into() };
         h.apply(Update::Instances(vec![inst("a"), inst("b")]));
         h.select(1); // oyuncu çöktükten sonra başka instance'a geçti
-        h.apply(Update::Play(Event::Crash(vulu_play::CrashReport { folder: "a".into(), report_name: None, findings: vec![finding] })));
+        h.apply(Update::Play(Event::Crash(vulu_play::CrashReport { folder: "a".into(), report_name: None, findings: vec![finding], culprits: vec![culprit.clone()] })));
         assert_eq!(h.care.folder, "a", "Kur çöken instance'a gider");
         h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(1), crashed: true })));
         assert_eq!(h.modal, Modal::Care);
+        assert_eq!(h.on_care_mod_off(0), Some(Cmd::TurnModsOff { folder: "a".into(), mods: vec![culprit] }));
+        assert!(h.on_care_mod_off(0).is_none(), "iki kez basılmaz");
+        h.apply(Update::CareModOff { files: vec!["mods/x.jar".into()], result: Ok("X".into()) });
+        assert!(h.care.rows[0].culprits.is_empty() && h.care.msg.as_ref().unwrap().0);
         assert_eq!(h.care.rows[0].title, "x modu çöktü");
         h.on_care_primary();
         assert_eq!(h.modal, Modal::Console);

@@ -616,6 +616,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_care_mod_off(move |i| act(&|h| h.on_care_mod_off(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
         ui.on_care_primary_clicked(move || act(&|h| h.on_care_primary()));
     }
     {

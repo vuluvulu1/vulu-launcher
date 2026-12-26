@@ -456,7 +456,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
         .unwrap_or_default();
     ui.set_manual(ModelRc::from(Rc::new(VecModel::from(manual))));
     let care: Vec<CareRow> =
-        h.care.rows.iter().map(|r| CareRow { title: r.title.clone().into(), detail: r.detail.clone().into(), fix: r.fix.clone().into(), install: !r.install_ids.is_empty() }).collect();
+        h.care.rows.iter().map(|r| CareRow { title: r.title.clone().into(), detail: r.detail.clone().into(), fix: r.fix.clone().into(), install: !r.install_ids.is_empty(), turn_off: !r.culprits.is_empty() }).collect();
     ui.set_care_rows(ModelRc::from(Rc::new(VecModel::from(care))));
     let (care_heading, care_primary) = match h.care.mode {
         crate::state::CareMode::Crash => (t(Msg::CrashHeading), t(Msg::CrashOpenConsole)),

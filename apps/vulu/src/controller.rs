@@ -113,6 +113,8 @@ pub enum Cmd {
     EditInstance { folder: String, name: String, mc: String, loader: String, loader_version: Option<String> },
     LoadContent(String),
     SetContentEnabled { folder: String, kind: ContentKind, file: String, on: bool },
+    /// Çökmenin suçlusu görünen modları kapat.
+    TurnModsOff { folder: String, mods: Vec<content::Culprit> },
     RemoveContent { folder: String, kind: ContentKind, file: String },
     /// Dosya seçiciyle bilgisayardan `.jar`/`.zip` ekle.
     AddLocalContent { folder: String, kind: ContentKind },
@@ -1038,6 +1040,11 @@ impl Worker {
             }
             Cmd::LoadContent(folder) => self.load_content(&folder).await,
             Cmd::SetContentEnabled { folder, kind, file, on } => self.content_change(&folder, move |s, f| content::set_enabled(s, f, kind, &file, on).map(|_| ())).await,
+            Cmd::TurnModsOff { folder, mods } => {
+                let result = self.turn_mods_off(&folder, mods.clone()).await;
+                self.send(Update::CareModOff { files: mods.into_iter().map(|m| m.file).collect(), result });
+                self.load_content(&folder).await;
+            }
             Cmd::RemoveContent { folder, kind, file } => self.content_change(&folder, move |s, f| content::remove(s, f, kind, &file)).await,
             Cmd::AddLocalContent { folder, kind } => self.add_local_content(folder, kind).await,
             Cmd::CfContentSearch { folder, kind, query, sort, page } => self.cf_content_search(CfContentKey { folder, kind, query, sort, page }).await,
@@ -1617,6 +1624,20 @@ impl Worker {
             Err(e) => self.send(Update::ContentMsg { ok: false, text: e.to_string() }),
         }
         self.load_content(folder).await;
+    }
+
+    async fn turn_mods_off(&self, folder: &str, mods: Vec<content::Culprit>) -> Result<String, String> {
+        self.try_take_instance_job(folder, Msg::ContentGameRunning).map_err(|(m, _)| t(m).to_string())?;
+        let (store, f) = (self.store(), folder.to_string());
+        let r = tokio::task::spawn_blocking(move || {
+            for m in &mods {
+                content::set_enabled(&store, &f, ContentKind::Mod, &m.file, false).map_err(|e| e.to_string())?;
+            }
+            Ok(mods.into_iter().map(|m| m.name).collect::<Vec<_>>().join(", "))
+        });
+        let r = r.await.unwrap_or_else(|e| Err(e.to_string()));
+        self.end_content_job();
+        r
     }
 
     async fn add_local_content(&self, folder: String, kind: ContentKind) {

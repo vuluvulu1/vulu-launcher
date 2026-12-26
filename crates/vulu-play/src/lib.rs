@@ -54,6 +54,8 @@ pub struct CrashReport {
     /// Çökme raporu dosyasının adı (`crash-reports/` içinde), yoksa `None`.
     pub report_name: Option<String>,
     pub findings: Vec<vulu_core::crash::Finding>,
+    /// Çökmenin suçlusu görünen, kullanıcının kapatabildiği modlar.
+    pub culprits: Vec<vulu_core::content::Culprit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
