@@ -41,6 +41,7 @@ export component Section inherits VerticalLayout {
 /// Birden çok seçenek: yan yana düğmeler. Açık/kapalı: anahtar.
 export component SettingsBody inherits Flickable {
     in property <int> ram;
+    in property <string> ram-warning;
     in property <bool> java-custom;
     in property <string> java-path;
     in property <string> game-width;
@@ -81,9 +82,9 @@ export component SettingsBody inherits Flickable {
         Section {
             title: @tr("OYUN");
             Row {
-                label: @tr("Varsayılan RAM");
-                Chip { y: 5px; text: @tr("Paketin önerdiği"); on: root.ram == 0; clicked => { root.set-ram(0); } }
-                for gb in [4, 8, 12, 16]: Chip { y: 5px; text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
+                label: @tr("Varsayılan RAM"); hint: root.ram-warning; hint-error: true;
+                Chip { y: (parent.height - self.height) / 2; text: @tr("Paketin önerdiği"); on: root.ram == 0; clicked => { root.set-ram(0); } }
+                for gb in [4, 8, 12, 16]: Chip { y: (parent.height - self.height) / 2; text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
             }
             Row {
                 label: "Java"; hint: root.java-custom ? root.java-path : "";

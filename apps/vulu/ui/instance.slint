@@ -46,6 +46,8 @@ export component PackPanel inherits Rectangle {
     in property <int> ram;
     /// Ayarlar'daki değer: pakete özel seçim yoksa bu geçerli
     in property <int> default-ram;
+    /// seçilen bellek bilgisayara fazla
+    in property <string> ram-warning;
     in property <bool> update;
     in property <bool> busy;
     callback close();
@@ -102,7 +104,14 @@ export component PackPanel inherits Rectangle {
                     Text { text: root.item.meta; color: Theme.ink-soft; font-size: 12px; overflow: elide; }
                 }
                 VerticalLayout {
-                    alignment: end; horizontal-stretch: 0;
+                    alignment: end; horizontal-stretch: 0; spacing: 4px;
+                    if root.ram-warning != "": HorizontalLayout {
+                        alignment: end;
+                        Rectangle {
+                            height: 20px; width: rw.preferred-width + 16px; border-radius: 6px; background: #101012d9;
+                            rw := Text { text: root.ram-warning; color: Theme.danger-soft; font-size: 11px; vertical-alignment: center; }
+                        }
+                    }
                     // resmin üstünde okunsun diye kendi koyu zemininde
                     Rectangle {
                         height: 38px; width: mem.preferred-width; border-radius: 10px; background: #101012d9;

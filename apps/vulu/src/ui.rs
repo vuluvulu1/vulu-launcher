@@ -146,6 +146,12 @@ fn kind_text(k: Kind) -> &'static str {
     })
 }
 
+/// Oyuna bu kadar bellek ayırmak bilgisayara fazlaysa uyarı (0 GB: seçim yok).
+fn ram_warning(gb: u32) -> slint::SharedString {
+    static TOTAL: std::sync::LazyLock<Option<u64>> = std::sync::LazyLock::new(vulu_core::memory::total);
+    vulu_core::memory::too_much(gb, *TOTAL).map(|t_gb| t(Msg::RamTooMuch).replace("{}", &t_gb.to_string())).unwrap_or_default().into()
+}
+
 fn size_text(n: u32) -> slint::SharedString {
     if n == 0 { "".into() } else { n.to_string().into() }
 }
@@ -426,7 +432,11 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_pack_msg_ok(pack_ok);
     ui.set_inst_modpack_version(cur.map(|c| c.modpack_version.clone()).unwrap_or_default().into());
     ui.set_inst_update(cur.is_some_and(|c| c.update_available) && h.online);
-    ui.set_inst_ram(cur.map_or(0, |c| c.ram_gb as i32));
+    let ram = cur.map_or(0, |c| c.ram_gb);
+    ui.set_inst_ram(ram as i32);
+    // 0: paket Ayarlar'daki değeri, o da yoksa 4 GB'ı kullanır
+    let general = if h.settings.ram_gb > 0 { h.settings.ram_gb } else { 4 };
+    ui.set_inst_ram_warning(ram_warning(if ram > 0 { ram } else { general }));
     let (note, summary, rows) = cur.map(|c| changes_view(&c.changes)).unwrap_or_default();
     ui.set_change_note(note.into());
     ui.set_change_summary(summary.into());
@@ -494,6 +504,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_bk_msg_ok(bk_ok);
     let f = &h.settings;
     ui.set_s_ram(f.ram_gb as i32);
+    ui.set_s_ram_warning(ram_warning(f.ram_gb));
     ui.set_s_java_custom(f.java_custom);
     ui.set_s_java_path(f.java_path.clone().into());
     ui.set_s_width(size_text(f.width));
