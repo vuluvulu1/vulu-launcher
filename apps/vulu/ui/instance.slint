@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { JobStrip, PrimaryButton, GhostButton, Chip, Tile, Icon, RowCard, IconButton } from "widgets.slint";
+import { Link, JobStrip, PrimaryButton, GhostButton, Chip, Tile, Icon, RowCard, IconButton } from "widgets.slint";
 import { InstanceRow, PackIcon } from "home.slint";
 
 export struct ManualRow {
@@ -129,7 +129,7 @@ export component PackPanel inherits Rectangle {
                 Rectangle { }
                 if !root.confirm && root.update: HorizontalLayout {
                     spacing: 8px; padding-right: 10px;
-                    Text { text: @tr("Yeni sürüm var"); color: Theme.accent-edge; font-size: 12px; vertical-alignment: center; }
+                    Link { text: @tr("Neler değişti?"); font-size: 12px; vertical-alignment: center; clicked => { root.select-tab(8); } }
                     PrimaryButton { y: 6px; height: 30px; icon: "download"; text: @tr("Güncelle ve oyna"); enabled: !root.busy; clicked => { root.update-now(); } }
                 }
                 if !root.confirm: HorizontalLayout {
@@ -226,14 +226,52 @@ export component ManualBody inherits VerticalLayout {
     }
 }
 
+/// Güncellemedeki bir değişiklik.
+export struct ChangeRow {
+    /// 0 yeni, 1 güncellendi, 2 kaldırıldı, 3 oyun/yükleyici sürümü
+    kind: int,
+    title: string,
+    detail: string,
+}
+
+/// Paketin yeni sürümü: yayınlayanın notu, özet ve değişen her şey.
 export component UpdateBody inherits VerticalLayout {
+    in property <string> note;
+    in property <string> summary;
+    in property <[ChangeRow]> rows;
+    in property <bool> busy;
     callback choose(bool);
-    spacing: 14px;
-    Text { text: @tr("Bu paketin yeni bir sürümü var. Şimdi güncellemek ister misin?"); color: Theme.ink-soft; font-size: 14px; wrap: word-wrap; }
-    Rectangle { }
+    spacing: 10px;
+    if root.note != "": Text {
+        text: root.note; color: Theme.ink; font-size: 13px; wrap: word-wrap; overflow: elide; max-height: 88px;
+    }
+    Text { text: root.summary; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+    if root.rows.length == 0: Rectangle { }
+    if root.rows.length > 0: Rectangle {
+        vertical-stretch: 1; border-radius: Theme.radius; background: Theme.well; clip: true;
+        Flickable {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                padding-top: 6px; padding-bottom: 6px;
+                for r in root.rows: HorizontalLayout {
+                    height: 26px; padding-left: 12px; padding-right: 12px; spacing: 10px;
+                    Text {
+                        width: 10px; text: r.kind == 0 ? "+" : r.kind == 2 ? "−" : "↑"; font-size: 13px; font-weight: 600; vertical-alignment: center;
+                        color: r.kind == 0 ? Theme.ok : r.kind == 2 ? Theme.danger-soft : Theme.accent-edge;
+                    }
+                    Text { text: r.title; color: r.kind == 2 ? Theme.muted : Theme.ink; font-size: 12.5px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0; }
+                    if r.detail != "": Text {
+                        text: r.detail; color: Theme.muted; font-size: 11px; vertical-alignment: center; horizontal-alignment: right;
+                        overflow: elide; max-width: 190px; horizontal-stretch: 0;
+                    }
+                }
+            }
+        }
+    }
     HorizontalLayout {
         spacing: 8px; alignment: end;
-        GhostButton { text: @tr("Şimdilik oyna"); clicked => { root.choose(false); } }
-        PrimaryButton { width: 170px; text: @tr("Güncelle ve oyna"); clicked => { root.choose(true); } }
+        GhostButton { text: @tr("Şimdilik oyna"); enabled: !root.busy; clicked => { root.choose(false); } }
+        PrimaryButton { width: 170px; text: @tr("Güncelle ve oyna"); enabled: !root.busy; clicked => { root.choose(true); } }
     }
 }

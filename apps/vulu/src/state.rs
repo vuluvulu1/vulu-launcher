@@ -24,6 +24,8 @@ pub struct InstanceView {
     /// "142 mod · 3 dünya · son oyun dün" (boş olabilir)
     pub facts: String,
     pub update_available: bool,
+    /// Güncelleme neyi değiştirecek (güncelleme yoksa boş).
+    pub changes: vulu_core::packs::PackChanges,
     /// Elle indirilip yerine konması gereken dosyalar.
     pub pending_manual: Vec<ManualRow>,
     /// 0 = ayarlardaki.
@@ -307,6 +309,7 @@ impl InstanceView {
             meta_line: parts.join(" · "),
             facts: String::new(),
             update_available: pack.is_some_and(|p| update_available(meta, p)),
+            changes: pack.filter(|p| update_available(meta, p)).map(|p| vulu_core::packs::changes(meta, p)).unwrap_or_default(),
             pending_manual: meta
                 .pending_manual
                 .iter()

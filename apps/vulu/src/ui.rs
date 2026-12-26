@@ -9,7 +9,7 @@ use vulu_play::Stage;
 use crate::messages::{Msg, t};
 use crate::state::{Home, Modal, PlayButton, Screen};
 use crate::state::CfFileRow as StFile;
-use crate::{CareRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InstanceRow, MainWindow, ManualRow, PackRow, WorldRow};
+use crate::{CareRow, ChangeRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InstanceRow, MainWindow, ManualRow, PackRow, WorldRow};
 use crate::state::CfState;
 use vulu_core::backups::Kind;
 
@@ -73,6 +73,30 @@ fn sync_boot(ui: &MainWindow, h: &Home) {
             });
         }
     });
+}
+
+/// Paket güncellemesinin içeriği: (yayınlayanın notları, özet, satırlar).
+pub fn changes_view(c: &vulu_core::packs::PackChanges) -> (String, String, Vec<ChangeRow>) {
+    let row = |kind: i32, title: &str, detail: String| ChangeRow { kind, title: title.into(), detail: detail.into() };
+    let arrow = |a: &str, b: &str| if a == b || a.is_empty() || b.is_empty() { String::new() } else { format!("{a} → {b}") };
+    let mut rows = Vec::new();
+    rows.extend(c.game.iter().map(|(n, a, b)| row(3, if n.is_empty() { t(Msg::ChangeLoader) } else { n }, arrow(a, b))));
+    rows.extend(c.added.iter().map(|m| row(0, m, String::new())));
+    rows.extend(c.updated.iter().map(|(m, a, b)| row(1, m, arrow(a, b))));
+    rows.extend(c.removed.iter().map(|m| row(2, m, String::new())));
+    let parts: Vec<String> = [(Msg::ChangeAdded, c.added.len()), (Msg::ChangeUpdated, c.updated.len()), (Msg::ChangeRemoved, c.removed.len())]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(m, n)| t(m).replace("{}", &n.to_string()))
+        .collect();
+    let summary = if !parts.is_empty() {
+        parts.join(" · ")
+    } else if !c.game.is_empty() {
+        t(Msg::ChangeGameOnly).into()
+    } else {
+        t(Msg::ChangeFilesOnly).into()
+    };
+    (c.notes.join("\n"), summary, rows)
 }
 
 /// Güncelleme şeridi: (tür, metin, ilerleme 0–1).
@@ -389,6 +413,10 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_inst_modpack_version(cur.map(|c| c.modpack_version.clone()).unwrap_or_default().into());
     ui.set_inst_update(cur.is_some_and(|c| c.update_available) && h.online);
     ui.set_inst_ram(cur.map_or(0, |c| c.ram_gb as i32));
+    let (note, summary, rows) = cur.map(|c| changes_view(&c.changes)).unwrap_or_default();
+    ui.set_change_note(note.into());
+    ui.set_change_summary(summary.into());
+    ui.set_change_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
     let manual: Vec<ManualRow> = cur
         .map(|c| {
             c.pending_manual
@@ -562,6 +590,16 @@ mod tests {
         );
         assert_eq!(play_view(&PlayButton::Busy { stage: Stage::Java, pct: None }).2, "Java hazırlanıyor");
         assert_eq!(play_view(&PlayButton::InGame).1, "Oyunda");
+        let c = vulu_core::packs::PackChanges {
+            notes: vec!["yeni harita".into()],
+            added: vec!["Sodium".into()],
+            updated: vec![("Iris".into(), "1.0".into(), "1.1".into()), ("Lithium".into(), "2".into(), "2".into())],
+            ..Default::default()
+        };
+        let (note, summary, rows) = changes_view(&c);
+        assert_eq!((note.as_str(), summary.as_str()), ("yeni harita", "1 yeni · 2 güncellendi"));
+        assert_eq!(rows.iter().map(|r| (r.kind, r.detail.as_str())).collect::<Vec<_>>(), [(0, ""), (1, "1.0 → 1.1"), (1, "")]);
+        assert_eq!(changes_view(&Default::default()).1, t(Msg::ChangeFilesOnly));
         assert_eq!(boot_view(12, None), ("Oyun açılıyor · 12 sn".into(), -1.0));
         assert_eq!(boot_view(10, Some(40)), ("Oyun açılıyor · 10 sn / genelde 40 sn".into(), 0.25));
         assert_eq!(boot_view(90, Some(40)).1, 0.95, "tahmini aşınca dolmuş görünmez");

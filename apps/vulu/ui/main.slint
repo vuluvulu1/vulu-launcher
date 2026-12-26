@@ -7,7 +7,7 @@ import { Modal } from "modal.slint";
 import { SplashWindow } from "splash.slint";
 import { AddPackBody, PackRow } from "add_pack.slint";
 import { CfView, CfVerView, CfRow, CfFileRow, CfVersionsBody } from "curseforge.slint";
-import { PackPanel, VerifyBody, ManualBody, UpdateBody, ManualRow } from "instance.slint";
+import { PackPanel, VerifyBody, ManualBody, UpdateBody, ManualRow, ChangeRow } from "instance.slint";
 import { CreateView } from "create_instance.slint";
 import { ContentBody, ContentView, ContentRowView } from "content.slint";
 import { BackupsBody, WorldRow, BackupRow } from "backups.slint";
@@ -124,6 +124,9 @@ export component MainWindow inherits Window {
     callback content-cf-install(int);
     in property <bool> inst-update;
     in property <int> inst-ram;
+    in property <string> change-note;
+    in property <string> change-summary;
+    in property <[ChangeRow]> change-rows;
     in property <[ManualRow]> manual;
     // yedek galerisi
     in property <[WorldRow]> worlds;
@@ -587,8 +590,16 @@ export component MainWindow inherits Window {
             open-folder => { root.open-folder(); }
             recheck => { root.recheck-manual(); }
         } }
-    Modal { open: root.modal == 8; title: @tr("Güncelleme var"); card-height: 200px; close => { root.close-modal(); }
-        UpdateBody { choose(u) => { root.update-choice(u); } } }
+    Modal {
+        open: root.modal == 8; title: @tr("Güncelleme var"); subtitle: root.instances.length > 0 ? root.instances[root.selected].name : "";
+        card-height: root.change-rows.length == 0 ? (root.change-note == "" ? 200px : 290px) : 416px; close => { root.close-modal(); }
+        UpdateBody {
+            vertical-stretch: 1;
+            note: root.change-note; summary: root.change-summary; rows: root.change-rows;
+            busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
+            choose(u) => { root.update-choice(u); }
+        }
+    }
 
     // kenarlardan boyutlandırma (büyütülmüşken ve tam ekranda kapalı)
     if !root.win-max && !root.win-full: Rectangle {
