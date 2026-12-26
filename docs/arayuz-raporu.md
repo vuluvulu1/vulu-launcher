@@ -57,6 +57,14 @@ Dal: `deneysel-arayuz`. Her değişiklik tek kayıttır; `git revert <kayıt>` y
 - `dcd1c15` güncellemede nelerin değiştiği
 - `67f5c5c` oynama süresi
 
+Dal: `deneysel-ozellikler`.
+
+- `0079756` dünyayı Dünyalar sekmesinden doğrudan açma
+- `293bb4a` paketi kopyalama
+- `7ccb5b3` yeni pakete oyun ayarlarını taşıma
+- `52f8a9e` launcher'dan arkadaş ekleme
+- `4a9b21c` Windows bildirimi (Ayarlar'dan kapatılır)
+
 ## Kaynaklar
 
 - [NN/g: Progress indicators](https://nngroup.com/articles/progress-indicators)
