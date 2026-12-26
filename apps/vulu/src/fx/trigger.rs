@@ -134,10 +134,17 @@ mod live {
             gpu::warm_in_background();
         }
     }
+
+    /// Çıkışta: efekt durur, ekran kartı main bitmeden bırakılır. İş parçacığı yerellerinin yıkımına kalırsa
+    /// wgpu kendi yerellerine erişemeyip süreci çökertir (çıkış kodu 122).
+    pub fn shutdown() {
+        overlay::stop();
+        gpu::release();
+    }
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-pub use live::{keep_ready, on_select};
+pub use live::{keep_ready, on_select, shutdown};
 
 /// Ekran kartı yolu olmayan platformlar: her zaman sade.
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -149,6 +156,9 @@ pub fn on_select(ui: &crate::MainWindow, p: Pick, apply: impl FnOnce()) {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn keep_ready(_want: bool) {}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn shutdown() {}
 
 #[cfg(test)]
 mod tests {

@@ -1122,7 +1122,9 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         });
     }
     // pencere gizlenince (tepsi) döngü sürer; çıkış yalnız quit_event_loop ile
-    slint::run_event_loop_until_quit()?;
+    let looped = slint::run_event_loop_until_quit();
+    fx::trigger::shutdown();
+    looped?;
     // 10 sn dolmadan temiz çıkış: pencere göründüyse yeni sürüm sağlıklıdır (yoksa çalışan sürüm geri alınırdı)
     let restart_set = RESTART.with(|r| r.borrow().is_some());
     if let (true, Some(exe)) = (
