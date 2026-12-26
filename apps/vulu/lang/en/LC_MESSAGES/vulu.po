@@ -7,8 +7,8 @@ msgstr ""
 msgid "Ayarlar"
 msgstr "Settings"
 
-msgid "Ayarlardaki"
-msgstr "From settings"
+msgid "Genel ayar ({} GB)"
+msgstr "Global setting ({} GB)"
 
 msgid "Bağlanıyor…"
 msgstr "Connecting…"
@@ -310,11 +310,11 @@ msgstr "Also get beta versions"
 msgid "Şimdi denetle"
 msgstr "Check now"
 
-msgid "Bu dünyanın yedeği yok."
-msgstr "This world has no backups."
+msgid "Bu dünyanın yedeği yok"
+msgstr "This world has no backups"
 
-msgid "Bu instance'ta henüz dünya yok."
-msgstr "This instance has no worlds yet."
+msgid "Henüz dünya yok"
+msgstr "No worlds yet"
 
 msgid "Evet, geri yükle"
 msgstr "Yes, restore"
@@ -451,8 +451,8 @@ msgstr "Older"
 msgid "Gönder"
 msgstr "Send"
 
-msgid "Henüz arkadaşın yok."
-msgstr "You have no friends yet."
+msgid "Henüz arkadaşın yok"
+msgstr "You have no friends yet"
 
 msgid "Katıl"
 msgstr "Join"
