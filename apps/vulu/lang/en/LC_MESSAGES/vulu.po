@@ -807,3 +807,15 @@ msgstr "Off"
 
 msgid "Modu kapat"
 msgstr "Turn the mod off"
+
+msgid "Seç"
+msgstr "Select"
+
+msgid "{} seçili"
+msgstr "{} selected"
+
+msgid "Hepsini seç"
+msgstr "Select all"
+
+msgid "Hiçbirini seçme"
+msgstr "Select none"

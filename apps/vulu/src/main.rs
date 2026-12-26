@@ -778,6 +778,39 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         });
     }
     {
+        // arama ve çoklu seçim
+        let a = act.clone();
+        ui.on_content_search(move |q| {
+            a(&|h| {
+                h.on_content_filter(&q);
+                None
+            })
+        });
+        let a = act.clone();
+        ui.on_content_pick_mode(move |on| {
+            a(&|h| {
+                h.on_content_pick_mode(on);
+                None
+            })
+        });
+        let a = act.clone();
+        ui.on_content_pick(move |i| {
+            a(&|h| {
+                h.on_content_pick(i.max(0) as usize);
+                None
+            })
+        });
+        let a = act.clone();
+        ui.on_content_pick_all(move || {
+            a(&|h| {
+                h.on_content_pick_all();
+                None
+            })
+        });
+        let a = act.clone();
+        ui.on_content_picked_enable(move |on| a(&|h| h.on_content_picked_enable(on)));
+    }
+    {
         let act = act.clone();
         ui.on_content_toggle(move |i| act(&|h| h.on_content_toggle(i.max(0) as usize)));
     }

@@ -219,13 +219,16 @@ pub fn content_view(h: &Home) -> ContentView {
             enabled: r.enabled,
             locked: r.locked,
             confirm: c.confirm.as_deref() == Some(r.file.as_str()),
+            picked: c.picked.as_ref().is_some_and(|p| p.contains(&r.file)),
         }})
         .collect();
-    let empty = rows.is_empty() && c.error.is_none() && !c.loading;
+    let empty = rows.is_empty() && c.filter.is_empty() && c.error.is_none() && !c.loading;
     let status = if let Some(e) = &c.error {
         e.clone()
     } else if c.loading {
         t(Msg::CfLoading).into()
+    } else if rows.is_empty() && !empty {
+        t(Msg::ContentNoMatch).into()
     } else {
         String::new()
     };
@@ -244,6 +247,9 @@ pub fn content_view(h: &Home) -> ContentView {
         cf_open: c.cf_open,
         checking: c.checking,
         has_stable_updates: c.updates.iter().any(|u| u.stable),
+        picking: c.picked.is_some(),
+        picked: c.picked.as_ref().map_or(0, |p| p.len() as i32),
+        all_picked: h.content_all_picked(),
     }
 }
 
@@ -414,6 +420,9 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_cf_ver(cf_ver_view(h));
     ui.set_create(create_view(h));
     ui.set_content(content_view(h));
+    if ui.get_content_filter() != h.content.filter.as_str() {
+        ui.set_content_filter(h.content.filter.as_str().into());
+    }
     ui.set_content_cf(cf_view_for(&h.content.cf, h.content_can_change()));
     ui.set_inst_cf(cur.is_some_and(|c| c.cf_modpack));
     ui.set_inst_own(cur.is_some_and(|c| !c.shared_pack));

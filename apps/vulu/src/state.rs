@@ -345,12 +345,21 @@ pub struct ContentState {
     pub msg: Option<(bool, String)>,
     /// Silme onayı bekleyen dosya.
     pub confirm: Option<String>,
+    /// Arama kutusundaki metin.
+    pub filter: String,
+    /// Çoklu seçim açıkken seçilen dosyalar.
+    pub picked: Option<std::collections::HashSet<String>>,
     pub cf_open: bool,
     pub cf: CfState,
     requested: Option<CfContentKey>,
     /// Son denetimde bulunan mod güncellemeleri.
     pub updates: Vec<vulu_core::content::ModUpdate>,
     pub checking: bool,
+}
+
+/// Aramada büyük/küçük harf ve ı/i ayrımı yok.
+fn fold(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| *c != '\u{307}').map(|c| if c == 'ı' { 'i' } else { c }).collect()
 }
 
 /// 950 → "950", 12 300 → "12.3K", 4 560 000 → "4.6M".
@@ -1810,9 +1819,60 @@ impl Home {
         [ContentKind::Mod, ContentKind::ResourcePack, ContentKind::Shader][self.content.tab.min(2)]
     }
 
-    /// Açık sekmedeki satırlar.
+    /// Açık sekmedeki, aramaya uyan satırlar.
     pub fn content_rows(&self) -> Vec<&ContentRow> {
-        self.content.rows.iter().filter(|r| usize::from(r.kind) == self.content.tab).collect()
+        let q = fold(self.content.filter.trim());
+        let fits = |r: &&ContentRow| usize::from(r.kind) == self.content.tab && (q.is_empty() || fold(&r.title).contains(&q) || fold(&r.file).contains(&q));
+        self.content.rows.iter().filter(fits).collect()
+    }
+
+    pub fn on_content_filter(&mut self, text: &str) {
+        self.content.filter = text.into();
+        self.content.confirm = None;
+    }
+
+    /// Çoklu seçimi açar ya da kapatır.
+    pub fn on_content_pick_mode(&mut self, on: bool) {
+        self.content.picked = (on && self.content_editable()).then(Default::default);
+        self.content.confirm = None;
+    }
+
+    pub fn on_content_pick(&mut self, i: usize) {
+        let Some(file) = self.content_rows().get(i).filter(|r| !r.locked).map(|r| r.file.clone()) else { return };
+        if let Some(p) = &mut self.content.picked
+            && !p.remove(&file)
+        {
+            p.insert(file);
+        }
+    }
+
+    /// Görünen satırların hepsi seçili mi.
+    pub fn content_all_picked(&self) -> bool {
+        let Some(p) = &self.content.picked else { return false };
+        let rows = self.content_rows();
+        rows.iter().any(|r| !r.locked) && rows.iter().all(|r| r.locked || p.contains(&r.file))
+    }
+
+    /// Görünen satırların hepsini seçer; hepsi seçiliyse seçimi boşaltır.
+    pub fn on_content_pick_all(&mut self) {
+        let all = self.content_all_picked();
+        let files: Vec<String> = self.content_rows().iter().filter(|r| !r.locked).map(|r| r.file.clone()).collect();
+        if let Some(p) = &mut self.content.picked {
+            if all { p.clear() } else { p.extend(files) }
+        }
+    }
+
+    /// Seçilenleri açar ya da kapatır; seçim biter.
+    pub fn on_content_picked_enable(&mut self, on: bool) -> Option<Cmd> {
+        if !self.content_can_change() {
+            return None;
+        }
+        let picked = self.content.picked.as_ref().filter(|p| !p.is_empty())?;
+        let kind = self.content_kind();
+        let rows = self.content.rows.iter().filter(|r| usize::from(r.kind) == self.content.tab && r.enabled != on && picked.contains(&r.file));
+        let files: Vec<String> = rows.map(|r| r.file.clone()).collect();
+        self.content.picked = None;
+        (!files.is_empty()).then(|| Cmd::SetManyEnabled { folder: self.content.folder.clone(), kind, files, on })
     }
 
     /// vulu Packs instance'ının içeriği salt okunur.
@@ -1842,6 +1902,8 @@ impl Home {
         if i < 3 {
             self.content.tab = i;
             self.content.confirm = None;
+            self.content.filter.clear();
+            self.content.picked = None;
             self.content.cf_open = false;
             self.content.cf = CfState::default();
             self.content.requested = None;
@@ -3411,6 +3473,36 @@ mod tests {
         h.content.rows[0].can_rollback = true;
         h.content.rows[0].project_id = 7;
         assert!(matches!(h.on_content_rollback(0), Some(Cmd::RollbackMod { project_id: 7, .. })));
+    }
+
+    #[test]
+    fn content_search_and_picking_several() {
+        let mut h = own_home();
+        loaded(&mut h, "own");
+        h.content.rows[0].title = "Işık Modu".into();
+        h.on_content_filter(" IŞIK");
+        assert_eq!(h.content_rows().len(), 1);
+        h.on_content_filter("isik");
+        assert!(h.content_rows().is_empty(), "ş, s sayılmaz");
+        h.on_content_filter("");
+        h.on_content_pick(0);
+        assert!(h.content.picked.is_none(), "seçim kapalıyken seçilmez");
+        h.on_content_pick_mode(true);
+        h.on_content_pick(1);
+        assert!(h.content.picked.as_ref().unwrap().is_empty(), "kilitli öğe seçilmez");
+        assert!(h.on_content_picked_enable(false).is_none() && h.content.picked.is_some(), "seçim boş");
+        h.on_content_pick_all();
+        assert!(h.content_all_picked());
+        let want = Cmd::SetManyEnabled { folder: "own".into(), kind: vulu_core::content::Kind::Mod, files: vec!["mods/a.jar".into()], on: false };
+        assert_eq!(h.on_content_picked_enable(false), Some(want));
+        assert!(h.content.picked.is_none());
+        h.on_content_pick_mode(true);
+        h.on_content_pick_all();
+        h.on_content_pick_all();
+        assert!(h.content.picked.as_ref().unwrap().is_empty(), "ikincisi boşaltır");
+        h.on_content_filter("x");
+        h.on_content_tab(1);
+        assert!(h.content.filter.is_empty() && h.content.picked.is_none());
     }
 
     #[test]

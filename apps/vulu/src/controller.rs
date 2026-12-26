@@ -113,6 +113,8 @@ pub enum Cmd {
     EditInstance { folder: String, name: String, mc: String, loader: String, loader_version: Option<String> },
     LoadContent(String),
     SetContentEnabled { folder: String, kind: ContentKind, file: String, on: bool },
+    /// Çoklu seçimle aç/kapat.
+    SetManyEnabled { folder: String, kind: ContentKind, files: Vec<String>, on: bool },
     /// Çökmenin suçlusu görünen modları kapat.
     TurnModsOff { folder: String, mods: Vec<content::Culprit> },
     RemoveContent { folder: String, kind: ContentKind, file: String },
@@ -1040,6 +1042,11 @@ impl Worker {
             }
             Cmd::LoadContent(folder) => self.load_content(&folder).await,
             Cmd::SetContentEnabled { folder, kind, file, on } => self.content_change(&folder, move |s, f| content::set_enabled(s, f, kind, &file, on).map(|_| ())).await,
+            Cmd::SetManyEnabled { folder, kind, files, on } => {
+                // biri olmazsa ötekiler yine yapılır; ilk hata gösterilir
+                let each = move |s: &InstanceStore, f: &str| files.iter().map(|x| content::set_enabled(s, f, kind, x, on).map(|_| ())).fold(Ok(()), |a, r| a.and(r));
+                self.content_change(&folder, each).await
+            }
             Cmd::TurnModsOff { folder, mods } => {
                 let result = self.turn_mods_off(&folder, mods.clone()).await;
                 self.send(Update::CareModOff { files: mods.into_iter().map(|m| m.file).collect(), result });
