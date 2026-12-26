@@ -57,6 +57,8 @@ pub enum Cmd {
     /// Paketi dünyaları ve modlarıyla kopyala.
     CopyInstance(String),
     SetRam { folder: String, gb: u32 },
+    /// Paketlerin yeni sırası (klasörler).
+    SaveOrder(Vec<String>),
     /// Pakete özel oyun ayarları.
     SetPackGame { folder: String, game: vulu_core::instances::PackGame },
     /// Dosya seçiciyle yalnız bu pakette kullanılacak Java.
@@ -485,7 +487,7 @@ async fn dispatch(w: &Arc<Worker>, cmd: Cmd) {
     {
         let w = w.clone();
         // açık sohbet hemen bildirilir: ardından gelen yükleme okundu işaretini buna göre koyar
-        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SetPackGame { .. } | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::CancelPlay | Cmd::DmFocus(_)) {
+        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SetPackGame { .. } | Cmd::SaveOrder(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::CancelPlay | Cmd::DmFocus(_)) {
             w.handle(cmd).await;
         } else {
             tokio::spawn(async move { w.handle(cmd).await });
@@ -656,7 +658,9 @@ impl Worker {
 
     async fn refresh_instances(&self) {
         let store = InstanceStore::new(&self.paths.instances());
-        let list = store.list();
+        let mut list = store.list();
+        let st = self.ui_state();
+        list.sort_by_key(|m| st.rank(&m.folder));
         let online = *self.online.lock().unwrap();
         let remote = if online { packs::list(&self.net).await.unwrap_or_default() } else { vec![] };
         let played = vulu_core::playtime::load(&self.paths.playtime());
@@ -826,6 +830,12 @@ impl Worker {
                 let _f = self.files.lock().unwrap();
                 let mut st = self.ui_state();
                 st.selected = Some(folder);
+                let _ = st.save(&self.paths.ui_state());
+            }
+            Cmd::SaveOrder(order) => {
+                let _f = self.files.lock().unwrap();
+                let mut st = self.ui_state();
+                st.order = order;
                 let _ = st.save(&self.paths.ui_state());
             }
             Cmd::LoadPacks => self.load_packs().await,

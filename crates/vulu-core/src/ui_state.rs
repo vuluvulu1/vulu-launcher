@@ -14,6 +14,9 @@ pub struct UiState {
     /// Seçili instance klasörü.
     #[serde(default)]
     pub selected: Option<String>,
+    /// Paketlerin kullanıcının sürükleyerek verdiği sırası (klasörler).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
     /// Görülen son duyurunun kimliği.
     #[serde(default)]
     pub seen_announcement: Option<String>,
@@ -38,6 +41,11 @@ impl UiState {
 
     pub fn save(&self, path: &Path) -> Result<()> {
         save_json(path, self)
+    }
+
+    /// Kullanıcının sırasındaki yeri; sıralanmamış (yeni) paketler sona, eskisi gibi kendi sıralarıyla gelir.
+    pub fn rank(&self, folder: &str) -> usize {
+        self.order.iter().position(|f| f == folder).unwrap_or(usize::MAX)
     }
 
     /// Çevrimdışı oynama yalnız sahipliği kayıtlı hesaba (kullanıcı kararı 2026-12-06).

@@ -494,6 +494,8 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     {
         let act = act.clone();
         let weak = ui.as_weak();
+        let a = act.clone();
+        ui.on_reorder(move |from, to| a(&|h| h.on_reorder(from.max(0) as usize, to.max(0) as usize)));
         ui.on_select(move |i| {
             let i = i.max(0) as usize;
             // efekt kararı için seçimden önceki durum

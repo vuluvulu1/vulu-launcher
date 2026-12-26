@@ -33,14 +33,15 @@ export component PackIcon inherits Rectangle {
     if !root.item.has-icon: Text { text: root.item.initial; font-size: root.height * 0.44; font-weight: 700; color: #ffffff; accessible-role: none; }
 }
 
-/// Sol sütundaki paket satırı.
+/// Sol sütundaki paket satırı. Fareyi listenin üstündeki tek alan izler (sürükleyerek sıralama).
 component PackCard inherits Rectangle {
     in property <InstanceRow> item;
     in property <bool> current;
+    in property <bool> hover;
     callback clicked();
     height: 52px;
     border-radius: Theme.radius;
-    background: root.current ? #ffffff1f : touch.has-hover ? #ffffff0f : transparent;
+    background: root.current ? #ffffff1f : root.hover ? #ffffff0f : transparent;
     animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.item.name;
@@ -57,10 +58,6 @@ component PackCard inherits Rectangle {
             Text { text: root.item.meta; color: root.current ? Theme.ink-soft : Theme.dim; font-size: 11px; overflow: elide; }
         }
         if root.item.update: Dot { y: (parent.height - self.height) / 2; }
-    }
-    touch := TouchArea {
-        clicked => { root.clicked(); }
-        mouse-cursor: pointer;
     }
 }
 
@@ -187,6 +184,7 @@ export component HomeScreen inherits Rectangle {
     callback play();
     callback cancel-play();
     callback select(int);
+    callback reorder(int, int);
     callback open-modal(int);
     in property <string> radio-now;
     in property <int> dm-unread;
@@ -230,14 +228,41 @@ export component HomeScreen inherits Rectangle {
         Rectangle { x: parent.width - 1px; width: 1px; background: #ffffff14; }
         Text { x: 18px; y: 12px; height: 30px; text: "vulu"; font-family: Theme.serif; font-size: 21px; font-weight: 600; color: Theme.ink-bright; vertical-alignment: center; }
         Heading { x: 18px; y: 50px; height: 14px; text: @tr("PAKETLER"); }
-        Flickable {
+        packs := Flickable {
             x: 10px; y: 72px; width: parent.width - 20px; height: parent.height - self.y - 58px - root.install-h - root.job-h;
             content-height: list.preferred-height;
+            // basılı sürükleme paketi taşır; liste tekerlek ve dokunmayla kayar
+            mouse-drag-pan-enabled: false;
+            property <length> step: 54px;
+            // sürüklenen paket, bırakılacağı yer ve farenin listedeki görünür yeri
+            property <int> from: -1;
+            property <bool> dragging;
+            property <length> grab;
+            property <length> hand;
+            property <length> ghost-y: clamp(self.hand - self.content-y - self.grab, 0px, max(0px, (root.count - 1) * self.step));
+            property <int> to: round(self.ghost-y / self.step);
+            // kenara dayanınca liste kayar
+            Timer {
+                interval: 30ms;
+                running: packs.dragging && packs.content-height > packs.height && (packs.hand < 24px || packs.hand > packs.height - 24px);
+                triggered => {
+                    packs.content-y = clamp(packs.content-y + (packs.hand < 24px ? 8px : -8px), packs.height - packs.content-height, 0px);
+                }
+            }
             list := VerticalLayout {
                 spacing: 2px;
-                for r[i] in root.instances: PackCard {
-                    item: r; current: i == root.selected;
-                    clicked => { root.select(i); }
+                for r[i] in root.instances: Rectangle {
+                    height: 52px;
+                    PackCard {
+                        width: 100%;
+                        // ötekiler sürüklenene yer açar
+                        y: !packs.dragging || i == packs.from ? 0px : i > packs.from && i <= packs.to ? -packs.step : i < packs.from && i >= packs.to ? packs.step : 0px;
+                        animate y { duration: packs.dragging ? Theme.quick : 0ms; easing: ease-out; }
+                        opacity: packs.dragging && i == packs.from ? 0 : 1;
+                        item: r; current: i == root.selected;
+                        hover: drag.has-hover && !packs.dragging && drag.mouse-y >= i * packs.step && drag.mouse-y < i * packs.step + 52px;
+                        clicked => { root.select(i); }
+                    }
                 }
                 add := Rectangle {
                     height: 36px; border-radius: Theme.radius;
@@ -252,6 +277,34 @@ export component HomeScreen inherits Rectangle {
                     }
                     at := TouchArea { clicked => { root.open-modal(1); } mouse-cursor: pointer; }
                 }
+            }
+            if packs.dragging: PackCard {
+                y: packs.ghost-y; width: packs.width;
+                item: root.instances[packs.from]; current: packs.from == root.selected;
+                background: Theme.card; drop-shadow-blur: 12px; drop-shadow-color: #00000080;
+            }
+            drag := TouchArea {
+                y: 0; height: root.count * packs.step;
+                mouse-cursor: packs.dragging ? grabbing : pointer;
+                moved => {
+                    packs.hand = self.mouse-y + packs.content-y;
+                    if (packs.from >= 0 && root.count > 1 && abs(self.mouse-y - self.pressed-y) > 6px) { packs.dragging = true; }
+                }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        packs.from = min(floor(self.mouse-y / packs.step), root.count - 1);
+                        packs.grab = self.mouse-y - packs.from * packs.step;
+                        packs.hand = self.mouse-y + packs.content-y;
+                    } else if (e.kind != PointerEventKind.move && packs.from >= 0) {
+                        self.done = { from: packs.from, to: packs.to, moved: packs.dragging };
+                        packs.dragging = false;
+                        packs.from = -1;
+                        if (e.kind == PointerEventKind.up) {
+                            if (self.done.moved) { root.reorder(self.done.from, self.done.to); } else if (self.has-hover) { root.select(self.done.from); }
+                        }
+                    }
+                }
+                property <{ from: int, to: int, moved: bool }> done;
             }
         }
         if root.install-h > 0: SideJob {

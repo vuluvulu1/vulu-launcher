@@ -302,6 +302,7 @@ export component MainWindow inherits Window {
     callback register();
     callback play();
     callback select(int);
+    callback reorder(int, int);
     callback open-modal(int);
     callback close-modal();
     /// Katman değişti (Rust durumu eşitler).
@@ -387,6 +388,7 @@ export component MainWindow inherits Window {
         play => { root.play(); }
         cancel-play => { root.cancel-play(); }
         select(i) => { root.select(i); }
+        reorder(a, b) => { root.reorder(a, b); }
         open-modal(m) => { root.open-modal(m); }
         radio-now: root.radio-now; radio-playing: root.radio-playing; volume: root.radio-level; dm-unread: root.dm-unread; friend-requests: root.friend-requests;
         radio-toggle => { root.radio-toggle(); }

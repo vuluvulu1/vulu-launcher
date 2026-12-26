@@ -1028,6 +1028,19 @@ impl Home {
         }
     }
 
+    /// Paket sürüklenip başka yere bırakıldı; seçili paket aynı kalır.
+    pub fn on_reorder(&mut self, from: usize, to: usize) -> Option<Cmd> {
+        let to = to.min(self.instances.len().saturating_sub(1));
+        if from == to || from >= self.instances.len() {
+            return None;
+        }
+        let keep = self.current().map(|c| c.folder.clone());
+        let moved = self.instances.remove(from);
+        self.instances.insert(to, moved);
+        self.selected = self.instances.iter().position(|v| Some(&v.folder) == keep.as_ref()).unwrap_or(0);
+        Some(Cmd::SaveOrder(self.instances.iter().map(|v| v.folder.clone()).collect()))
+    }
+
     fn game_active(&self) -> bool {
         matches!(self.play, PlayButton::Busy { .. } | PlayButton::InGame)
     }
@@ -2552,6 +2565,17 @@ mod tests {
         h.apply(Update::LoggedIn { user: "ali".into(), online: true, can_offline: false });
         h.apply(Update::Instances(list.iter().map(|f| inst(f)).collect()));
         h
+    }
+
+    #[test]
+    fn dragging_a_pack_keeps_the_selection() {
+        let mut h = home(&["a", "b", "c"]);
+        h.select(1);
+        assert_eq!(h.on_reorder(0, 9), Some(Cmd::SaveOrder(vec!["b".into(), "c".into(), "a".into()])));
+        assert_eq!(h.current().unwrap().folder, "b");
+        h.on_reorder(0, 1);
+        assert_eq!((h.selected, h.current().unwrap().folder.as_str()), (1, "b"));
+        assert!(h.on_reorder(2, 2).is_none() && h.on_reorder(5, 0).is_none());
     }
 
     #[test]
