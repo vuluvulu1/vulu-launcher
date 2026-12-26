@@ -25,7 +25,7 @@ Tek dosya, yönetici izni istemez. Rust ile yazıldı.
 > **English:** vulu Launcher is a free, open-source Minecraft: Java Edition launcher for Windows and Linux. It installs and
 > updates modpacks (vulu Packs, CurseForge), sets up Fabric, Quilt, Forge and NeoForge, repairs missing files and keeps world
 > backups. It is a single file that installs without administrator rights.
-> [Download](https://vuluvulu.com.tr/launcher) · [Privacy policy](PRIVACY.md) · [Code signing policy](#code-signing-policy) · [Uninstall](#kaldırma--uninstall)
+> [Download](https://vuluvulu.com.tr/launcher) · [Privacy policy](PRIVACY.md) · [Uninstall](#kaldırma--uninstall)
 
 ## Kurulum
 
