@@ -1,5 +1,6 @@
-# Windows exe'sini kaynaktan derler ve SignPath ile imzalatır. Hiçbir şey yayınlamaz: imzalı dosya bu çalışmanın
-# çıktısı olarak kalır, yayın tools/publish-release.sh --windows-exe ile yapılır. Kurulum: docs/kod-imzalama.md
+# Windows exe'sini ve Linux ikilisini kaynaktan derler, exe'yi SignPath ile imzalatır. Hiçbir şey yayınlamaz: dosyalar bu
+# çalışmanın çıktısı olarak kalır, yayın tools/publish-release.sh --windows-exe --linux-bin ile yapılır.
+# Kurulum: docs/kod-imzalama.md
 name: Windows release build
 
 on:
@@ -58,6 +59,44 @@ jobs:
         with:
           name: vulu-windows-unsigned
           path: out/*.exe
+          if-no-files-found: error
+
+  # Eski dağıtımlarda da çalışsın diye en eski desteklenen Ubuntu (glibc 2.35).
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      VULU_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld pkg-config libasound2-dev \
+            libfontconfig1-dev libfreetype-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libgl1-mesa-dev \
+            libegl1-mesa-dev
+
+      - name: Test
+        run: env -u VULU_VERSION cargo test --workspace --locked --no-fail-fast
+
+      - name: Build
+        run: cargo build --release --locked -p vulu
+
+      - name: Check the built program
+        run: |
+          got="$(target/release/vulu --self-test | tr -d '[:space:]')"
+          [ "$got" = "$VULU_VERSION" ] || { echo "self-test: '$got'" >&2; exit 1; }
+          ldd target/release/vulu
+          mkdir out && cp target/release/vulu "out/vulu-$VULU_VERSION-x86_64"
+
+      - name: Upload Linux build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: vulu-linux
+          path: out/*
           if-no-files-found: error
 
   # SignPath hesabı bağlanana kadar atlanır. Yalnız main imzalanır; her imza SignPath'te elle onaylanır.
