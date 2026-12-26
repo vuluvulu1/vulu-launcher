@@ -13,6 +13,10 @@
 # --windows-exe <dosya>: Windows derlemesi yerine GitHub Actions'ta derlenip SignPath ile imzalanmış exe kullanılır
 #            (docs/kod-imzalama.md). Dosya adı vulu-<sürüm>.exe olmalı ve Authenticode imzası taşımalı. Besleme özeti
 #            imzalı dosyadan hesaplanır; imza sonradan eklenirse güncelleme özeti tutmaz.
+# --unsigned-exe: --windows-exe imzasız olabilir (SignPath kabul edilene kadar; besleme imzası yine zorunlu).
+# --linux-bin <dosya>: Linux derlemesi yerine GitHub Actions'ta derlenen ikili (vulu-<sürüm>-x86_64). Yayın Windows'tan
+#            (Git Bash) yapılırken gerekir; ikilinin --self-test'i Actions'ta yapılır.
+# VULU_SIGN_KEY: imza anahtarının yolu (yoksa ~/.config/vulu-release/release-signing-key.pem).
 # --skip-tests: `cargo test --workspace` atlanır (yalnız --local).
 # --publish: VDS `releases/rs/` (scp; hedef klasör VULU_RS_DIR, sunucu VULU_RELEASE_HOST) + GitHub release.
 #            Yanlışlıkla çalıştırmaya karşı VULU_ALLOW_PUBLISH=1 olmadan reddedilir.
@@ -24,7 +28,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SERVER="${VULU_RELEASE_HOST:-root@185.157.46.169}"
 REPO="vuluvulu1/vulu-launcher"
 
-WINDOWS_EXE=""
+WINDOWS_EXE="" LINUX_BIN="" UNSIGNED_EXE=0
 VERSION="" NOTES_FILE="" BETA=0 LOCAL=0 PUBLISH=0 LINUX_ONLY=0 SKIP_TESTS=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -35,6 +39,8 @@ while [ $# -gt 0 ]; do
         --publish) PUBLISH=1 ;;
         --linux-only) LINUX_ONLY=1 ;;
         --windows-exe) WINDOWS_EXE="${2:-}"; [ -n "$WINDOWS_EXE" ] || { echo "--windows-exe dosya ister" >&2; exit 2; }; shift ;;
+        --unsigned-exe) UNSIGNED_EXE=1 ;;
+        --linux-bin) LINUX_BIN="${2:-}"; [ -n "$LINUX_BIN" ] || { echo "--linux-bin dosya ister" >&2; exit 2; }; shift ;;
         --skip-tests) SKIP_TESTS=1 ;;
         *) echo "bilinmeyen seçenek: $1" >&2; exit 2 ;;
     esac
@@ -61,8 +67,13 @@ if [ -n "$WINDOWS_EXE" ]; then
     [ $LINUX_ONLY -eq 0 ] || { echo "--windows-exe ile --linux-only olmaz" >&2; exit 2; }
     [ -f "$WINDOWS_EXE" ] || { echo "dosya yok: $WINDOWS_EXE" >&2; exit 2; }
     [ "$(basename "$WINDOWS_EXE")" = "vulu-$VERSION.exe" ] || { echo "dosya adı vulu-$VERSION.exe olmalı: $WINDOWS_EXE" >&2; exit 2; }
-    imzali_mi "$WINDOWS_EXE" || { echo "exe'de Authenticode imzası yok: $WINDOWS_EXE" >&2; exit 2; }
+    [ $UNSIGNED_EXE -eq 1 ] || imzali_mi "$WINDOWS_EXE" || { echo "exe'de Authenticode imzası yok: $WINDOWS_EXE" >&2; exit 2; }
     WINDOWS_EXE="$(cd "$(dirname "$WINDOWS_EXE")" && pwd)/$(basename "$WINDOWS_EXE")"
+fi
+if [ -n "$LINUX_BIN" ]; then
+    [ -f "$LINUX_BIN" ] || { echo "dosya yok: $LINUX_BIN" >&2; exit 2; }
+    [ "$(basename "$LINUX_BIN")" = "vulu-$VERSION-x86_64" ] || { echo "dosya adı vulu-$VERSION-x86_64 olmalı: $LINUX_BIN" >&2; exit 2; }
+    LINUX_BIN="$(cd "$(dirname "$LINUX_BIN")" && pwd)/$(basename "$LINUX_BIN")"
 fi
 if [ $PUBLISH -eq 1 ]; then
     # Yanlışlıkla çalıştırmaya karşı en başta, hiçbir iş yapılmadan reddedilir.
@@ -91,7 +102,7 @@ fi
 cd "$ROOT"
 export PATH="$HOME/.cargo/bin:$PATH"
 # Bilgisayar donmasın: ağır işler en düşük disk/işlemci önceliğinde (.cargo/config.toml da aynısını yapar)
-LOW="ionice -c3 nice -n 19"
+LOW="nice -n 19"; ! command -v ionice >/dev/null || LOW="ionice -c3 $LOW"
 OUT="$ROOT/artifacts/release/$VERSION"
 LATEST="$ROOT/artifacts/release/latest"
 LOGS="$ROOT/artifacts/logs"
@@ -105,16 +116,28 @@ if [ $SKIP_TESTS -eq 0 ]; then
 fi
 
 export VULU_VERSION="$VERSION"
-echo "==> Linux derlemesi (VULU_VERSION=$VERSION)"
-$LOW cargo build --release -p vulu -p vulu-sign
-cp target/release/vulu "$OUT/vulu-$VERSION-x86_64"
+if [ -n "$LINUX_BIN" ]; then
+    echo "==> Linux: hazır ikili ($LINUX_BIN)"
+    $LOW cargo build --release -p vulu-sign
+    cp "$LINUX_BIN" "$OUT/vulu-$VERSION-x86_64"
+else
+    echo "==> Linux derlemesi (VULU_VERSION=$VERSION)"
+    $LOW cargo build --release -p vulu -p vulu-sign
+    cp target/release/vulu "$OUT/vulu-$VERSION-x86_64"
+fi
 chmod 755 "$OUT/vulu-$VERSION-x86_64"
-# Kendini sına: taze derlenen ikili çalışmalı ve doğru sürümü yazmalı (güncelleme uygulayıcısı aynı sınamayı yapar)
-GOT_VER="$(timeout 10 "$OUT/vulu-$VERSION-x86_64" --self-test 2>/dev/null | tr -d '[:space:]')" || GOT_VER=""
+# Kendini sına: taze derlenen ikili çalışmalı ve doğru sürümü yazmalı (güncelleme uygulayıcısı aynı sınamayı yapar).
+# Windows'ta (Git Bash) Linux ikilisi çalışmaz: orada hazır exe sınanır, Linux ikilisi Actions'ta sınanmıştır.
+SINA="$OUT/vulu-$VERSION-x86_64"
+case "$(uname -s)" in MINGW*|MSYS*)
+    [ -n "$LINUX_BIN" ] && [ -n "$WINDOWS_EXE" ] || { echo "Windows'ta --linux-bin ve --windows-exe gerekli" >&2; exit 2; }
+    SINA="$WINDOWS_EXE" ;;
+esac
+GOT_VER="$(timeout 10 "$SINA" --self-test 2>/dev/null | tr -d '[:space:]')" || GOT_VER=""
 [ "$GOT_VER" = "$VERSION" ] || { echo "kendini sınama başarısız: beklenen $VERSION, gelen '$GOT_VER'" >&2; exit 1; }
 echo "==> --self-test tamam ($GOT_VER)"
 if [ -n "$WINDOWS_EXE" ]; then
-    echo "==> Windows: imzalı exe ($WINDOWS_EXE)"
+    echo "==> Windows: hazır exe ($WINDOWS_EXE)"
     cp "$WINDOWS_EXE" "$OUT/vulu-$VERSION.exe"
 elif [ $LINUX_ONLY -eq 0 ]; then
     echo "==> Windows derlemesi"
@@ -130,7 +153,7 @@ for p in $platforms; do
     names="vulu-$p-beta.json"; [ $BETA -eq 1 ] || names="vulu-$p.json vulu-$p-beta.json"
     for f in $names; do
         "$SIGN" feed --version "$VERSION" --notes-file "$NOTES_FILE" --asset "$asset" --out "$OUT/$f"
-        "$SIGN" sign "$OUT/$f"
+        "$SIGN" sign "$OUT/$f" ${VULU_SIGN_KEY:+--key "$VULU_SIGN_KEY"}
         feeds="$feeds $f $f.sig"
     done
 done
@@ -173,7 +196,7 @@ if [ $BETA -eq 0 ]; then
 fi
 pre=""; [ $BETA -eq 0 ] || pre="--prerelease"
 # SignPath Foundation şartı: indirme sayfasında kod imzalama politikası anılır (yalnız imzalı exe yayınlanırken)
-if [ -n "$WINDOWS_EXE" ]; then
+if [ -n "$WINDOWS_EXE" ] && [ $UNSIGNED_EXE -eq 0 ]; then
     printf '\n## Code signing policy\n\nFree code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). [Details](https://github.com/%s#code-signing-policy)\n' "$REPO" \
         | cat "$NOTES_FILE" - > "$OUT/github-notes.md"
     NOTES_FILE="$OUT/github-notes.md"

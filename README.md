@@ -83,7 +83,7 @@ Eski C# sürümü: [vulu-launcher-legacy](https://github.com/vuluvulu1/vulu-laun
 
 ## Code signing policy
 
-> Status: application in preparation. Releases up to 0.31.0 are not Authenticode-signed.
+> Status: application in preparation. Releases up to 0.32.0 are not Authenticode-signed.
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
 [SignPath Foundation](https://signpath.org).
