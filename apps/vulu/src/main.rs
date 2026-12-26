@@ -589,6 +589,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_copy_instance({
+            let act = act.clone();
+            move || act(&|h| h.on_copy())
+        });
         ui.on_open_folder(move || act(&|h| h.current().map(|c| Cmd::OpenFolder(c.folder.clone()))));
     }
     {

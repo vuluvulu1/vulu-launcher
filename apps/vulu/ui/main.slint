@@ -260,6 +260,7 @@ export component MainWindow inherits Window {
     callback open-folder();
     callback set-ram(int);
     callback delete-instance();
+    callback copy-instance();
     callback open-url(string);
     callback recheck-manual();
 
@@ -459,6 +460,7 @@ export component MainWindow inherits Window {
         update-now => { root.update-choice(true); }
         open-folder => { root.open-folder(); }
         shortcut => { root.instance-shortcut(); }
+        copy => { root.copy-instance(); }
         delete => { root.delete-instance(); }
         if root.modal == 2: VerifyBody {
             busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;

@@ -720,3 +720,6 @@ msgstr "Add friends on the website; they show up here and you can chat."
 
 msgid "Bu dünyada oyna"
 msgstr "Play this world"
+
+msgid "Paketi kopyala"
+msgstr "Duplicate pack"

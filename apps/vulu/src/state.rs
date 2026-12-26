@@ -591,6 +591,9 @@ pub struct Job {
     pub backup: bool,
 }
 
+/// Kopyalama işinin `Job::pack` değeri.
+const COPY: &str = "copy";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobUpdate {
     Progress { text: String, pct: Option<u8> },
@@ -923,9 +926,9 @@ impl Home {
         self.job.as_ref().is_some_and(|j| j.backup)
     }
 
-    /// CurseForge sürüm değiştirme sürüyor: o instance'ta oyun başlamaz, instance silinmez.
+    /// CurseForge sürüm değiştirme ya da kopyalama sürüyor: oyun başlamaz, instance silinmez.
     fn switch_job_active(&self) -> bool {
-        self.job.as_ref().is_some_and(|j| j.pack.starts_with("cf-switch:"))
+        self.job.as_ref().is_some_and(|j| j.pack.starts_with("cf-switch:") || j.pack == COPY)
     }
 
     fn update_applying(&self) -> bool {
@@ -1062,6 +1065,17 @@ impl Home {
         let folder = self.current()?.folder.clone();
         self.modal = Modal::None;
         Some(Cmd::DeleteInstance(folder))
+    }
+
+    /// Seçili paketi kopyala; ilerleme sol altta görünür, bitince kopya seçilir.
+    pub fn on_copy(&mut self) -> Option<Cmd> {
+        if self.game_active() || self.job.is_some() || self.update_applying() {
+            return None;
+        }
+        let folder = self.current()?.folder.clone();
+        self.modal = Modal::None;
+        self.job = Some(self.job_for(COPY.into(), &folder));
+        Some(Cmd::CopyInstance(folder))
     }
 
     /// "Yerine koydum, denetle" (ve liste açıkken 3 sn'de bir): İndirilenler'de ve instance'ta aranır.
@@ -2164,7 +2178,9 @@ impl Home {
                 }
             }
             JobUpdate::Done { folder } => {
-                let curseforge = job.take().is_some_and(|j| j.pack.starts_with("cf"));
+                let done = job.take();
+                let curseforge = done.as_ref().is_some_and(|j| j.pack.starts_with("cf"));
+                let install = install || done.is_some_and(|j| j.pack == COPY);
                 self.celebrate = true;
                 // kurulum sürerken açılan başka katman (ör. başka paketin içeriği) yarıda bırakılmaz
                 if install && !matches!(self.modal, Modal::None | Modal::AddPack) {
@@ -2424,6 +2440,19 @@ mod tests {
         assert!(matches!(h.on_care_primary(), Some(Cmd::PlayAnyway { folder, join: None }) if folder == "a"));
         assert_eq!(h.modal, Modal::None);
         assert!(matches!(h.play, PlayButton::Busy { .. }));
+    }
+
+    #[test]
+    fn copying_locks_play_and_selects_the_copy() {
+        let mut h = home(&["a", "b"]);
+        h.modal = Modal::Content;
+        assert!(matches!(h.on_copy(), Some(Cmd::CopyInstance(f)) if f == "a"));
+        assert_eq!(h.modal, Modal::None);
+        assert!(h.on_copy().is_none() && h.on_play().is_none() && h.on_delete().is_none());
+        h.apply(Update::Instances(vec![inst("a"), inst("b"), inst("a-kopya")]));
+        h.apply(Update::Job(JobUpdate::Done { folder: "a-kopya".into() }));
+        assert_eq!(h.current().unwrap().folder, "a-kopya");
+        assert!(h.on_play().is_some());
     }
 
     #[test]

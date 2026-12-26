@@ -54,6 +54,8 @@ pub enum Cmd {
     Select(String),
     LoadPacks,
     DeleteInstance(String),
+    /// Paketi dünyaları ve modlarıyla kopyala.
+    CopyInstance(String),
     SetRam { folder: String, gb: u32 },
     OpenFolder(String),
     OpenUrl(String),
@@ -977,6 +979,7 @@ impl Worker {
             Cmd::CfContentSearch { folder, kind, query, sort, page } => self.cf_content_search(CfContentKey { folder, kind, query, sort, page }).await,
             Cmd::CfInstallContent { folder, id, file } => self.cf_install_content(folder, id, file).await,
             Cmd::VerifyInstance(folder) => self.verify_instance(folder).await,
+            Cmd::CopyInstance(folder) => self.copy_instance(folder).await,
             Cmd::CheckModUpdates { folder } => self.check_mod_updates(folder).await,
             Cmd::UpdateMods { folder, items } => self.update_mods(folder, items).await,
             Cmd::RollbackMod { folder, project_id } => self.rollback_mod(folder, project_id).await,
@@ -1403,6 +1406,36 @@ impl Worker {
         let r = cf_modpack::switch_version(&self.net, &self.store(), &self.paths, &folder, file, &Job { cancel: &cancel, log: &*log }).await;
         self.backup_busy.store(false, std::sync::atomic::Ordering::SeqCst);
         self.finish_job(&self.job, Update::Job, r.map(|m| m.folder), &cancel).await;
+    }
+
+    /// Paketi kopyalar. Sürerken asıl paketin oyunu ve içerik işleri bekler: yarım yazılmış dosya kopyalanmasın.
+    async fn copy_instance(&self, folder: String) {
+        let cancel = match self.try_take_instance_job(&folder, Msg::CopyGameRunning) {
+            Ok(c) => c,
+            Err((m, _)) => {
+                self.send(Update::Job(JobUpdate::Finished));
+                self.send(Update::Notice(t(m).into()));
+                return;
+            }
+        };
+        let (store, c, f, progress) = (self.store(), cancel.clone(), folder, self.backup_progress(t(Msg::Copying).into()));
+        let r = tokio::task::spawn_blocking(move || store.duplicate(&f, &c, &progress)).await;
+        self.backup_busy.store(false, std::sync::atomic::Ordering::SeqCst);
+        *self.job.lock().unwrap() = None;
+        let failed = match r {
+            Ok(Ok(meta)) => {
+                self.refresh_instances().await;
+                self.send(Update::Job(JobUpdate::Done { folder: meta.folder }));
+                return;
+            }
+            Ok(Err(_)) if cancel.is_cancelled() => None,
+            Ok(Err(e)) => Some(e.to_string()),
+            Err(e) => Some(e.to_string()),
+        };
+        self.send(Update::Job(JobUpdate::Cancelled));
+        if let Some(e) = failed {
+            self.send(Update::Notice(t(Msg::CopyFailed).replace("{}", &e)));
+        }
     }
 
     // --- Kendi instance'ım ve içerik ---
