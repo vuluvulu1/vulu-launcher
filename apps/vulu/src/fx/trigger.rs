@@ -1,9 +1,7 @@
 //! Seçimi efekte bağlayan ince katman: karar girdisini kurar, koridoru ya da sade geçişi başlatır,
 //! fare bir vulu paketinin üstüne gelince ekran kartını önceden ısıtır.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::decide::{FxInput, FxKind, decide};
 
@@ -45,20 +43,7 @@ pub struct Env {
     pub playing: bool,
 }
 
-thread_local! {
-    /// Paket klasörü → son koridorun oynadığı an.
-    static LAST: RefCell<HashMap<String, Instant>> = RefCell::new(HashMap::new());
-}
-
-pub fn record(folder: &str, at: Instant) {
-    LAST.with(|m| m.borrow_mut().insert(folder.to_string(), at));
-}
-
-pub fn since(folder: &str, now: Instant) -> Option<Duration> {
-    LAST.with(|m| m.borrow().get(folder).map(|t| now.saturating_duration_since(*t)))
-}
-
-pub fn build_input<'a>(p: &'a Pick, e: Env, since_last: Option<Duration>) -> FxInput<'a> {
+pub fn build_input<'a>(p: &'a Pick, e: Env) -> FxInput<'a> {
     FxInput {
         prev: p.prev.as_deref(),
         next: p.next.as_deref(),
@@ -68,15 +53,13 @@ pub fn build_input<'a>(p: &'a Pick, e: Env, since_last: Option<Duration>) -> FxI
         os_animations: e.os_animations,
         gpu_available: e.gpu_ready,
         window_visible: e.window_visible,
-        since_last_corridor: since_last,
         playing: e.playing,
     }
 }
 
 /// Karar + tema eşlemesi: tema koridor vermiyorsa sade.
-pub fn kind_for(p: &Pick, e: Env, now: Instant, theme: &str) -> FxKind {
-    let since_last = p.next.as_deref().and_then(|f| since(f, now));
-    match decide(&build_input(p, e, since_last)) {
+pub fn kind_for(p: &Pick, e: Env, theme: &str) -> FxKind {
+    match decide(&build_input(p, e)) {
         FxKind::Corridor if effect_for_theme(theme).is_none() => FxKind::Plain,
         k => k,
     }
@@ -103,8 +86,7 @@ mod live {
             window_visible: w.is_visible() && !w.is_minimized(),
             playing: overlay::is_playing(),
         };
-        let now = Instant::now();
-        let kind = kind_for(&p, env, now, THEME);
+        let kind = kind_for(&p, env, THEME);
         // ekran kartı henüz hazır değilse bu sefer sade; bir sonrakine hazırlansın
         if p.next_shared && p.setting_on && gpu::available() && !env.gpu_ready {
             gpu::warm_in_background();
@@ -119,9 +101,6 @@ mod live {
                     tracing::warn!(?e, "koridor başlatılamadı");
                 }
                 if started.is_ok() {
-                    if let Some(f) = p.next.as_deref() {
-                        record(f, now);
-                    }
                     let weak = ui.as_weak();
                     slint::Timer::single_shot(NEW_FRAME_AFTER, move || {
                         if !overlay::is_playing() {
@@ -146,22 +125,19 @@ mod live {
         ui.set_scene_tick(ui.get_scene_tick().wrapping_add(1));
     }
 
-    /// Fare bir paket kartının üstüne geldi: vulu paketiyse ekran kartı arka planda hazırlanır.
-    pub fn on_hover(shared: bool, setting_on: bool) {
-        if !shared || !setting_on || effect_for_theme(THEME).is_none() {
-            return;
+    /// Ekran kartı efekt oynayabilecekken hazır tutulur (kurulması saniyeler sürer; gerekince kurmaya başlansa ilk geçiş kaçar),
+    /// gerekmiyorken (pencere gizli, oyun açık, ayar kapalı, vulu paketi yok) bırakılır.
+    pub fn keep_ready(want: bool) {
+        if !want || effect_for_theme(THEME).is_none() {
+            gpu::release();
+        } else if gpu::available() && !gpu::installed() {
+            gpu::warm_in_background();
         }
-        if !gpu::available() || gpu::installed() || overlay::is_playing() {
-            return;
-        }
-        gpu::warm_in_background();
-        // kullanılmazsa bırakılsın (30 sn + pay)
-        slint::Timer::single_shot(Duration::from_secs(31), || gpu::release_if_idle(Instant::now()));
     }
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-pub use live::{on_hover, on_select};
+pub use live::{keep_ready, on_select};
 
 /// Ekran kartı yolu olmayan platformlar: her zaman sade.
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -172,7 +148,7 @@ pub fn on_select(ui: &crate::MainWindow, p: Pick, apply: impl FnOnce()) {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-pub fn on_hover(_shared: bool, _setting_on: bool) {}
+pub fn keep_ready(_want: bool) {}
 
 #[cfg(test)]
 mod tests {
@@ -194,45 +170,29 @@ mod tests {
 
     #[test]
     fn shared_pack_with_ready_gpu_is_corridor() {
-        assert_eq!(kind_for(&pick(), env(), Instant::now(), "vulu"), FxKind::Corridor);
+        assert_eq!(kind_for(&pick(), env(), "vulu"), FxKind::Corridor);
     }
 
     #[test]
     fn other_theme_falls_back_to_plain() {
-        assert_eq!(kind_for(&pick(), env(), Instant::now(), "neon"), FxKind::Plain);
+        assert_eq!(kind_for(&pick(), env(), "neon"), FxKind::Plain);
     }
 
     #[test]
     fn second_select_while_playing_is_plain() {
         let e = Env { playing: true, ..env() };
-        assert_eq!(kind_for(&pick(), e, Instant::now(), "vulu"), FxKind::Plain);
+        assert_eq!(kind_for(&pick(), e, "vulu"), FxKind::Plain);
     }
 
     #[test]
     fn gpu_not_ready_is_plain() {
         let e = Env { gpu_ready: false, ..env() };
-        assert_eq!(kind_for(&pick(), e, Instant::now(), "vulu"), FxKind::Plain);
-    }
-
-    #[test]
-    fn records_corridor_time_per_folder() {
-        let t0 = Instant::now();
-        record("rec-b", t0);
-        assert_eq!(since("rec-b", t0 + Duration::from_secs(10)), Some(Duration::from_secs(10)));
-        assert_eq!(since("rec-c", t0), None);
-    }
-
-    #[test]
-    fn recent_corridor_on_same_pack_is_plain() {
-        let now = Instant::now();
-        let p = Pick { next: Some("cool-b".into()), ..pick() };
-        record("cool-b", now);
-        assert_eq!(kind_for(&p, env(), now + Duration::from_secs(60), "vulu"), FxKind::Plain);
+        assert_eq!(kind_for(&pick(), e, "vulu"), FxKind::Plain);
     }
 
     #[test]
     fn startup_selection_not_user_initiated_is_none() {
         let e = Env { user_initiated: false, ..env() };
-        assert_eq!(kind_for(&pick(), e, Instant::now(), "vulu"), FxKind::None);
+        assert_eq!(kind_for(&pick(), e, "vulu"), FxKind::None);
     }
 }
