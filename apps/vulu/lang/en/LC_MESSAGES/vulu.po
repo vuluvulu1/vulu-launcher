@@ -765,3 +765,21 @@ msgstr "Shown instead of the name; a transparent PNG works best"
 
 msgid "Resim seç"
 msgstr "Choose a picture"
+
+msgid "PAKET"
+msgstr "PACK"
+
+msgid "Ad ve sürüm"
+msgstr "Name and version"
+
+msgid "Ad"
+msgstr "Name"
+
+msgid "Düzenle"
+msgstr "Edit"
+
+msgid "Kaydet"
+msgstr "Save"
+
+msgid "Sürüm değişince modlar uyumsuz kalabilir. Daha eski bir sürüme dönmek dünyaları bozabilir; önce yedek al."
+msgstr "Mods may stop working after a version change. Going back to an older version can break worlds; make a backup first."

@@ -2,6 +2,7 @@ import { Theme } from "theme.slint";
 import { GhostButton } from "widgets.slint";
 import { Row, Section } from "settings.slint";
 import { InstanceRow } from "home.slint";
+import { CreateBody, CreateView } from "create_instance.slint";
 
 /// Kullanıcının seçebildiği bir görsel.
 component LookRow inherits Row {
@@ -12,7 +13,7 @@ component LookRow inherits Row {
     GhostButton { y: (parent.height - self.height) / 2; height: 28px; text: root.own ? @tr("Değiştir") : @tr("Resim seç"); clicked => { root.pick(); } }
 }
 
-/// Paketin kendi ayarları: görünüm.
+/// Paketin kendi ayarları: görünüm, ad ve sürüm.
 export component PackSettingsBody inherits VerticalLayout {
     in property <InstanceRow> item;
     /// vulu paketi değil: görünümü değiştirilebilir
@@ -22,8 +23,31 @@ export component PackSettingsBody inherits VerticalLayout {
     /// 0 arka plan, 1 logo, 2 simge
     callback pick-look(int);
     callback clear-look(int);
+    // düzenleme formu (oluşturma formuyla aynı); açıkken ayarların yerinde durur
+    in property <bool> busy;
+    in property <bool> editing;
+    in property <bool> name-only;
+    in property <CreateView> form;
+    in-out property <string> name;
+    callback edit();
+    callback edit-cancel();
+    callback form-open();
+    callback pick-mc(int);
+    callback pick-loader(int);
+    callback pick-lv(int);
+    callback submit(string);
     spacing: 8px;
-    Flickable {
+    if root.editing: CreateBody {
+        vertical-stretch: 1;
+        editing: true; name-only: root.name-only; v: root.form; name <=> root.name;
+        open => { root.form-open(); }
+        cancel => { root.edit-cancel(); }
+        pick-mc(i) => { root.pick-mc(i); }
+        pick-loader(i) => { root.pick-loader(i); }
+        pick-lv(i) => { root.pick-lv(i); }
+        submit(n) => { root.submit(n); }
+    }
+    if !root.editing: Flickable {
         vertical-stretch: 1; min-height: 0;
         content-height: body.preferred-height;
         body := VerticalLayout {
@@ -35,6 +59,13 @@ export component PackSettingsBody inherits VerticalLayout {
                 LookRow {
                     last: true; label: @tr("Logo"); hint: @tr("Adın yerinde görünür; saydam PNG en iyisi");
                     own: root.item.own-logo; pick => { root.pick-look(1); } clear => { root.clear-look(1); }
+                }
+            }
+            if root.own: Section {
+                title: @tr("PAKET");
+                Row {
+                    last: true; label: root.name-only ? @tr("Ad") : @tr("Ad ve sürüm"); hint: root.item.name + " · " + root.item.meta;
+                    GhostButton { y: (parent.height - self.height) / 2; height: 28px; text: @tr("Düzenle"); enabled: !root.busy; clicked => { root.edit(); } }
                 }
             }
         }

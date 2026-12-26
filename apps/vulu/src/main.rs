@@ -636,6 +636,21 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         ui.on_clear_look(move |k| b(&|h| h.on_look(k.max(0) as usize, false)));
     }
     {
+        let (a, b) = (act.clone(), act.clone());
+        ui.on_edit_open(move || {
+            a(&|h| {
+                h.on_edit_open();
+                None
+            })
+        });
+        ui.on_edit_cancel(move || {
+            b(&|h| {
+                h.on_edit_cancel();
+                None
+            })
+        });
+    }
+    {
         let act = act.clone();
         ui.on_set_ram(move |gb| act(&|h| h.current().map(|c| Cmd::SetRam { folder: c.folder.clone(), gb: gb.max(0) as u32 })));
     }

@@ -105,6 +105,8 @@ pub enum Cmd {
     /// Yükleyici sürümleri (`loader`: fabric/forge/neoforge/quilt).
     LoaderVersions { loader: String, mc: String },
     CreateInstance { name: String, mc: String, loader: String, loader_version: Option<String> },
+    /// Kendi paketinin adı ve sürümleri.
+    EditInstance { folder: String, name: String, mc: String, loader: String, loader_version: Option<String> },
     LoadContent(String),
     SetContentEnabled { folder: String, kind: ContentKind, file: String, on: bool },
     RemoveContent { folder: String, kind: ContentKind, file: String },
@@ -1005,6 +1007,10 @@ impl Worker {
             Cmd::LoadCreateOptions => self.load_create_options().await,
             Cmd::LoaderVersions { loader, mc } => self.load_loader_versions(loader, mc).await,
             Cmd::CreateInstance { name, mc, loader, loader_version } => self.create_instance(name, mc, loader, loader_version).await,
+            Cmd::EditInstance { folder, name, mc, loader, loader_version } => {
+                let r = self.edit_instance(&folder, name, mc, loader, loader_version).await;
+                self.send(Update::Edited(r));
+            }
             Cmd::LoadContent(folder) => self.load_content(&folder).await,
             Cmd::SetContentEnabled { folder, kind, file, on } => self.content_change(&folder, move |s, f| content::set_enabled(s, f, kind, &file, on).map(|_| ())).await,
             Cmd::RemoveContent { folder, kind, file } => self.content_change(&folder, move |s, f| content::remove(s, f, kind, &file)).await,
@@ -1529,6 +1535,24 @@ impl Worker {
         }
     }
 
+    async fn edit_instance(&self, folder: &str, name: String, mc: String, loader: String, lv: Option<String>) -> Result<(), String> {
+        self.try_take_instance_job(folder, Msg::EditGameRunning).map_err(|(m, _)| t(m).to_string())?;
+        let old = self.store().try_load(folder).map(|m| m.name);
+        let (store, f) = (self.store(), folder.to_string());
+        let r = tokio::task::spawn_blocking(move || store.edit(&f, &name, &mc, &loader, lv.as_deref())).await;
+        self.end_content_job();
+        let meta = r.map_err(|e| e.to_string())?.map_err(|e| Self::cf_error(&e))?;
+        // masaüstündeki kısayol da yeni adını alır
+        if let Some(old) = old.filter(|o| *o != meta.name && !cfg!(test))
+            && Self::remove_shortcuts(&old, folder)
+            && let Err(e) = self.make_shortcut(&meta.name, &["--play".into(), folder.into()], Some(folder)).await
+        {
+            tracing::warn!("kısayol yenilenemedi: {e}");
+        }
+        self.refresh_instances().await;
+        Ok(())
+    }
+
     /// Küçük görselleri arka planda getirir.
     fn icons(&self, reqs: Vec<crate::art::IconReq>) {
         if reqs.is_empty() {
@@ -2038,11 +2062,10 @@ impl Worker {
         Ok(made)
     }
 
-    /// Silinen paketin kısayolları (masaüstü ve menü).
-    fn remove_shortcuts(name: &str, folder: &str) {
-        for dir in vulu_update::shortcut::desktop_dir().into_iter().chain(vulu_update::shortcut::menu_dir()) {
-            vulu_update::shortcut::remove_play(&dir, name, folder);
-        }
+    /// Paketin kısayollarını siler (masaüstü ve menü); vardıysa true.
+    fn remove_shortcuts(name: &str, folder: &str) -> bool {
+        let dirs = vulu_update::shortcut::desktop_dir().into_iter().chain(vulu_update::shortcut::menu_dir());
+        dirs.filter(|d| vulu_update::shortcut::remove_play(d, name, folder)).count() > 0
     }
 
     /// Radyo çaları; ilk çağrıda kaydedilen ses düzeyiyle açılır.

@@ -302,27 +302,52 @@ impl InstanceStore {
         hook: &dyn Fn(&str),
     ) -> Result<InstanceMeta> {
         let name = name.trim();
-        if name.chars().any(char::is_control) {
-            return Err(Error::Invalid("Instance adı özel karakter içeremez.".into()));
-        }
-        if self.list().iter().any(|m| m.name.trim().to_lowercase() == name.to_lowercase()) {
-            return Err(Error::Invalid(format!("\"{name}\" adlı bir instance zaten var.")));
-        }
-        if !plain_version(mc_version.trim()) {
-            return Err(Error::Invalid("Minecraft sürümü seçilmedi ya da geçersiz.".into()));
-        }
-        if loader != "vanilla" && !loader_version.map(str::trim).is_some_and(plain_version) {
-            return Err(Error::Invalid("Mod yükleyici sürümü seçilmedi ya da geçersiz.".into()));
-        }
-        if !modern_mc(mc_version.trim()) {
-            return Err(Error::Invalid("Bu Minecraft sürümü (1.13 öncesi) desteklenmiyor.".into()));
-        }
+        self.check_name(name, None)?;
+        check_versions(mc_version.trim(), loader, loader_version)?;
         let folder = self.unique_folder(name);
         hook(&folder);
         // Yazım yarıda kalırsa yalnız bu çağrının seçtiği klasör silinir
         self.create_at(folder.clone(), name, mc_version, loader, loader_version).inspect_err(|_| {
             let _ = std::fs::remove_dir_all(self.path_of(&folder));
         })
+    }
+
+    /// Ad kuralları; `folder` düzenlenen instance'ın kendisidir (adı kendisiyle çakışmaz).
+    fn check_name(&self, name: &str, folder: Option<&str>) -> Result<()> {
+        if name.is_empty() || name.chars().count() > 40 {
+            return Err(Error::Invalid("Instance adı 1-40 karakter olmalı.".into()));
+        }
+        if name.chars().any(char::is_control) {
+            return Err(Error::Invalid("Instance adı özel karakter içeremez.".into()));
+        }
+        if self.list().iter().any(|m| Some(m.folder.as_str()) != folder && m.name.trim().to_lowercase() == name.to_lowercase()) {
+            return Err(Error::Invalid(format!("\"{name}\" adlı bir instance zaten var.")));
+        }
+        Ok(())
+    }
+
+    /// Kullanıcının kendi instance'ının adını, Minecraft sürümünü ve yükleyicisini değiştirir; klasörü, dünyaları ve
+    /// içeriği aynı kalır. vulu paketi değiştirilemez; modpack'in yalnız adı değişir (sürümünü modpack belirler).
+    pub fn edit(&self, folder: &str, name: &str, mc_version: &str, loader: &str, loader_version: Option<&str>) -> Result<InstanceMeta> {
+        let mut meta = self.get(folder)?;
+        if meta.shared_pack_id.is_some() {
+            return Err(Error::Invalid("vulu paketi düzenlenemez.".into()));
+        }
+        let (name, mc) = (name.trim(), mc_version.trim());
+        self.check_name(name, Some(folder))?;
+        let lv = loader_version.map(str::trim).filter(|v| !v.is_empty() && loader != "vanilla");
+        if mc != meta.mc_version || loader != meta.loader || lv != meta.loader_version.as_deref() {
+            if meta.modpack_project_id.is_some() {
+                return Err(Error::Invalid("Modpack'in sürümü Sürüm sekmesinden değiştirilir.".into()));
+            }
+            check_versions(mc, loader, lv)?;
+            meta.mc_version = mc.into();
+            meta.loader = loader.into();
+            meta.loader_version = lv.map(str::to_string);
+        }
+        meta.name = name.into();
+        self.save(&meta)?;
+        Ok(meta)
     }
 
     /// Yalnız instance.json'u olan klasör silinir.
@@ -451,6 +476,23 @@ pub fn slug(name: &str) -> String {
     out
 }
 
+/// Kullanıcının seçtiği sürümler: adları dosya/yol karakteri taşımaz, yükleyici tanınır, Minecraft 1.13 ya da sonrasıdır.
+fn check_versions(mc: &str, loader: &str, loader_version: Option<&str>) -> Result<()> {
+    if !LOADERS.contains(&loader) {
+        return Err(Error::Invalid(format!("Bilinmeyen mod yükleyici: {loader}")));
+    }
+    if !plain_version(mc) {
+        return Err(Error::Invalid("Minecraft sürümü seçilmedi ya da geçersiz.".into()));
+    }
+    if loader != "vanilla" && !loader_version.map(str::trim).is_some_and(plain_version) {
+        return Err(Error::Invalid("Mod yükleyici sürümü seçilmedi ya da geçersiz.".into()));
+    }
+    if !modern_mc(mc) {
+        return Err(Error::Invalid("Bu Minecraft sürümü (1.13 öncesi) desteklenmiyor.".into()));
+    }
+    Ok(())
+}
+
 /// Launcher'ın çalıştırabildiği Minecraft sürümü: 1.13 ve sonrası ya da yeni yıl şeması (26.x).
 fn modern_mc(v: &str) -> bool {
     let mut p = v.split('.').map(|x| x.parse::<u32>());
@@ -501,6 +543,29 @@ pub fn now_iso() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edit_changes_name_and_versions_but_not_the_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(d.path());
+        let m = store.create("Paket", "1.21.1", "fabric", Some("0.16")).unwrap();
+        store.create("Başka", "1.21.1", "vanilla", None).unwrap();
+        let e = store.edit(&m.folder, " Yeni Ad ", "1.21.4", "vanilla", Some("0.16")).unwrap();
+        assert_eq!((e.name.as_str(), e.mc_version.as_str(), e.loader.as_str(), e.loader_version.as_deref()), ("Yeni Ad", "1.21.4", "vanilla", None));
+        assert_eq!(store.get(&m.folder).unwrap(), e, "aynı klasörde kalır");
+        assert!(store.edit(&m.folder, "yeni ad", "1.21.4", "vanilla", None).is_ok(), "kendi adıyla çakışmaz");
+        for (name, mc, loader, lv) in [("BAŞKA", "1.21.4", "vanilla", None), ("", "1.21.4", "vanilla", None), ("x", "../1", "vanilla", None), ("x", "1.21.4", "forge", None), ("x", "1.12.2", "vanilla", None)] {
+            assert!(store.edit(&m.folder, name, mc, loader, lv).is_err(), "{name} {mc} {loader}");
+        }
+        let mut pack = store.get(&m.folder).unwrap();
+        pack.modpack_project_id = Some("curseforge:1".into());
+        store.save(&pack).unwrap();
+        assert!(store.edit(&m.folder, "Modpack", "1.21.4", "vanilla", None).is_ok());
+        assert!(store.edit(&m.folder, "Modpack", "1.21.1", "vanilla", None).is_err(), "sürümünü modpack belirler");
+        pack.shared_pack_id = Some("p".into());
+        store.save(&pack).unwrap();
+        assert!(store.edit(&m.folder, "x", "1.21.4", "vanilla", None).is_err());
+    }
 
     #[test]
     fn duplicate_copies_everything_but_logs_and_detaches_from_the_pack() {

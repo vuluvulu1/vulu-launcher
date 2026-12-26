@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, Chip, Field } from "widgets.slint";
+import { PrimaryButton, GhostButton, Chip, Field } from "widgets.slint";
 
 /// Oluşturma formunun görünümü (Rust `ui::render` doldurur).
 export struct CreateView {
@@ -26,10 +26,14 @@ component PickRow inherits Rectangle {
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
-/// Kendi instance'ını oluştur: ad, Minecraft sürümü, yükleyici ve yükleyici sürümü.
+/// Kendi instance'ını oluştur ya da düzenle: ad, Minecraft sürümü, yükleyici ve yükleyici sürümü.
 export component CreateBody inherits VerticalLayout {
     in property <CreateView> v;
     in-out property <string> name;
+    /// var olan paketi düzenleme: "Vazgeç" ve "Kaydet"
+    in property <bool> editing;
+    in property <bool> name-only;
+    callback cancel();
     callback open();
     callback pick-mc(int);
     callback pick-loader(int);
@@ -41,9 +45,11 @@ export component CreateBody inherits VerticalLayout {
     HorizontalLayout {
         spacing: 6px; height: 36px;
         Field { text <=> root.name; placeholder: @tr("Instance adı"); accepted => { root.submit(root.name); } }
-        PrimaryButton { width: 116px; icon: "plus"; text: @tr("Oluştur"); enabled: !root.v.busy; clicked => { root.submit(root.name); } }
+        if root.editing: GhostButton { height: 36px; text: @tr("Vazgeç"); enabled: !root.v.busy; clicked => { root.cancel(); } }
+        PrimaryButton { width: 116px; icon: root.editing ? "check" : "plus"; text: root.editing ? @tr("Kaydet") : @tr("Oluştur"); enabled: !root.v.busy; clicked => { root.submit(root.name); } }
     }
-    HorizontalLayout {
+    if root.name-only: Rectangle { vertical-stretch: 1; }
+    if !root.name-only: HorizontalLayout {
         spacing: 4px; height: 28px;
         Text { text: @tr("Yükleyici"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
         Chip { text: "Vanilla"; on: root.v.loader == 0; clicked => { root.pick-loader(0); } }
@@ -53,7 +59,7 @@ export component CreateBody inherits VerticalLayout {
         Chip { text: "Quilt"; on: root.v.loader == 4; clicked => { root.pick-loader(4); } }
         Rectangle { }
     }
-    HorizontalLayout {
+    if !root.name-only: HorizontalLayout {
         vertical-stretch: 1; spacing: 8px;
         VerticalLayout {
             spacing: 2px;
@@ -77,6 +83,10 @@ export component CreateBody inherits VerticalLayout {
                 }
             }
         }
+    }
+    if root.editing && !root.name-only: Text {
+        text: @tr("Sürüm değişince modlar uyumsuz kalabilir. Daha eski bir sürüme dönmek dünyaları bozabilir; önce yedek al.");
+        color: Theme.muted; font-size: 11.5px; wrap: word-wrap;
     }
     if root.v.status != "": Text {
         text: root.v.status; color: root.v.error ? Theme.danger-soft : Theme.muted; font-size: 12px; wrap: word-wrap;

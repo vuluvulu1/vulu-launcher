@@ -40,6 +40,11 @@ pub struct InstanceView {
     /// Minecraft sürümü (paketsiz sunucuya Katıl uygun instance'ı bununla seçer).
     pub mc: String,
     pub vanilla: bool,
+    pub loader: String,
+    /// Boş: vanilla.
+    pub loader_version: String,
+    /// Modpack'ten kuruldu: sürümünü modpack belirler.
+    pub modpack: bool,
 }
 
 /// Oyun açılınca doğrudan girilecek yer.
@@ -219,9 +224,93 @@ pub struct CreateState {
     pub lv_loading: bool,
     pub error: Option<String>,
     pub busy: bool,
-    /// Her başarılı oluşturmada artar (arayüz ad alanını temizler).
-    pub name_rev: u64,
+    /// Düzenlemede paketin şimdiki sürümleri: listeler gelince bunlar seçilir (listede yoksa başa eklenir).
+    want: Option<(String, Option<String>)>,
     followup: Option<Cmd>,
+}
+
+impl CreateState {
+    /// Düzenleme formu: paketin şimdiki değerleriyle dolu gelir, listeler sonra yüklenir.
+    fn for_edit(v: &InstanceView) -> Self {
+        let lv: Vec<String> = Some(v.loader_version.clone()).filter(|s| !s.is_empty()).into_iter().collect();
+        Self {
+            mc: vec![v.mc.clone()],
+            mc_sel: Some(0),
+            loader: CREATE_LOADERS.iter().position(|l| *l == v.loader).unwrap_or(0),
+            lv_sel: (!lv.is_empty()).then_some(0),
+            want: Some((v.mc.clone(), lv.first().cloned())),
+            lv,
+            ..Default::default()
+        }
+    }
+
+    /// Seçili yükleyici ve Minecraft sürümü için yükleyici sürümlerini ister (vanilla: yok).
+    fn lv_cmd(&mut self) -> Option<Cmd> {
+        self.lv.clear();
+        self.lv_sel = None;
+        self.lv_loading = false;
+        self.want_lv()
+    }
+
+    fn want_lv(&mut self) -> Option<Cmd> {
+        let mc = self.mc.get(self.mc_sel?)?.clone();
+        if self.loader == 0 {
+            return None;
+        }
+        self.lv_loading = true;
+        Some(Cmd::LoaderVersions { loader: CREATE_LOADERS[self.loader].into(), mc })
+    }
+
+    /// İstenen değerin sırası; listede yoksa başa eklenir.
+    fn place(list: &mut Vec<String>, want: Option<String>) -> usize {
+        let Some(w) = want else { return 0 };
+        list.iter().position(|x| *x == w).unwrap_or_else(|| {
+            list.insert(0, w);
+            0
+        })
+    }
+
+    fn set_options(&mut self, result: Result<Vec<String>, String>) {
+        self.loading = false;
+        match result {
+            Ok(mut list) if !list.is_empty() => {
+                self.loaded = true;
+                // liste gelmeden seçim değişmiş olamaz: düzenlemede yalnız şimdiki sürüm vardı
+                self.mc_sel = Some(Self::place(&mut list, self.want.as_ref().map(|w| w.0.clone())));
+                self.mc = list;
+                self.error = None;
+                self.followup = if self.want.is_some() { self.want_lv() } else { self.lv_cmd() };
+            }
+            Ok(_) => self.error = Some(t(Msg::CreateNoList).into()),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn set_loader_versions(&mut self, loader: &str, mc: &str, result: Result<Vec<String>, String>) {
+        let current_mc = self.mc_sel.and_then(|i| self.mc.get(i));
+        if CREATE_LOADERS[self.loader] != loader || current_mc.map(String::as_str) != Some(mc) || !self.lv_loading {
+            return;
+        }
+        self.lv_loading = false;
+        match result {
+            Ok(mut v) if !v.is_empty() => {
+                self.lv_sel = Some(Self::place(&mut v, self.want.take().and_then(|w| w.1)));
+                self.lv = v;
+                self.error = None;
+            }
+            Ok(_) => self.error = Some(t(Msg::CreateNeedLoaderVersion).into()),
+            Err(e) => self.error = Some(e),
+        }
+    }
+}
+
+/// Kendi paketinin adını ve sürümlerini düzenleme.
+#[derive(Debug, Clone, Default)]
+pub struct EditState {
+    pub folder: String,
+    pub form: CreateState,
+    /// Modpack: yalnız adı değişir.
+    pub name_only: bool,
 }
 
 impl Default for CreateState {
@@ -237,7 +326,7 @@ impl Default for CreateState {
             lv_loading: false,
             error: None,
             busy: false,
-            name_rev: 0,
+            want: None,
             followup: None,
         }
     }
@@ -351,6 +440,9 @@ impl InstanceView {
             pack_id: meta.shared_pack_id.clone(),
             mc: meta.mc_version.clone(),
             vanilla: meta.loader == "vanilla",
+            loader: meta.loader.clone(),
+            loader_version: meta.loader_version.clone().unwrap_or_default(),
+            modpack: meta.modpack_project_id.is_some(),
         }
     }
 }
@@ -684,6 +776,8 @@ pub enum Update {
     CreateOptions { result: Result<Vec<String>, String> },
     LoaderVersions { loader: String, mc: String, result: Result<Vec<String>, String> },
     Created { folder: String },
+    /// Paket düzenlendi ya da düzenlenemedi.
+    Edited(Result<(), String>),
     CreateFailed(String),
     Content { folder: String, result: Result<Vec<ContentRow>, String> },
     ContentMsg { ok: bool, text: String },
@@ -806,6 +900,10 @@ pub struct Home {
     pub community: crate::community::CommunityState,
     pub dm: crate::dms::DmState,
     pub radio: crate::radio::RadioState,
+    /// Paket ayarlarında açık düzenleme formu.
+    pub edit: Option<EditState>,
+    /// Formdaki ad alanına yazılacak metin; sayı artınca arayüz yazar.
+    pub form_name: (u64, String),
     /// Paket ayarları sekmesindeki ileti: (başarılı mı, metin).
     pub pack_msg: Option<(bool, String)>,
     /// Oyun açılınca doğrudan girilecek sunucu ya da dünya (güncelleme sorusu arada kalabilir).
@@ -889,6 +987,8 @@ impl Default for Home {
             dm: Default::default(),
             radio: Default::default(),
             pack_msg: None,
+            edit: None,
+            form_name: (0, String::new()),
             join_to: None,
             notes: vec![],
             log_share: LogShare::Idle,
@@ -1306,6 +1406,7 @@ impl Home {
         self.modal = m;
         self.backup_confirm = None;
         self.pack_msg = None;
+        self.on_edit_cancel();
         if m == Modal::Console && self.log_share != LogShare::Busy {
             self.log_share = LogShare::Idle;
         }
@@ -1552,81 +1653,118 @@ impl Home {
 
     // --- Kendi instance'ım ---
 
-    /// Oluşturma formu açıldı: Minecraft sürümleri yoksa istenir.
+    /// Ekrandaki form: düzenleme açıksa o, değilse oluşturma formu.
+    pub fn form(&self) -> &CreateState {
+        self.edit.as_ref().map_or(&self.create, |e| &e.form)
+    }
+
+    fn form_mut(&mut self) -> &mut CreateState {
+        self.edit.as_mut().map_or(&mut self.create, |e| &mut e.form)
+    }
+
+    fn set_form_name(&mut self, name: &str) {
+        self.form_name = (self.form_name.0 + 1, name.into());
+    }
+
+    /// Form açıldı: Minecraft sürümleri yoksa istenir.
     pub fn on_create_open(&mut self) -> Option<Cmd> {
-        if self.create.loaded || self.create.loading {
+        if self.edit.as_ref().is_some_and(|e| e.name_only) {
             return None;
         }
-        self.create.loading = true;
-        self.create.error = None;
+        let c = self.form_mut();
+        if c.loaded || c.loading {
+            return None;
+        }
+        c.loading = true;
+        c.error = None;
         Some(Cmd::LoadCreateOptions)
     }
 
-    /// Seçili yükleyici ve Minecraft sürümü için yükleyici sürümlerini ister (vanilla: yok).
-    fn create_lv_cmd(&mut self) -> Option<Cmd> {
-        self.create.lv.clear();
-        self.create.lv_sel = None;
-        self.create.lv_loading = false;
-        let mc = self.create.mc.get(self.create.mc_sel?)?.clone();
-        if self.create.loader == 0 {
-            return None;
-        }
-        self.create.lv_loading = true;
-        Some(Cmd::LoaderVersions { loader: CREATE_LOADERS[self.create.loader].into(), mc })
-    }
-
     pub fn on_create_mc(&mut self, i: usize) -> Option<Cmd> {
-        if i >= self.create.mc.len() {
+        let c = self.form_mut();
+        if i >= c.mc.len() || c.loading {
             return None;
         }
-        self.create.mc_sel = Some(i);
-        self.create.error = None;
-        self.create_lv_cmd()
+        c.mc_sel = Some(i);
+        c.error = None;
+        c.want = None;
+        c.lv_cmd()
     }
 
     pub fn on_create_loader(&mut self, i: usize) -> Option<Cmd> {
+        let c = self.form_mut();
         if i >= CREATE_LOADERS.len() {
             return None;
         }
-        self.create.loader = i;
-        self.create.error = None;
-        self.create_lv_cmd()
+        c.loader = i;
+        c.error = None;
+        if let Some(w) = &mut c.want {
+            w.1 = None;
+        }
+        c.lv_cmd()
     }
 
     pub fn on_create_lv(&mut self, i: usize) {
-        if i < self.create.lv.len() {
-            self.create.lv_sel = Some(i);
+        let c = self.form_mut();
+        if i < c.lv.len() {
+            c.lv_sel = Some(i);
         }
     }
 
-    /// "Oluştur": ad, Minecraft sürümü ve (vanilla dışında) yükleyici sürümü gerekir.
+    /// Paket ayarlarında "Düzenle": form şimdiki değerlerle açılır.
+    pub fn on_edit_open(&mut self) {
+        if self.game_active() || self.job.is_some() {
+            return;
+        }
+        let Some(v) = self.current().filter(|c| !c.shared_pack) else { return };
+        let (name, edit) = (v.name.clone(), EditState { folder: v.folder.clone(), form: CreateState::for_edit(v), name_only: v.modpack });
+        self.edit = Some(edit);
+        self.pack_msg = None;
+        self.set_form_name(&name);
+    }
+
+    pub fn on_edit_cancel(&mut self) {
+        if self.edit.take().is_some() {
+            self.set_form_name("");
+        }
+    }
+
+    /// "Oluştur" / "Kaydet": ad, Minecraft sürümü ve (vanilla dışında) yükleyici sürümü gerekir.
     pub fn on_create_submit(&mut self, name: &str) -> Option<Cmd> {
-        if self.create.busy {
+        let folder = self.edit.as_ref().map(|e| e.folder.clone());
+        if folder.is_some() && (self.game_active() || self.job.is_some()) {
+            return None;
+        }
+        let c = self.form_mut();
+        if c.busy {
             return None;
         }
         let name = name.trim();
         if name.is_empty() {
-            self.create.error = Some(t(Msg::CreateNameRequired).into());
+            c.error = Some(t(Msg::CreateNameRequired).into());
             return None;
         }
-        let c = &self.create;
         let Some(mc) = c.mc_sel.and_then(|i| c.mc.get(i)).cloned() else {
-            if self.create.error.is_none() {
-                self.create.error = Some(t(if c.loaded { Msg::CreateNeedMc } else { Msg::CreateNoList }).into());
+            if c.error.is_none() {
+                c.error = Some(t(if c.loaded { Msg::CreateNeedMc } else { Msg::CreateNoList }).into());
             }
             return None;
         };
         let loader = CREATE_LOADERS[c.loader];
         let loader_version = c.lv_sel.and_then(|i| c.lv.get(i)).cloned();
         if loader != "vanilla" && loader_version.is_none() {
-            if self.create.error.is_none() {
-                self.create.error = Some(t(Msg::CreateNeedLoaderVersion).into());
+            if c.error.is_none() {
+                c.error = Some(t(Msg::CreateNeedLoaderVersion).into());
             }
             return None;
         }
-        self.create.busy = true;
-        self.create.error = None;
-        Some(Cmd::CreateInstance { name: name.into(), mc, loader: loader.into(), loader_version: (loader != "vanilla").then_some(loader_version).flatten() })
+        c.busy = true;
+        c.error = None;
+        let (name, loader, loader_version) = (name.to_string(), loader.to_string(), (loader != "vanilla").then_some(loader_version).flatten());
+        Some(match folder {
+            Some(folder) => Cmd::EditInstance { folder, name, mc, loader, loader_version },
+            None => Cmd::CreateInstance { name, mc, loader, loader_version },
+        })
     }
 
     /// `apply`'ın doğurduğu sıradaki komut (bekleyen güncelleme ya da yükleyici sürümleri).
@@ -1634,7 +1772,7 @@ impl Home {
         if let Some(Boot { folder, done: Some(secs), .. }) = self.boot.take_if(|b| b.done.is_some()) {
             return Some(Cmd::SaveBoot { folder, secs });
         }
-        self.create.followup.take().or_else(|| self.radio.followup.take()).or_else(|| self.take_deferred_update())
+        self.create.followup.take().or_else(|| self.edit.as_mut()?.form.followup.take()).or_else(|| self.radio.followup.take()).or_else(|| self.take_deferred_update())
     }
 
     // --- İçerik ---
@@ -2041,39 +2179,31 @@ impl Home {
                 }
             }
             Update::CreateOptions { result } => {
-                self.create.loading = false;
-                match result {
-                    Ok(list) if !list.is_empty() => {
-                        self.create.loaded = true;
-                        self.create.mc = list;
-                        self.create.mc_sel = Some(0);
-                        self.create.error = None;
-                        self.create.followup = self.create_lv_cmd();
-                    }
-                    Ok(_) => self.create.error = Some(t(Msg::CreateNoList).into()),
-                    Err(e) => self.create.error = Some(e),
+                for c in [Some(&mut self.create), self.edit.as_mut().map(|e| &mut e.form)].into_iter().flatten().filter(|c| c.loading) {
+                    c.set_options(result.clone());
                 }
             }
             Update::LoaderVersions { loader, mc, result } => {
-                let current_mc = self.create.mc_sel.and_then(|i| self.create.mc.get(i));
-                if CREATE_LOADERS[self.create.loader] != loader || current_mc != Some(&mc) {
-                    return;
-                }
-                self.create.lv_loading = false;
-                match result {
-                    Ok(v) if !v.is_empty() => {
-                        self.create.lv = v;
-                        self.create.lv_sel = Some(0);
-                        self.create.error = None;
-                    }
-                    Ok(_) => self.create.error = Some(t(Msg::CreateNeedLoaderVersion).into()),
-                    Err(e) => self.create.error = Some(e),
+                for c in [Some(&mut self.create), self.edit.as_mut().map(|e| &mut e.form)].into_iter().flatten() {
+                    c.set_loader_versions(&loader, &mc, result.clone());
                 }
             }
+            Update::Edited(r) => match r {
+                Ok(()) => {
+                    self.on_edit_cancel();
+                    self.pack_msg = Some((true, t(Msg::EditSaved).into()));
+                }
+                Err(e) => {
+                    if let Some(x) = &mut self.edit {
+                        x.form.busy = false;
+                        x.form.error = Some(e);
+                    }
+                }
+            },
             Update::Created { folder } => {
                 self.create.busy = false;
                 self.create.error = None;
-                self.create.name_rev += 1;
+                self.set_form_name("");
                 self.modal = Modal::None;
                 if let Some(i) = self.instances.iter().position(|v| v.folder == folder) {
                     self.selected = i;
@@ -2327,6 +2457,33 @@ mod tests {
         h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));
         assert_eq!(h.play, PlayButton::Play);
         assert!(!h.console_open);
+    }
+
+    #[test]
+    fn editing_keeps_the_current_versions_until_changed() {
+        let mut h = home(&["a"]);
+        let v = &mut h.instances[0];
+        (v.name, v.mc, v.loader, v.loader_version) = ("Paket".into(), "1.20.1".into(), "fabric".into(), "0.15.1".into());
+        h.on_modal(Modal::PackSettings);
+        h.on_edit_open();
+        assert_eq!(h.form_name.1, "Paket");
+        assert!(matches!(h.on_create_open(), Some(Cmd::LoadCreateOptions)));
+        assert_eq!((h.form().mc_sel, h.form().lv_sel), (Some(0), Some(0)), "liste gelmeden de ad değişebilir");
+        h.apply(Update::CreateOptions { result: Ok(vec!["1.21.1".into(), "1.20.1".into()]) });
+        assert_eq!(h.form().mc_sel, Some(1), "şimdiki sürüm seçili kalır");
+        assert!(matches!(h.take_followup(), Some(Cmd::LoaderVersions { ref mc, .. }) if mc == "1.20.1"));
+        h.apply(Update::LoaderVersions { loader: "fabric".into(), mc: "1.20.1".into(), result: Ok(vec!["0.16.0".into()]) });
+        assert_eq!((h.form().lv.clone(), h.form().lv_sel), (vec!["0.15.1".to_string(), "0.16.0".into()], Some(0)), "listede olmayan sürüm korunur");
+        let want = Cmd::EditInstance { folder: "a".into(), name: "Yeni".into(), mc: "1.20.1".into(), loader: "fabric".into(), loader_version: Some("0.15.1".into()) };
+        assert_eq!(h.on_create_submit(" Yeni "), Some(want));
+        h.apply(Update::Edited(Err("zaten var".into())));
+        assert_eq!(h.form().error.as_deref(), Some("zaten var"));
+        h.apply(Update::Edited(Ok(())));
+        assert!(h.edit.is_none() && h.pack_msg.as_ref().unwrap().0 && h.form_name.1.is_empty());
+        assert!(!h.create.loaded, "oluşturma formu karışmaz");
+        h.instances[0].shared_pack = true;
+        h.on_edit_open();
+        assert!(h.edit.is_none(), "vulu paketi düzenlenmez");
     }
 
     #[test]

@@ -169,7 +169,7 @@ fn strings(v: &[String]) -> ModelRc<slint::SharedString> {
 
 /// Oluşturma formu.
 pub fn create_view(h: &Home) -> CreateView {
-    let c = &h.create;
+    let c = h.form();
     let status = if let Some(e) = &c.error {
         e.clone()
     } else if c.loading || c.lv_loading {
@@ -411,6 +411,8 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_content_cf(cf_view_for(&h.content.cf, h.content_can_change()));
     ui.set_inst_cf(cur.is_some_and(|c| c.cf_modpack));
     ui.set_inst_own(cur.is_some_and(|c| !c.shared_pack));
+    ui.set_editing(h.edit.is_some());
+    ui.set_edit_name_only(cur.is_some_and(|c| c.modpack));
     let (pack_ok, pack_msg) = h.pack_msg.clone().unwrap_or_default();
     ui.set_pack_msg(pack_msg.into());
     ui.set_pack_msg_ok(pack_ok);
@@ -544,9 +546,9 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_play_progress(progress);
     sync_boot(ui, h);
     NAME_REV.with(|r| {
-        if r.get() != h.create.name_rev {
-            r.set(h.create.name_rev);
-            ui.set_create_name("".into());
+        if r.get() != h.form_name.0 {
+            r.set(h.form_name.0);
+            ui.set_create_name(h.form_name.1.as_str().into());
         }
     });
     crate::community::render(ui, h);

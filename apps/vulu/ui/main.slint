@@ -135,6 +135,10 @@ export component MainWindow inherits Window {
     in property <bool> pack-msg-ok;
     callback pick-look(int);
     callback clear-look(int);
+    in property <bool> editing;
+    in property <bool> edit-name-only;
+    callback edit-open();
+    callback edit-cancel();
     // yedek galerisi
     in property <[WorldRow]> worlds;
     in property <int> world-sel;
@@ -525,6 +529,15 @@ export component MainWindow inherits Window {
             own: root.inst-own; msg: root.pack-msg; msg-ok: root.pack-msg-ok;
             pick-look(k) => { root.pick-look(k); }
             clear-look(k) => { root.clear-look(k); }
+            busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
+            editing: root.editing; name-only: root.edit-name-only; form: root.create; name <=> root.create-name;
+            edit => { root.edit-open(); }
+            edit-cancel => { root.edit-cancel(); }
+            form-open => { root.create-open(); }
+            pick-mc(i) => { root.create-pick-mc(i); }
+            pick-loader(i) => { root.create-pick-loader(i); }
+            pick-lv(i) => { root.create-pick-lv(i); }
+            submit(n) => { root.create-submit(n); }
         }
         if root.modal == 10: CfVersionsBody {
             vertical-stretch: 1;
