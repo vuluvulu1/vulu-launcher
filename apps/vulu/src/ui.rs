@@ -38,6 +38,43 @@ pub fn play_view(p: &PlayButton) -> (i32, String, String, f32) {
     }
 }
 
+/// Açılışın geçen süresi: "Oyun açılıyor · 12 sn / genelde 40 sn" ve ilerleme (süre bilinmiyorsa -1).
+pub fn boot_view(secs: u32, usual: Option<u32>) -> (String, f32) {
+    let base = t(Msg::StageStarting);
+    match usual {
+        Some(u) => (
+            t(Msg::BootUsual).replace("{b}", base).replace("{s}", &secs.to_string()).replace("{u}", &u.to_string()),
+            (secs as f32 / u.max(1) as f32).min(0.95),
+        ),
+        None => (t(Msg::BootFor).replace("{b}", base).replace("{s}", &secs.to_string()), -1.0),
+    }
+}
+
+/// Açılış sürerken süre yazısını saniyede bir yeniler; açılış yokken zamanlayıcı durur.
+fn sync_boot(ui: &MainWindow, h: &Home) {
+    thread_local! {
+        static TICK: slint::Timer = slint::Timer::default();
+    }
+    let boot = h.boot.as_ref().filter(|_| matches!(h.play, PlayButton::Busy { stage: Stage::Starting, .. }));
+    let Some(b) = boot else {
+        TICK.with(|t| t.stop());
+        return;
+    };
+    let (status, progress) = boot_view(b.since.elapsed().as_secs() as u32, b.usual);
+    ui.set_play_status(status.into());
+    ui.set_play_progress(progress);
+    TICK.with(|t| {
+        if !t.running() {
+            let w = ui.as_weak();
+            t.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
+                if let Some(ui) = w.upgrade() {
+                    crate::HOME.with(|h| sync_boot(&ui, &h.borrow()));
+                }
+            });
+        }
+    });
+}
+
 /// Güncelleme şeridi: (tür, metin, ilerleme 0–1).
 /// Tür: 0 yok, 1 yeni sürüm hazır (Güncelle düğmesi), 2 oyun kapanınca, 3 iniyor, 4 başarısız (Tekrar dene), 5 bildirim (Kapat).
 pub fn banner_view(h: &Home) -> (i32, String, f32) {
@@ -469,6 +506,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_play_text(text.into());
     ui.set_play_status(status.into());
     ui.set_play_progress(progress);
+    sync_boot(ui, h);
     NAME_REV.with(|r| {
         if r.get() != h.create.name_rev {
             r.set(h.create.name_rev);
@@ -523,6 +561,9 @@ mod tests {
         );
         assert_eq!(play_view(&PlayButton::Busy { stage: Stage::Java, pct: None }).2, "Java hazırlanıyor");
         assert_eq!(play_view(&PlayButton::InGame).1, "Oyunda");
+        assert_eq!(boot_view(12, None), ("Oyun açılıyor · 12 sn".into(), -1.0));
+        assert_eq!(boot_view(10, Some(40)), ("Oyun açılıyor · 10 sn / genelde 40 sn".into(), 0.25));
+        assert_eq!(boot_view(90, Some(40)).1, 0.95, "tahmini aşınca dolmuş görünmez");
         let e = play_view(&PlayButton::Error("Java indirilemedi".into()));
         assert_eq!((e.0, e.1.as_str(), e.2.as_str()), (3, "Tekrar dene", "Java indirilemedi"));
         assert_eq!(play_view(&PlayButton::OfflineBlocked).0, 4);

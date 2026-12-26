@@ -25,6 +25,9 @@ pub struct UiState {
     pub radio_genre: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radio_station: Option<String>,
+    /// Instance klasörü → oyun penceresinin genelde kaç saniyede açıldığı.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub boot_secs: BTreeMap<String, u32>,
 }
 
 impl UiState {
@@ -42,6 +45,12 @@ impl UiState {
         self.owners.get(user).copied().unwrap_or(false)
     }
 
+    /// Yeni ölçüm eskisiyle ortalanır: tek yavaş açılış tahmini bozmasın.
+    pub fn record_boot(&mut self, folder: &str, secs: u32) {
+        let secs = secs.max(1);
+        self.boot_secs.entry(folder.to_string()).and_modify(|s| *s = (*s + secs).div_ceil(2)).or_insert(secs);
+    }
+
     pub fn set_owner(&mut self, user: &str, owned: bool) {
         if owned {
             self.owners.insert(user.to_string(), true);
@@ -54,6 +63,15 @@ impl UiState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boot_time_is_averaged_per_instance() {
+        let mut st = UiState::default();
+        st.record_boot("a", 40);
+        st.record_boot("a", 20);
+        st.record_boot("b", 0);
+        assert_eq!((st.boot_secs["a"], st.boot_secs["b"]), (30, 1));
+    }
 
     #[test]
     fn ui_state_offline_only_for_recorded_owner() {

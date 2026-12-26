@@ -48,6 +48,8 @@ pub enum Cmd {
     CancelInstall,
     /// Oyunun açılışını durdur.
     CancelPlay,
+    /// Oyun penceresi bu kadar sürede açıldı (sonraki açılışın tahmini için).
+    SaveBoot { folder: String, secs: u32 },
     /// Seçim değişti (ui-state.json'a yazılır).
     Select(String),
     LoadPacks,
@@ -873,6 +875,14 @@ impl Worker {
                 let _f = self.files.lock().unwrap();
                 let mut st = self.ui_state();
                 st.seen_announcement = Some(id);
+                if let Err(e) = st.save(&self.paths.ui_state()) {
+                    tracing::warn!("ui-state yazılamadı: {e}");
+                }
+            }
+            Cmd::SaveBoot { folder, secs } => {
+                let _f = self.files.lock().unwrap();
+                let mut st = self.ui_state();
+                st.record_boot(&folder, secs);
                 if let Err(e) = st.save(&self.paths.ui_state()) {
                     tracing::warn!("ui-state yazılamadı: {e}");
                 }
@@ -1993,7 +2003,14 @@ impl Worker {
         let folder = folder.to_string();
         let Some(user) = self.user.lock().unwrap().clone() else { return };
         let sink = self.sink.clone();
-        let events: vulu_play::Events = Arc::new(move |e| sink(Update::Play(e)));
+        let usual = self.ui_state().boot_secs.get(&folder).copied();
+        let f = folder.clone();
+        let events: vulu_play::Events = Arc::new(move |e| {
+            if matches!(e, Event::Stage(vulu_play::Stage::Starting)) {
+                sink(Update::Boot { folder: f.clone(), usual });
+            }
+            sink(Update::Play(e));
+        });
         // Paket dosyası diskten kaybolmuşsa (ör. antivirüs karantinası) oyun eksik modla açılmaz: eksikler önce iner.
         let missing = { let (store, f) = (self.store(), folder.clone());
             tokio::task::spawn_blocking(move || store.try_load(&f).filter(|m| m.shared_pack_id.is_some()).map(|m| pack_apply::missing_files(&store.path_of(&f), &m)).unwrap_or_default())

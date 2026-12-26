@@ -379,6 +379,16 @@ pub enum PlayButton {
     OfflineBlocked,
 }
 
+/// Süren açılış: ne zamandır, genelde ne kadar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Boot {
+    pub folder: String,
+    pub usual: Option<u32>,
+    pub since: std::time::Instant,
+    /// Pencere açıldı: süresi (kaydedilmeyi bekler).
+    pub done: Option<u32>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Screen {
     #[default]
@@ -592,6 +602,8 @@ pub enum Update {
     Instances(Vec<InstanceView>),
     Packs(Vec<PackRow>),
     PacksFailed(String),
+    /// Oyun süreci başlıyor; `usual`: bu instance'ın genelde kaç saniyede açıldığı.
+    Boot { folder: String, usual: Option<u32> },
     Play(Event),
     PlayFailed(String),
     /// Kurulu bir instance üzerindeki iş (içerik, yedek, doğrulama, sürüm değiştirme).
@@ -701,6 +713,8 @@ pub struct Home {
     pub login_error: Option<String>,
     /// Kurulum bitti kutlaması (arayüz bir kez oynatıp sıfırlar).
     pub celebrate: bool,
+    /// Oyun süreci başlıyor (pencere daha açılmadı).
+    pub boot: Option<Boot>,
     /// ui-state.json'daki seçim (ilk liste gelene kadar).
     pub saved: Option<String>,
     pub packs: Vec<PackRow>,
@@ -788,6 +802,7 @@ impl Default for Home {
             install_error: None,
             login_error: None,
             celebrate: false,
+            boot: None,
             saved: None,
             packs: vec![],
             packs_error: String::new(),
@@ -1508,6 +1523,9 @@ impl Home {
 
     /// `apply`'ın doğurduğu sıradaki komut (bekleyen güncelleme ya da yükleyici sürümleri).
     pub fn take_followup(&mut self) -> Option<Cmd> {
+        if let Some(Boot { folder, done: Some(secs), .. }) = self.boot.take_if(|b| b.done.is_some()) {
+            return Some(Cmd::SaveBoot { folder, secs });
+        }
         self.create.followup.take().or_else(|| self.radio.followup.take()).or_else(|| self.take_deferred_update())
     }
 
@@ -1847,6 +1865,7 @@ impl Home {
                 self.packs_error.clear();
             }
             Update::PacksFailed(e) => self.packs_error = e,
+            Update::Boot { folder, usual } => self.boot = Some(Boot { folder, usual, since: std::time::Instant::now(), done: None }),
             Update::Announcement(a) => self.announcement = a,
             Update::Profile(p) => {
                 self.profile = Some(p);
@@ -2111,7 +2130,12 @@ impl Home {
                     self.console.push(l);
                 }
             }
-            Event::Started => self.play = PlayButton::InGame,
+            Event::Started => {
+                self.play = PlayButton::InGame;
+                if let Some(b) = &mut self.boot {
+                    b.done = Some(b.since.elapsed().as_secs() as u32);
+                }
+            }
             Event::Crash(c) => {
                 self.care = CareState {
                     mode: CareMode::Crash,
@@ -2200,8 +2224,12 @@ mod tests {
         assert_eq!(h.play, PlayButton::Busy { stage: Stage::Files, pct: Some(42) });
         h.apply(Update::Play(Event::Stage(Stage::Starting)));
         assert_eq!(h.play, PlayButton::Busy { stage: Stage::Starting, pct: None });
+        h.apply(Update::Boot { folder: "a".into(), usual: Some(40) });
+        assert!(h.take_followup().is_none(), "pencere açılmadan kaydedilmez");
         h.apply(Update::Play(Event::Started));
         assert!(h.on_cancel_play().is_none(), "açık oyun buradan kapatılmaz");
+        assert!(matches!(h.take_followup(), Some(Cmd::SaveBoot { ref folder, .. }) if folder == "a"));
+        assert!(h.take_followup().is_none() && h.boot.is_none());
     }
 
     #[test]
