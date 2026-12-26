@@ -636,6 +636,28 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         ui.on_clear_look(move |k| b(&|h| h.on_look(k.max(0) as usize, false)));
     }
     {
+        // paketin oyun ayarları
+        let a = act.clone();
+        ui.on_pack_java(move |own| {
+            a(&|h| {
+                if own {
+                    h.current().map(|c| Cmd::PickPackJava(c.folder.clone()))
+                } else {
+                    h.on_pack_game(|g| g.java_path = None)
+                }
+            })
+        });
+        let a = act.clone();
+        ui.on_pack_jvm(move |s| a(&|h| h.on_pack_game(|g| g.jvm_args = Some(s.trim().to_string()).filter(|s| !s.is_empty()))));
+        let a = act.clone();
+        ui.on_pack_size(move |w, hh| {
+            let n = |s: &str| s.trim().parse().unwrap_or(0);
+            a(&|h| h.on_pack_game(|g| (g.width, g.height) = (n(&w), n(&hh))))
+        });
+        let a = act.clone();
+        ui.on_pack_fullscreen(move |k| a(&|h| h.on_pack_game(|g| g.fullscreen = [None, Some(true), Some(false)][k.clamp(0, 2) as usize])));
+    }
+    {
         let (a, b) = (act.clone(), act.clone());
         ui.on_edit_open(move || {
             a(&|h| {

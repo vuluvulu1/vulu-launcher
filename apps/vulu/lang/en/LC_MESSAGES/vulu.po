@@ -783,3 +783,24 @@ msgstr "Save"
 
 msgid "Sürüm değişince modlar uyumsuz kalabilir. Daha eski bir sürüme dönmek dünyaları bozabilir; önce yedek al."
 msgstr "Mods may stop working after a version change. Going back to an older version can break worlds; make a backup first."
+
+msgid "OYUN AYARLARI (yalnız bu pakette)"
+msgstr "GAME SETTINGS (this pack only)"
+
+msgid "Genel ayar"
+msgstr "General setting"
+
+msgid "Ek Java argümanları"
+msgstr "Extra Java arguments"
+
+msgid "Bilmiyorsan boş bırak"
+msgstr "Leave empty if unsure"
+
+msgid "Boşsa genel ayar"
+msgstr "General setting if empty"
+
+msgid "Açık"
+msgstr "On"
+
+msgid "Kapalı"
+msgstr "Off"

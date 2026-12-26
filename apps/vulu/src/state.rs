@@ -45,6 +45,7 @@ pub struct InstanceView {
     pub loader_version: String,
     /// Modpack'ten kuruldu: sürümünü modpack belirler.
     pub modpack: bool,
+    pub game: vulu_core::instances::PackGame,
 }
 
 /// Oyun açılınca doğrudan girilecek yer.
@@ -443,6 +444,7 @@ impl InstanceView {
             loader: meta.loader.clone(),
             loader_version: meta.loader_version.clone().unwrap_or_default(),
             modpack: meta.modpack_project_id.is_some(),
+            game: meta.game.clone(),
         }
     }
 }
@@ -767,6 +769,8 @@ pub enum Update {
     BackupMsg { ok: bool, text: String },
     /// Paket ayarlarındaki son işin sonucu (boş metin: ileti silinir).
     PackMsg { ok: bool, text: String },
+    /// Dosya seçiciyle paketin Java'sı seçildi.
+    PackJava { folder: String, path: String },
     /// CurseForge arama cevabı: (satırlar, toplam) ya da hata metni.
     CfResults { key: CfKey, result: Result<(Vec<CfRow>, u32), String> },
     CfDetails { id: u32, result: Result<CfDetail, String> },
@@ -1198,6 +1202,13 @@ impl Home {
         let kind = *crate::art::Kind::ALL.get(kind)?;
         self.pack_msg = None;
         Some(if pick { Cmd::PickLook { folder, kind } } else { Cmd::ClearLook { folder, kind } })
+    }
+
+    /// Pakete özel oyun ayarı değişti: hemen kaydedilir.
+    pub fn on_pack_game(&mut self, f: impl FnOnce(&mut vulu_core::instances::PackGame)) -> Option<Cmd> {
+        let v = self.instances.get_mut(self.selected)?;
+        f(&mut v.game);
+        Some(Cmd::SetPackGame { folder: v.folder.clone(), game: v.game.clone() })
     }
 
     /// "Yerine koydum, denetle" (ve liste açıkken 3 sn'de bir): İndirilenler'de ve instance'ta aranır.
@@ -2132,6 +2143,11 @@ impl Home {
                 }
             }
             Update::BackupMsg { ok, text } => self.backup_msg = Some((ok, text)),
+            Update::PackJava { folder, path } => {
+                if let Some(v) = self.instances.iter_mut().find(|v| v.folder == folder) {
+                    v.game.java_path = Some(path);
+                }
+            }
             Update::PackMsg { ok, text } => self.pack_msg = (!text.is_empty()).then_some((ok, text)),
             Update::CfResults { key, result } => {
                 if self.cf.requested.as_ref() != Some(&key) {

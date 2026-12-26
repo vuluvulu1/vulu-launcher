@@ -57,6 +57,10 @@ pub enum Cmd {
     /// Paketi dünyaları ve modlarıyla kopyala.
     CopyInstance(String),
     SetRam { folder: String, gb: u32 },
+    /// Pakete özel oyun ayarları.
+    SetPackGame { folder: String, game: vulu_core::instances::PackGame },
+    /// Dosya seçiciyle yalnız bu pakette kullanılacak Java.
+    PickPackJava(String),
     /// Dosya seçiciyle paketin simgesi, arka planı ya da logosu.
     PickLook { folder: String, kind: crate::art::Kind },
     ClearLook { folder: String, kind: crate::art::Kind },
@@ -325,6 +329,11 @@ async fn pick_file(title: &str, filter: &str, ext: &[&str]) -> Option<std::path:
     d.pick_file().await.map(|f| f.path().to_path_buf())
 }
 
+async fn pick_java() -> Option<String> {
+    let ext: &[&str] = if cfg!(windows) { &["exe"] } else { &[] };
+    pick_file(t(Msg::PickJava), "Java", ext).await.map(|p| p.display().to_string())
+}
+
 /// Adresi varsayılan tarayıcıda / klasörü dosya yöneticisinde açar.
 pub fn open_url(target: &str) {
     let r = if cfg!(windows) {
@@ -472,7 +481,7 @@ async fn dispatch(w: &Arc<Worker>, cmd: Cmd) {
     {
         let w = w.clone();
         // açık sohbet hemen bildirilir: ardından gelen yükleme okundu işaretini buna göre koyar
-        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::CancelPlay | Cmd::DmFocus(_)) {
+        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SetPackGame { .. } | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::CancelPlay | Cmd::DmFocus(_)) {
             w.handle(cmd).await;
         } else {
             tokio::spawn(async move { w.handle(cmd).await });
@@ -668,6 +677,15 @@ impl Worker {
         }
     }
 
+    fn save_pack_game(&self, folder: &str, f: impl FnOnce(&mut vulu_core::instances::PackGame)) {
+        let store = self.store();
+        let Ok(mut meta) = store.get(folder) else { return };
+        f(&mut meta.game);
+        if let Err(e) = store.save(&meta) {
+            tracing::error!("paket ayarları kaydedilemedi: {e}");
+        }
+    }
+
     /// Paketin görselleri değişti.
     fn send_look(&self, folder: &str) {
         if let Some(m) = self.store().try_load(folder) {
@@ -836,6 +854,13 @@ impl Worker {
                 }
                 self.refresh_instances().await;
             }
+            Cmd::SetPackGame { folder, game } => self.save_pack_game(&folder, |g| *g = game),
+            Cmd::PickPackJava(folder) => {
+                if let Some(path) = pick_java().await {
+                    self.save_pack_game(&folder, |g| g.java_path = Some(path.clone()));
+                    self.send(Update::PackJava { folder, path });
+                }
+            }
             Cmd::PickLook { folder, kind } => {
                 let Some(from) = pick_file(t(Msg::PickPicture), "PNG, JPG, WebP", &crate::look::TYPES).await else { return };
                 let (data, f) = (self.paths.data.clone(), folder.clone());
@@ -955,12 +980,12 @@ impl Worker {
                 self.account_done(r, true).await;
             }
             Cmd::PickJava => {
-                if let Some(path) = pick_file(t(Msg::PickJava), "Java", if cfg!(windows) { &["exe"] } else { &[] }).await {
+                if let Some(path) = pick_java().await {
                     let _f = self.files.lock().unwrap();
                     let p = self.paths.settings();
                     let mut s = Settings::load_or_default(&p);
                     s.java_mode = Some("custom".into());
-                    s.custom_java_path = Some(path.display().to_string());
+                    s.custom_java_path = Some(path);
                     if let Err(e) = s.save(&p) {
                         tracing::error!("ayarlar kaydedilemedi: {e}");
                     }

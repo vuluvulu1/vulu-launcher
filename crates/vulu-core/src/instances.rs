@@ -109,6 +109,51 @@ pub struct ManualDownload {
     pub extra: Extra,
 }
 
+/// Yalnız bu pakette geçerli oyun ayarları; boş alan Ayarlar'daki değerdir.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PackGame {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub java_path: Option<String>,
+    /// Ayarlar'dakilere eklenir.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jvm_args: Option<String>,
+    /// İkisi de doluysa geçerli.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub width: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub height: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fullscreen: Option<bool>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl PackGame {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Oyun açılırken kullanılacak ayarlar.
+    pub fn over(&self, s: &crate::settings::Settings) -> crate::settings::Settings {
+        let mut s = s.clone();
+        if let Some(j) = self.java_path.as_deref().map(str::trim).filter(|j| !j.is_empty()) {
+            s.java_mode = Some("custom".into());
+            s.custom_java_path = Some(j.into());
+        }
+        if let Some(a) = self.jvm_args.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+            s.jvm_args = Some(format!("{} {a}", s.jvm_args.as_deref().unwrap_or("")).trim().into());
+        }
+        if self.width > 0 && self.height > 0 {
+            (s.game_width, s.game_height) = (self.width, self.height);
+        }
+        s.fullscreen = self.fullscreen.unwrap_or(s.fullscreen);
+        s
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceMeta {
@@ -123,6 +168,8 @@ pub struct InstanceMeta {
     /// 0 = ayarlardaki varsayılan.
     #[serde(default)]
     pub ram_gb: u32,
+    #[serde(default, skip_serializing_if = "PackGame::is_empty")]
+    pub game: PackGame,
     /// Modpack'in simgesi (CurseForge kurulumunda).
     #[serde(default)]
     pub icon_url: Option<String>,
@@ -543,6 +590,21 @@ pub fn now_iso() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pack_game_settings_go_over_the_general_ones() {
+        use crate::settings::Settings;
+        let general = Settings { jvm_args: Some("-Da=1".into()), game_width: 800, game_height: 600, fullscreen: true, ..Default::default() };
+        assert_eq!(PackGame::default().over(&general), general, "boşsa genel ayar");
+        let own = PackGame { java_path: Some(" C:/j/java.exe ".into()), jvm_args: Some("-Db=2".into()), width: 1280, height: 0, fullscreen: Some(false) };
+        let s = own.over(&general);
+        assert_eq!((s.java_mode(), s.custom_java_path.as_deref(), s.jvm_args.as_deref()), ("custom", Some("C:/j/java.exe"), Some("-Da=1 -Db=2")));
+        assert_eq!((s.game_width, s.game_height, s.fullscreen), (800, 600, false), "yarım boyut sayılmaz");
+        let raw = serde_json::to_value(InstanceMeta::default()).unwrap();
+        assert!(raw.get("game").is_none(), "boşken yazılmaz");
+        let back: InstanceMeta = serde_json::from_value(serde_json::to_value(InstanceMeta { game: own.clone(), ..Default::default() }).unwrap()).unwrap();
+        assert_eq!(back.game, own);
+    }
 
     #[test]
     fn edit_changes_name_and_versions_but_not_the_folder() {

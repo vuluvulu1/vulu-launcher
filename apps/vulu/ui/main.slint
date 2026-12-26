@@ -12,7 +12,7 @@ import { CreateView } from "create_instance.slint";
 import { ContentBody, ContentView, ContentRowView } from "content.slint";
 import { BackupsBody, WorldRow, BackupRow } from "backups.slint";
 import { SettingsBody } from "settings.slint";
-import { PackSettingsBody } from "pack_settings.slint";
+import { PackSettingsBody, PackGameView } from "pack_settings.slint";
 import { AccountBody } from "account.slint";
 import { AnnounceBody } from "announce.slint";
 import { ConsoleBody } from "console.slint";
@@ -22,7 +22,7 @@ import { CommunityBody, ServersBody, CommunityView, ServersView, PersonRow, Serv
 import { RadioBody, RadioView, RadioRow } from "radio.slint";
 import { SetupWindow } from "setup.slint";
 import { UninstallWindow } from "uninstall.slint";
-export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow }
+export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow, PackGameView }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -135,6 +135,11 @@ export component MainWindow inherits Window {
     in property <bool> pack-msg-ok;
     callback pick-look(int);
     callback clear-look(int);
+    in property <PackGameView> pack-game;
+    callback pack-java(bool);
+    callback pack-jvm(string);
+    callback pack-size(string, string);
+    callback pack-fullscreen(int);
     in property <bool> editing;
     in property <bool> edit-name-only;
     callback edit-open();
@@ -472,7 +477,7 @@ export component MainWindow inherits Window {
         open: root.modal == 2 || root.modal == 9 || root.modal == 10 || root.modal == 11 || root.modal == 16;
         tab: root.modal;
         item: root.instances.length > 0 ? root.instances[root.selected] : { name: "" };
-        cf: root.inst-cf; own: root.inst-own; ram: root.inst-ram; default-ram: root.s-ram; update: root.inst-update;
+        cf: root.inst-cf; ram: root.inst-ram; default-ram: root.s-ram; update: root.inst-update;
         busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
         close => { root.close-modal(); }
         select-tab(m) => { if (root.modal != m) { root.open-modal(m); } }
@@ -530,6 +535,11 @@ export component MainWindow inherits Window {
             pick-look(k) => { root.pick-look(k); }
             clear-look(k) => { root.clear-look(k); }
             busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
+            game: root.pack-game;
+            set-java(o) => { root.pack-java(o); }
+            set-jvm(a) => { root.pack-jvm(a); }
+            set-size(w, h) => { root.pack-size(w, h); }
+            set-fullscreen(f) => { root.pack-fullscreen(f); }
             editing: root.editing; name-only: root.edit-name-only; form: root.create; name <=> root.create-name;
             edit => { root.edit-open(); }
             edit-cancel => { root.edit-cancel(); }

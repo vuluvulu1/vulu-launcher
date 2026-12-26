@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { GhostButton } from "widgets.slint";
+import { GhostButton, Chip, NumberField, Field } from "widgets.slint";
 import { Row, Section } from "settings.slint";
 import { InstanceRow } from "home.slint";
 import { CreateBody, CreateView } from "create_instance.slint";
@@ -13,7 +13,17 @@ component LookRow inherits Row {
     GhostButton { y: (parent.height - self.height) / 2; height: 28px; text: root.own ? @tr("Değiştir") : @tr("Resim seç"); clicked => { root.pick(); } }
 }
 
-/// Paketin kendi ayarları: görünüm, ad ve sürüm.
+/// Yalnız bu pakette geçerli oyun ayarları; boş alan genel ayardır.
+export struct PackGameView {
+    java: string,
+    jvm: string,
+    width: string,
+    height: string,
+    /// 0 genel ayar, 1 açık, 2 kapalı
+    fullscreen: int,
+}
+
+/// Paketin kendi ayarları: görünüm, ad ve sürüm, oyun ayarları.
 export component PackSettingsBody inherits VerticalLayout {
     in property <InstanceRow> item;
     /// vulu paketi değil: görünümü değiştirilebilir
@@ -23,6 +33,11 @@ export component PackSettingsBody inherits VerticalLayout {
     /// 0 arka plan, 1 logo, 2 simge
     callback pick-look(int);
     callback clear-look(int);
+    in property <PackGameView> game;
+    callback set-java(bool);
+    callback set-jvm(string);
+    callback set-size(string, string);
+    callback set-fullscreen(int);
     // düzenleme formu (oluşturma formuyla aynı); açıkken ayarların yerinde durur
     in property <bool> busy;
     in property <bool> editing;
@@ -66,6 +81,30 @@ export component PackSettingsBody inherits VerticalLayout {
                 Row {
                     last: true; label: root.name-only ? @tr("Ad") : @tr("Ad ve sürüm"); hint: root.item.name + " · " + root.item.meta;
                     GhostButton { y: (parent.height - self.height) / 2; height: 28px; text: @tr("Düzenle"); enabled: !root.busy; clicked => { root.edit(); } }
+                }
+            }
+            Section {
+                title: @tr("OYUN AYARLARI (yalnız bu pakette)");
+                Row {
+                    label: "Java"; hint: root.game.java;
+                    Chip { y: (parent.height - self.height) / 2; text: @tr("Genel ayar"); on: root.game.java == ""; clicked => { root.set-java(false); } }
+                    Chip { y: (parent.height - self.height) / 2; text: @tr("Kendi Java'm"); on: root.game.java != ""; clicked => { root.set-java(true); } }
+                }
+                Row {
+                    label: @tr("Ek Java argümanları"); hint: @tr("Bilmiyorsan boş bırak");
+                    Field { y: 5px; width: 320px; placeholder: "-XX:+UseZGC"; text: root.game.jvm; edited(t) => { root.set-jvm(t); } }
+                }
+                Row {
+                    label: @tr("Oyun penceresi"); hint: @tr("Boşsa genel ayar");
+                    w := NumberField { y: 9px; label: @tr("Genişlik"); text: root.game.width; edited(t) => { root.set-size(t, h.text); } }
+                    Text { text: "×"; color: Theme.muted; vertical-alignment: center; }
+                    h := NumberField { y: 9px; label: @tr("Yükseklik"); text: root.game.height; edited(t) => { root.set-size(w.text, t); } }
+                }
+                Row {
+                    last: true; label: @tr("Tam ekran");
+                    Chip { y: 5px; text: @tr("Genel ayar"); on: root.game.fullscreen == 0; clicked => { root.set-fullscreen(0); } }
+                    Chip { y: 5px; text: @tr("Açık"); on: root.game.fullscreen == 1; clicked => { root.set-fullscreen(1); } }
+                    Chip { y: 5px; text: @tr("Kapalı"); on: root.game.fullscreen == 2; clicked => { root.set-fullscreen(2); } }
                 }
             }
         }

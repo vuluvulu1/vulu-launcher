@@ -9,7 +9,7 @@ use vulu_play::Stage;
 use crate::messages::{Msg, t};
 use crate::state::{Home, Modal, PlayButton, Screen};
 use crate::state::CfFileRow as StFile;
-use crate::{CareRow, ChangeRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InstanceRow, MainWindow, ManualRow, PackRow, WorldRow};
+use crate::{CareRow, ChangeRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InstanceRow, MainWindow, ManualRow, PackGameView, PackRow, WorldRow};
 use crate::state::CfState;
 use vulu_core::backups::Kind;
 
@@ -413,6 +413,14 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_inst_own(cur.is_some_and(|c| !c.shared_pack));
     ui.set_editing(h.edit.is_some());
     ui.set_edit_name_only(cur.is_some_and(|c| c.modpack));
+    let g = cur.map(|c| c.game.clone()).unwrap_or_default();
+    ui.set_pack_game(PackGameView {
+        java: g.java_path.unwrap_or_default().into(),
+        jvm: g.jvm_args.unwrap_or_default().into(),
+        width: size_text(g.width),
+        height: size_text(g.height),
+        fullscreen: g.fullscreen.map_or(0, |f| if f { 1 } else { 2 }),
+    });
     let (pack_ok, pack_msg) = h.pack_msg.clone().unwrap_or_default();
     ui.set_pack_msg(pack_msg.into());
     ui.set_pack_msg_ok(pack_ok);

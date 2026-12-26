@@ -43,8 +43,6 @@ export component PackPanel inherits Rectangle {
     in property <InstanceRow> item;
     in property <image> backdrop;
     in property <bool> cf;
-    /// vulu paketi değil
-    in property <bool> own;
     in property <int> ram;
     /// Ayarlar'daki değer: pakete özel seçim yoksa bu geçerli
     in property <int> default-ram;
@@ -123,7 +121,7 @@ export component PackPanel inherits Rectangle {
                 height: 42px; padding-left: 10px; padding-right: 14px; spacing: 2px;
                 if !root.confirm: PanelTab { text: @tr("İçerik"); on: root.tab == 11; clicked => { root.select-tab(11); } }
                 if !root.confirm: PanelTab { text: @tr("Dünyalar"); on: root.tab == 9; clicked => { root.select-tab(9); } }
-                if !root.confirm && root.own: PanelTab { text: @tr("Ayarlar"); on: root.tab == 16; clicked => { root.select-tab(16); } }
+                if !root.confirm: PanelTab { text: @tr("Ayarlar"); on: root.tab == 16; clicked => { root.select-tab(16); } }
                 if !root.confirm: PanelTab { text: @tr("Doğrula"); on: root.tab == 2; clicked => { root.select-tab(2); } }
                 if !root.confirm && root.cf: PanelTab { text: @tr("Sürüm"); on: root.tab == 10; clicked => { root.select-tab(10); } }
                 if root.confirm: Text {
