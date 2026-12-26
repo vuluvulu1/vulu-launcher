@@ -81,19 +81,11 @@ cargo test --workspace
 Klasör düzeni, gereken paketler, Windows derlemesi ve yayın adımları: [docs/gelistirme.md](docs/gelistirme.md).
 Eski C# sürümü: [vulu-launcher-legacy](https://github.com/vuluvulu1/vulu-launcher-legacy).
 
-## Code signing policy
+## İmza
 
-> Status: application in preparation. Releases up to 0.32.0 are not Authenticode-signed.
-
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
-
-- Committers and reviewers: [vuluvulu1](https://github.com/vuluvulu1)
-- Approvers: [vuluvulu1](https://github.com/vuluvulu1)
-- Privacy policy: [PRIVACY.md](PRIVACY.md)
-
-Only `vulu.exe`, built from this repository by [GitHub Actions](.github/workflows/windows-release.yml), is signed. Every
-signature is approved by hand. Changes from other people are reviewed before they are merged.
+Windows programı (`vulu.exe`) Authenticode ile imzalı değildir; SmartScreen ilk açılışta uyarabilir. Güncellemeler ayrıca
+imzalanır: launcher her güncellemenin imzasını, boyutunu ve SHA-256 özetini denetler, tutmayanı kurmaz. Gizlilik:
+[PRIVACY.md](PRIVACY.md).
 
 ## Teşekkürler
 

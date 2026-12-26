@@ -1,5 +1,8 @@
 # Windows kod imzalama (SignPath Foundation)
 
+> **Durum (26 Aralık 2026): başvuru reddedildi.** `vulu.exe` imzasız yayınlanıyor (`--unsigned-exe`). README'deki politika
+> başlığı kaldırıldı; yeniden başvurulursa geri konmalı. Aşağısı o durum için saklanıyor.
+
 Amaç: `vulu.exe` güvenilir bir sertifikayla imzalansın. Sertifika SignPath Foundation adına düzenlenir; Windows'ta yayıncı
 olarak "SignPath Foundation" görünür. Uyarının ilk günden kaybolması kesin değildir, SmartScreen itibarı zamanla oluşur.
 
