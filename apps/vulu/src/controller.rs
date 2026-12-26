@@ -635,11 +635,13 @@ impl Worker {
         let list = store.list();
         let online = *self.online.lock().unwrap();
         let remote = if online { packs::list(&self.net).await.unwrap_or_default() } else { vec![] };
+        let played = vulu_core::playtime::load(&self.paths.playtime());
         let views: Vec<InstanceView> = list
             .iter()
             .map(|m| {
                 let mut v = InstanceView::new(m, m.shared_pack_id.as_deref().and_then(|id| remote.iter().find(|p| p.id == id)));
-                v.facts = crate::state::facts(&store.path_of(&m.folder), std::time::SystemTime::now());
+                let played = played.get(&m.folder).copied().unwrap_or(0);
+                v.facts = crate::state::facts(&store.path_of(&m.folder), std::time::SystemTime::now(), played);
                 v
             })
             .collect();
@@ -789,12 +791,12 @@ impl Worker {
                 let name = self.store().try_load(&folder).map(|m| m.name);
                 match self.store().delete(&folder) {
                     Err(e) => tracing::error!("silinemedi ({folder}): {e}"),
-                    Ok(()) if !cfg!(test) => {
-                        if let Some(n) = name {
+                    Ok(()) => {
+                        vulu_core::playtime::remove(&self.paths.playtime(), &folder);
+                        if let Some(n) = name.filter(|_| !cfg!(test)) {
                             Self::remove_shortcuts(&n, &folder);
                         }
                     }
-                    Ok(()) => {}
                 }
                 self.refresh_instances().await;
             }
@@ -2056,10 +2058,13 @@ impl Worker {
                 return;
             }
         };
+        let played = launched.is_ok();
         match launched {
             Ok(running) => {
                 self.set_playing(&folder, Some(self.playing_body(&folder, server.as_deref())));
-                let r = running.wait_opts(&vulu_play::RunOpts { cancel: cancel.clone(), ..Default::default() }).await;
+                let opts = vulu_play::RunOpts { cancel: cancel.clone(), ..Default::default() };
+                let (file, every) = (self.paths.playtime(), vulu_core::playtime::EVERY);
+                let r = vulu_core::playtime::track(&file, &folder, every, running.wait_opts(&opts)).await;
                 self.set_playing(&folder, None);
                 if let Err(e) = r {
                     self.send(Update::PlayFailed(format!("{e:#}")));
@@ -2072,7 +2077,8 @@ impl Worker {
             Err(PlayError::Ownership) => self.send(Update::PlayFailed(t(Msg::Ownership).into())),
             Err(e) => self.send(Update::PlayFailed(e.to_string())),
         }
-        if update {
+        // paket yenilendi ya da oynandı: adının altındaki bilgiler (süre, son oynanma) tazelenir
+        if update || played {
             self.refresh_instances().await;
         }
     }

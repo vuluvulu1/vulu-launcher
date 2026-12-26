@@ -332,8 +332,19 @@ pub fn mod_count(dir: &std::path::Path) -> usize {
         .map_or(0, |rd| rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("jar"))).count())
 }
 
-/// Paketin diskteki özeti: mod ve dünya sayısı, son oynanma (oyun günlüğünün tarihi).
-pub fn facts(dir: &std::path::Path, now: std::time::SystemTime) -> String {
+/// Oynama süresi: "35 dk", "3 sa 20 dk", on saatten sonra yalnız saat. Bir dakikadan azı gösterilmez.
+fn play_time(secs: u64) -> Option<String> {
+    let (h, m) = (secs / 3600, secs / 60 % 60);
+    Some(match (h, m) {
+        (0, 0) => return None,
+        (0, m) => t(Msg::FactTimeMin).replace("{}", &m.to_string()),
+        (1..10, 1..) => t(Msg::FactTimeHourMin).replace("{h}", &h.to_string()).replace("{m}", &m.to_string()),
+        _ => t(Msg::FactTimeHour).replace("{}", &h.to_string()),
+    })
+}
+
+/// Paketin özeti: mod ve dünya sayısı, toplam oynama süresi (`played` saniye), son oynanma (oyun günlüğünün tarihi).
+pub fn facts(dir: &std::path::Path, now: std::time::SystemTime, played: u64) -> String {
     let mods = mod_count(dir);
     let worlds = std::fs::read_dir(dir.join("saves")).map_or(0, |rd| rd.flatten().filter(|e| e.path().join("level.dat").is_file()).count());
     let mut out = Vec::new();
@@ -343,6 +354,7 @@ pub fn facts(dir: &std::path::Path, now: std::time::SystemTime) -> String {
     if worlds > 0 {
         out.push(t(Msg::FactWorlds).replace("{}", &worlds.to_string()));
     }
+    out.extend(play_time(played));
     if let Some(days) = std::fs::metadata(dir.join("logs/latest.log"))
         .and_then(|m| m.modified())
         .ok()
@@ -2190,14 +2202,17 @@ mod tests {
         crate::messages::set_lang(crate::messages::Lang::Tr);
         let d = tempfile::tempdir().unwrap();
         let now = std::time::SystemTime::now();
-        assert_eq!(facts(d.path(), now), "", "boş pakette satır yok");
+        assert_eq!(facts(d.path(), now, 59), "", "boş pakette satır yok");
         for f in ["mods/a.jar", "mods/b.JAR", "mods/c.jar.disabled", "saves/W/level.dat", "saves/bos/x", "logs/latest.log"] {
             let p = d.path().join(f);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, b"x").unwrap();
         }
-        assert_eq!(facts(d.path(), now + std::time::Duration::from_secs(60)), "2 mod  ·  1 dünya  ·  bugün oynandı");
-        assert!(facts(d.path(), now + std::time::Duration::from_secs(5 * 86_400 + 60)).ends_with("5 gün önce oynandı"));
+        assert_eq!(facts(d.path(), now + std::time::Duration::from_secs(60), 0), "2 mod  ·  1 dünya  ·  bugün oynandı");
+        assert!(facts(d.path(), now + std::time::Duration::from_secs(5 * 86_400 + 60), 0).ends_with("5 gün önce oynandı"));
+        assert_eq!(facts(d.path(), now + std::time::Duration::from_secs(60), 12_000), "2 mod  ·  1 dünya  ·  3 sa 20 dk oynadın  ·  bugün oynandı");
+        let times: Vec<_> = [60, 3599, 3600, 7259, 35_999, 36_000, 360_000].map(|s| play_time(s).unwrap()).into();
+        assert_eq!(times, ["1 dk oynadın", "59 dk oynadın", "1 saat oynadın", "2 saat oynadın", "9 sa 59 dk oynadın", "10 saat oynadın", "100 saat oynadın"]);
     }
 
     fn inst(folder: &str) -> InstanceView {

@@ -73,6 +73,9 @@ impl Paths {
     pub fn ui_state(&self) -> PathBuf {
         self.data.join("ui-state.json")
     }
+    pub fn playtime(&self) -> PathBuf {
+        self.data.join("playtime.json")
+    }
     pub fn logs(&self) -> PathBuf {
         self.data.join("logs")
     }
