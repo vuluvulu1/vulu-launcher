@@ -1343,7 +1343,22 @@ impl Worker {
         }));
     }
 
+    /// Yeni pakete son oynanan paketteki dil, ses, tuş gibi ayarlar taşınır (en iyi çaba: olmazsa oyunun varsayılanı kalır).
+    async fn carry_options(&self, folder: &str) {
+        let (store, f) = (self.store(), folder.to_string());
+        let r = tokio::task::spawn_blocking(move || {
+            vulu_core::pack_options::last_played(&store, &f).map_or(Ok(false), |from| vulu_core::pack_options::carry(&from, &store.path_of(&f)))
+        })
+        .await;
+        if let Ok(Err(e)) = r {
+            tracing::warn!("oyun ayarları taşınamadı: {e}");
+        }
+    }
+
     async fn finish_install(&self, r: vulu_core::Result<vulu_core::instances::InstanceMeta>, cancel: &CancellationToken) {
+        if let Ok(m) = &r {
+            self.carry_options(&m.folder).await;
+        }
         self.finish_job(&self.install_job, Update::Install, r.map(|m| m.folder), cancel).await;
     }
 
@@ -1468,6 +1483,7 @@ impl Worker {
         let r = tokio::task::spawn_blocking(move || store.create_custom(&name, &mc, &loader, lv.as_deref())).await;
         match r {
             Ok(Ok(meta)) => {
+                self.carry_options(&meta.folder).await;
                 self.refresh_instances().await;
                 self.send(Update::Created { folder: meta.folder });
             }

@@ -98,6 +98,79 @@ pub fn apply(instance_dir: &Path, json: &[u8]) -> std::io::Result<()> {
     std::fs::write(&path, lines.join("\n") + "\n")
 }
 
+/// Oyuncunun kendi zevki ve bilgisayarı: hangi pakette olursa olsun aynı kalması beklenen ayarlar.
+/// Görüş mesafesi gibi pakete göre değişenler burada yok.
+const PERSONAL: [&str; 20] = [
+    "lang",
+    "fov",
+    "gamma",
+    "guiScale",
+    "maxFps",
+    "enableVsync",
+    "mouseSensitivity",
+    "mouseWheelSensitivity",
+    "invertYMouse",
+    "rawMouseInput",
+    "autoJump",
+    "toggleCrouch",
+    "toggleSprint",
+    "mainHand",
+    "bobView",
+    "narrator",
+    "showSubtitles",
+    "onboardAccessibility",
+    "skipMultiplayerWarning",
+    "tutorialStep",
+];
+
+/// Yeni kurulan pakete oyuncunun ayarlarını taşır: `from`'un `options.txt`'sindeki dil, ses, FOV gibi kişisel ayarlar
+/// `to`'ya yazılır; tuşlar yalnız paketin kendisi belirlemediyse. Kaynakta oyunun yazdığı dosya yoksa bir şey yapmaz.
+pub fn carry(from: &Path, to: &Path) -> std::io::Result<bool> {
+    let read = |dir: &Path| std::fs::read(dir.join("options.txt")).map(|b| String::from_utf8_lossy(&b).lines().map(str::to_string).collect::<Vec<_>>());
+    let Ok(source) = read(from) else { return Ok(false) };
+    // sürüm satırını yalnız oyun yazar; o olmadan değerlerin biçimi bilinmez
+    if !source.iter().any(|l| l.starts_with("version:")) {
+        return Ok(false);
+    }
+    let mut lines = match read(to) {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    for l in &source {
+        // anahtar: tuşlarda son ':'den öncesi (adında ':' olabilir), diğerlerinde ilk ':'den öncesi
+        let is_key = l.starts_with("key_");
+        let Some(end) = (if is_key { l.rfind(':') } else { l.find(':') }) else { continue };
+        let name = &l[..=end];
+        let personal = PERSONAL.contains(&&l[..end]) || l.starts_with("soundCategory_");
+        if !personal && !is_key && name != "version:" {
+            continue;
+        }
+        match lines.iter_mut().find(|t| t.starts_with(name)) {
+            Some(t) if personal => *t = l.clone(),
+            Some(_) => {}
+            // oyun eski biçimleri sürüm satırına bakarak çevirir: dosyanın başında dursun
+            None if name == "version:" => lines.insert(0, l.clone()),
+            None => lines.push(l.clone()),
+        }
+    }
+    crate::fsutil::write_atomic(&to.join("options.txt"), (lines.join("\n") + "\n").as_bytes()).map_err(std::io::Error::other)?;
+    Ok(true)
+}
+
+/// En son oynanan paketin klasörü (`except` dışında).
+pub fn last_played(store: &crate::instances::InstanceStore, except: &str) -> Option<std::path::PathBuf> {
+    store
+        .list()
+        .iter()
+        .filter(|m| m.folder != except)
+        .map(|m| store.path_of(&m.folder))
+        .filter(|d| d.join("options.txt").is_file())
+        .filter_map(|d| Some((std::fs::metadata(d.join("logs/latest.log")).and_then(|m| m.modified()).ok()?, d)))
+        .max_by_key(|x| x.0)
+        .map(|x| x.1)
+}
+
 fn parse_keys<'a>(lines: impl Iterator<Item = &'a String>) -> HashMap<String, String> {
     let mut keys = HashMap::new();
     for line in lines {
@@ -234,6 +307,52 @@ mod tests {
         apply(dst.path(), &json).unwrap();
         let o = opts(dst.path());
         assert!(o.contains("resourcePacks:[\"vanilla\",\"file/a.zip\"]") && o.contains("key_key.jump:key.keyboard.j"), "{o}");
+    }
+
+    #[test]
+    fn personal_settings_move_to_a_new_pack_but_the_packs_own_choices_stay() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        assert!(!carry(a.path(), b.path()).unwrap(), "kaynak yok");
+        std::fs::write(a.path().join("options.txt"), "lang:tr_tr\n").unwrap();
+        assert!(!carry(a.path(), b.path()).unwrap(), "oyunun yazmadığı dosya");
+        std::fs::write(
+            a.path().join("options.txt"),
+            "version:4325\r\nlang:tr_tr\nfov:0.5\nrenderDistance:32\nresourcePacks:[\"file/a.zip\"]\nsoundCategory_master:0.3\n\
+             key_key.jump:key.keyboard.j\nkey_key.sneak:key.keyboard.c\nkey_mod:open:key.keyboard.o\n",
+        )
+        .unwrap();
+        // boş paket
+        assert!(carry(a.path(), b.path()).unwrap());
+        let o = opts(b.path());
+        assert!(o.starts_with("version:4325\nlang:tr_tr\n") && o.contains("key_mod:open:key.keyboard.o"), "{o}");
+        assert!(!o.contains("renderDistance") && !o.contains("resourcePacks"), "{o}");
+        // kendi seçenekleriyle gelen paket
+        std::fs::write(b.path().join("options.txt"), "version:100\nlang:en_us\nrenderDistance:8\nkey_key.jump:key.keyboard.space\n").unwrap();
+        carry(a.path(), b.path()).unwrap();
+        assert_eq!(
+            opts(b.path()),
+            "version:100\nlang:tr_tr\nrenderDistance:8\nkey_key.jump:key.keyboard.space\nfov:0.5\nsoundCategory_master:0.3\nkey_key.sneak:key.keyboard.c\nkey_mod:open:key.keyboard.o\n"
+        );
+    }
+
+    #[test]
+    fn settings_come_from_the_last_played_pack() {
+        let d = tempfile::tempdir().unwrap();
+        let store = crate::instances::InstanceStore::new(d.path());
+        let mk = |n: &str, played_ago: Option<u64>| {
+            let m = store.create(n, "1.21.1", "vanilla", None).unwrap();
+            let dir = store.path_of(&m.folder);
+            std::fs::write(dir.join("options.txt"), "version:1\n").unwrap();
+            if let Some(s) = played_ago {
+                std::fs::create_dir_all(dir.join("logs")).unwrap();
+                let f = std::fs::File::create(dir.join("logs/latest.log")).unwrap();
+                f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(s)).unwrap();
+            }
+            m.folder
+        };
+        let (_, near, new) = (mk("eski", Some(900)), mk("yakin", Some(60)), mk("yeni", None));
+        assert_eq!(last_played(&store, &new), Some(store.path_of(&near)));
+        assert_eq!(last_played(&store, &near), Some(store.path_of("eski")));
     }
 
     #[test]
