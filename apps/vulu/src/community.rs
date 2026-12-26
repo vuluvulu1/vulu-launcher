@@ -10,6 +10,7 @@ use vulu_net::ping::ServerStatus;
 
 use crate::controller::Cmd;
 use crate::messages::{Msg, t};
+use crate::notify::Note;
 use crate::state::{Home, Join, Modal, Screen};
 use crate::{ChatRow, CommunityView, MainWindow, PersonRow, ServerRow, ServersView};
 
@@ -26,6 +27,8 @@ pub struct CommunityState {
     pub tab: usize,
     pub people: Vec<Presence>,
     pub friends: Friends,
+    /// Bilinen gelen istekler; `None`: ilk liste gelmedi (açılışta bekleyenler için bildirim yok).
+    known_requests: Option<Vec<String>>,
     pub loaded: bool,
     pub error: Option<String>,
     /// Arkadaşlık işlemi sürüyor.
@@ -60,6 +63,8 @@ pub struct CommunityState {
 #[derive(Debug, Clone)]
 pub enum CommunityUpdate {
     People(Result<(Vec<Presence>, Friends), String>),
+    /// Arka planda yenilenen arkadaş listesi (yeni istek var mı).
+    Friends(Friends),
     /// Arkadaşlık işlemi bitti; başarılıysa yenilenen liste.
     Friend { action: FriendAction, name: String, result: Result<Friends, String> },
     Servers(Result<Vec<ServerInfo>, String>),
@@ -305,13 +310,35 @@ impl Home {
         Some(Cmd::Shortcut { name: s.name.clone(), args, icon_of: None })
     }
 
+    /// Yeni arkadaş listesi; önceki listede olmayan her gelen istek için bildirim.
+    fn set_friends(&mut self, friends: Friends) {
+        let c = &mut self.community;
+        if let Some(known) = &c.known_requests {
+            for n in friends.incoming.iter().filter(|n| !known.contains(n)) {
+                self.notes.push(Note { title: t(Msg::FriendRequest).into(), body: t(Msg::FriendRequestFrom).replace("{}", n), dm: None });
+            }
+        }
+        c.known_requests = Some(friends.incoming.clone());
+        c.friends = friends;
+    }
+
     pub(crate) fn apply_community(&mut self, u: CommunityUpdate) {
+        if let CommunityUpdate::Friends(f) = u {
+            if f != self.community.friends || self.community.known_requests.is_none() {
+                self.community.rev += 1;
+                self.set_friends(f);
+            }
+            return;
+        }
+        if let CommunityUpdate::People(Ok((_, f))) | CommunityUpdate::Friend { result: Ok(f), .. } = &u {
+            self.set_friends(f.clone());
+        }
         let c = &mut self.community;
         c.rev += 1;
         match u {
-            CommunityUpdate::People(Ok((people, friends))) => {
+            CommunityUpdate::Friends(_) => {}
+            CommunityUpdate::People(Ok((people, _))) => {
                 c.people = people;
-                c.friends = friends;
                 c.loaded = true;
                 c.error = None;
             }
@@ -321,7 +348,6 @@ impl Home {
                 match result {
                     Ok(friends) => {
                         let now_friend = friends.friends.iter().any(|f| f.eq_ignore_ascii_case(&name));
-                        c.friends = friends;
                         // iki taraf da istek gönderdiyse sunucu doğrudan arkadaş yapabilir: metin yeni listeye göre
                         let text = match action {
                             FriendAction::Add | FriendAction::Accept if now_friend => Some(Msg::FriendNow),
@@ -565,6 +591,7 @@ thread_local! {
 }
 
 pub fn render(ui: &MainWindow, h: &Home) {
+    ui.set_friend_requests(h.community.friends.incoming.len() as i32);
     // Görünüm yalnız katman açıkken ve bir şey değişince yeniden kurulur (oyun çıktısının her satırında değil)
     let key = (h.modal, h.community.rev, h.dm.rev, h.play_locked(), h.account.clone());
     let open = matches!(h.modal, Modal::Community | Modal::Servers);
@@ -638,6 +665,23 @@ mod tests {
         h.on_friend(FriendAction::Accept, "veli").unwrap();
         h.apply_community(CommunityUpdate::Friend { action: FriendAction::Accept, name: "veli".into(), result: Ok(friends(&["ali", "veli"], &[], &[])) });
         assert_eq!(h.community.friend_msg, Some((true, t(Msg::FriendNow).replace("{}", "veli"))));
+    }
+
+    #[test]
+    fn only_new_requests_notify_and_the_note_opens_friends() {
+        let mut h = home();
+        let list = |i: &[&str]| CommunityUpdate::Friends(Friends { incoming: i.iter().map(|s| s.to_string()).collect(), ..Default::default() });
+        h.apply_community(list(&["eski"]));
+        assert!(h.notes.is_empty(), "açılışta bekleyen istek bildirilmez");
+        h.apply_community(list(&["eski", "yeni"]));
+        h.apply_community(list(&["eski", "yeni"]));
+        assert_eq!(h.notes.len(), 1);
+        assert!(h.notes[0].body.contains("yeni") && h.notes[0].dm.is_none());
+        let n = h.notes.remove(0);
+        h.on_note(&n);
+        assert_eq!((h.modal, h.community.tab), (Modal::Community, 1));
+        h.on_note(&Note { title: "ali".into(), body: "selam".into(), dm: Some("ali".into()) });
+        assert_eq!(h.dm.peer.as_deref(), Some("ali"));
     }
 
     #[test]

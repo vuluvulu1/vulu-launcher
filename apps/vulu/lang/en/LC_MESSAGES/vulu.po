@@ -741,3 +741,9 @@ msgstr "Remove friend"
 
 msgid "Arkadaşlıktan çıkarılsın mı?"
 msgstr "Remove this friend?"
+
+msgid "Mesaj ve arkadaşlık isteği bildirimi"
+msgstr "Notify me of messages and friend requests"
+
+msgid "{} arkadaşlık isteği"
+msgstr "{} friend request(s)"

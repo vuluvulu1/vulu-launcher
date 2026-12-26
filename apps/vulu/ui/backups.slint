@@ -84,7 +84,7 @@ export component BackupsBody inherits VerticalLayout {
                     vertical-alignment: center; overflow: elide;
                 }
                 GhostButton {
-                    height: 34px; icon: "history"; text: @tr("Yedekle"); enabled: root.enabled && !root.worlds[root.selected].deleted;
+                    height: 34px; width: 120px; icon: "history"; text: @tr("Yedekle"); enabled: root.enabled && !root.worlds[root.selected].deleted;
                     clicked => { root.backup-world(root.worlds[root.selected].name); }
                 }
                 if root.can-play: PrimaryButton {

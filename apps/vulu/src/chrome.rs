@@ -14,6 +14,11 @@ use slint::winit_030::{EventResult, WinitWindowAccessor as _};
 
 use crate::{DialogBar, MainWindow};
 
+/// Pencereyi öne alır (gizliyken ya da simge durumundan döndürüldükten sonra).
+pub fn focus(w: &slint::Window) {
+    w.with_winit_window(|ww| ww.focus_window());
+}
+
 thread_local! {
     static LAST_PRESS: Cell<Option<Instant>> = const { Cell::new(None) };
     static SAVE: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());

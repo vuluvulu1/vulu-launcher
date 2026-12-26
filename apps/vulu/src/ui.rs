@@ -491,6 +491,8 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_s_beta(f.beta);
     ui.set_s_presence(f.presence.clone().into());
     ui.set_s_discord(f.discord);
+    ui.set_s_notify(f.notify);
+    ui.set_s_can_notify(cfg!(windows));
     let (bk, bt, bp) = banner_view(h);
     ui.set_banner_kind(bk);
     ui.set_banner_text(bt.into());

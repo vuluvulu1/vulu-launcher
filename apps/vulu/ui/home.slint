@@ -187,6 +187,7 @@ export component HomeScreen inherits Rectangle {
     callback open-modal(int);
     in property <string> radio-now;
     in property <int> dm-unread;
+    in property <int> friend-requests;
     in property <bool> radio-playing;
     in property <float> volume;
     callback radio-toggle();
@@ -374,8 +375,8 @@ export component HomeScreen inherits Rectangle {
             x: parent.width - self.preferred-width - 122px; y: 12px; height: 32px; spacing: 6px;
             Pill { y: 1px; icon: "server"; text: @tr("Sunucular"); clicked => { root.open-modal(14); } }
             Pill {
-                y: 1px; icon: "people"; text: @tr("Topluluk"); dot: root.dm-unread > 0;
-                accessible-description: root.dm-unread > 0 ? @tr("{} okunmamış mesaj", root.dm-unread) : "";
+                y: 1px; icon: "people"; text: @tr("Topluluk"); dot: root.dm-unread > 0 || root.friend-requests > 0;
+                accessible-description: root.dm-unread > 0 ? @tr("{} okunmamış mesaj", root.dm-unread) : root.friend-requests > 0 ? @tr("{} arkadaşlık isteği", root.friend-requests) : "";
                 clicked => { root.open-modal(13); }
             }
             IconButton { icon: "bell"; label: @tr("Duyuru"); dot: root.has-unseen; clicked => { root.open-modal(5); } }

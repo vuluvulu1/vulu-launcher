@@ -161,6 +161,9 @@ export component MainWindow inherits Window {
     in property <bool> s-beta;
     in property <string> s-presence: "full";
     in property <bool> s-discord: true;
+    in property <bool> s-notify: true;
+    in property <bool> s-can-notify;
+    in property <int> friend-requests;
     in property <RadioView> radio;
     in property <string> radio-now;
     in property <bool> radio-playing;
@@ -187,6 +190,7 @@ export component MainWindow inherits Window {
     callback set-beta(bool);
     callback set-presence(string);
     callback set-discord(bool);
+    callback set-notify(bool);
     callback set-default-ram(int);
     callback set-java-custom(bool);
     callback pick-java();
@@ -359,7 +363,7 @@ export component MainWindow inherits Window {
         cancel-play => { root.cancel-play(); }
         select(i) => { root.select(i); }
         open-modal(m) => { root.open-modal(m); }
-        radio-now: root.radio-now; radio-playing: root.radio-playing; volume: root.radio-level; dm-unread: root.dm-unread;
+        radio-now: root.radio-now; radio-playing: root.radio-playing; volume: root.radio-level; dm-unread: root.dm-unread; friend-requests: root.friend-requests;
         radio-toggle => { root.radio-toggle(); }
         set-volume(x) => { root.radio-volume(x); }
         skin: root.skin; has-skin: root.has-skin;
@@ -518,7 +522,7 @@ export component MainWindow inherits Window {
     Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 700px; card-height: 590px; close => { root.close-modal(); }
         SettingsBody {
             ram: root.s-ram; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
-            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; pack-fx: root.s-pack-fx; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord;
+            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; pack-fx: root.s-pack-fx; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord; notify: root.s-notify; can-notify: root.s-can-notify;
             version: root.version; check-text: root.check-text; check-error: root.check-error;
             check-update => { root.check-update(); }
             set-ram(gb) => { root.set-default-ram(gb); }
@@ -532,6 +536,7 @@ export component MainWindow inherits Window {
             set-beta(b) => { root.set-beta(b); }
             set-presence(p) => { root.set-presence(p); }
             set-discord(d) => { root.set-discord(d); }
+            set-notify(v) => { root.set-notify(v); }
             open-url(u) => { root.open-url(u); }
         } }
     Modal { open: root.modal == 4; title: @tr("Hesap"); card-width: 680px; card-height: 372px; close => { root.close-modal(); }

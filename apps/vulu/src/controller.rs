@@ -1953,11 +1953,25 @@ impl Worker {
         }
     }
 
+    /// Yeni arkadaşlık isteği var mı (durum bildirimiyle aynı turda).
+    async fn friends_tick(&self) {
+        let user = self.user.lock().unwrap().clone();
+        if user.is_none() || !*self.online.lock().unwrap() || self.closing.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(Ok(f)) = tokio::time::timeout(PRESENCE_REQ, community::friends(&self.net)).await
+            && *self.user.lock().unwrap() == user
+        {
+            self.send(Update::Community(CommunityUpdate::Friends(f)));
+        }
+    }
+
     /// Girişten sonra 45 sn'de bir ve durum değişince bildirir (art arda değişiklikler 2 sn'de birleşir).
     async fn presence_loop(self: Arc<Self>) {
         let mut hidden_sent = false;
         loop {
             self.presence_tick(&mut hidden_sent).await;
+            self.friends_tick().await;
             tokio::select! {
                 _ = self.presence_wake.notified() => tokio::time::sleep(std::time::Duration::from_secs(2)).await,
                 _ = tokio::time::sleep(PRESENCE_EVERY) => {}
@@ -2966,6 +2980,7 @@ mod tests {
             fullscreen: false,
             language: "en".into(),
             tray: true,
+            notify: false,
             beta: false,
             presence: "online".into(),
             discord: false,

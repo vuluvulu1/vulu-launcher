@@ -14,6 +14,7 @@ mod fx;
 mod logging;
 mod messages;
 mod modes;
+mod notify;
 mod setup;
 mod single;
 mod skin;
@@ -148,6 +149,30 @@ fn quit_if_restart_due() {
 fn window_shown(ui: &MainWindow) {
     chrome::round_corners(ui.window());
     HOME.with(|h| ui::sync_fx(ui, &h.borrow()));
+}
+
+/// Bildirime tıklandı: pencere öne gelir, mesajsa o kişiyle sohbet, istekse arkadaşlar açılır.
+fn open_from_note(w: slint::Weak<MainWindow>, tx: Option<tokio::sync::mpsc::UnboundedSender<Cmd>>, n: notify::Note) {
+    let _ = w.upgrade_in_event_loop(move |ui| {
+        discord::send(discord::DMsg::Hidden(false));
+        let _ = ui.show();
+        ui.window().set_minimized(false);
+        window_shown(&ui);
+        chrome::focus(ui.window());
+        HOME.with(|h| {
+            let cmds = {
+                let mut h = h.borrow_mut();
+                let first = h.on_note(&n);
+                [first, h.dm_sync()]
+            };
+            for c in cmds.into_iter().flatten() {
+                if let Some(tx) = &tx {
+                    let _ = tx.send(c);
+                }
+            }
+            ui::render(&ui, &h.borrow());
+        });
+    });
 }
 
 /// Ana pencere göründükten sonra sağlık işaretine kadar beklenecek süre (en çok 20 sn).
@@ -358,6 +383,15 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 if let (Some(c), Some(tx)) = (dm, tx.get()) {
                     let _ = tx.send(c);
                 }
+                // launcher önde değilken: Windows bildirimi (birden çoksa sonuncusu)
+                let note = std::mem::take(&mut h.borrow_mut().notes).pop();
+                if let Some(n) = note
+                    && h.borrow().settings.notify
+                    && !notify::in_front()
+                {
+                    let (w2, tx2) = (w.clone(), tx.clone());
+                    notify::show(n, Box::new(move |n| open_from_note(w2.clone(), tx2.get().cloned(), n)));
+                }
                 // kısayoldan gelen iş: giriş yapılıp liste gelince
                 let action = h.borrow_mut().take_action();
                 if let (Some(c), Some(tx)) = (action, tx.get()) {
@@ -370,7 +404,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 {
                     ui.invoke_open_modal(m);
                 }
-                // Geliştirme: VULU_DEV_DM=<1 sohbet|2 not ve rozet|3 şifre> → örnek mesaj görünümü (görsel denetim)
+                // Geliştirme: VULU_DEV_DM=<1 sohbet|2 not ve rozet|3 şifre|4 arkadaşlar> → örnek mesaj görünümü (görsel denetim)
                 if cfg!(debug_assertions)
                     && !h.borrow().instances.is_empty()
                     && let Some(k) = std::env::var("VULU_DEV_DM").ok().and_then(|v| v.parse().ok())
@@ -988,6 +1022,8 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        let act2 = act.clone();
+        ui.on_set_notify(move |v| act2(&|h| h.on_settings(|f| f.notify = v)));
         ui.on_set_discord(move |d| act(&|h| h.on_settings(|f| f.discord = d)));
     }
     {

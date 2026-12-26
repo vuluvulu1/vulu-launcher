@@ -516,6 +516,8 @@ pub struct SettingsForm {
     pub presence: String,
     /// Discord durumu (settings.json `discordPresence`).
     pub discord: bool,
+    /// Windows bildirimi (settings.json `dmNotifications`).
+    pub notify: bool,
     /// Paket geçiş efekti (settings.json `packFx`; yoksa açık).
     pub pack_fx: bool,
 }
@@ -540,6 +542,7 @@ impl SettingsForm {
             beta: s.update_channel.as_deref() == Some("beta"),
             presence: s.presence_mode().into(),
             discord: s.discord_enabled(),
+            notify: s.notifications_enabled(),
             pack_fx: s.pack_fx_enabled(),
         }
     }
@@ -557,6 +560,7 @@ impl SettingsForm {
         s.update_channel = self.beta.then(|| "beta".to_string());
         s.presence_mode = Some(self.presence.clone());
         s.discord_presence = Some(self.discord);
+        s.dm_notifications = Some(self.notify);
         s.pack_fx = Some(self.pack_fx);
     }
 }
@@ -800,6 +804,8 @@ pub struct Home {
     pub radio: crate::radio::RadioState,
     /// Oyun açılınca doğrudan girilecek sunucu ya da dünya (güncelleme sorusu arada kalabilir).
     pub join_to: Option<Join>,
+    /// Gösterilmeyi bekleyen Windows bildirimleri.
+    pub notes: Vec<crate::notify::Note>,
     pub log_share: LogShare,
     /// Kısayoldan / ikinci kopyadan gelen iş (giriş yapılıp liste gelince yapılır).
     pub pending_action: Option<crate::single::Action>,
@@ -877,6 +883,7 @@ impl Default for Home {
             dm: Default::default(),
             radio: Default::default(),
             join_to: None,
+            notes: vec![],
             log_share: LogShare::Idle,
             pending_action: None,
             instances_loaded: false,
