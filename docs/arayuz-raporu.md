@@ -28,7 +28,7 @@ Karşılaştırılanlar: eski launcher'ın **meşale** teması, Prism, Modrinth 
 | --- | --- |
 | Açılırken "12 sn / genelde 40 sn" | Deneysel dalda |
 | Oynama süresi (paket adının altında) | **Ekle.** Tek satır yazı |
-| Paket güncellemesinde nelerin değiştiği | **Ekle.** Güncelleme sorusunun içinde |
+| Paket güncellemesinde nelerin değiştiği | Deneysel dalda |
 | Paketleri sürükleyerek sıralama | Sonra; paket sayısı artarsa |
 | Sağ tık menüsü | Sonra; işlemler zaten Paket ayarları'nda |
 | Modrinth'ten kurma | Senin kararın; büyük iş |
@@ -43,8 +43,7 @@ Karşılaştırılanlar: eski launcher'ın **meşale** teması, Prism, Modrinth 
 
 ## Sıradaki, önerdiğim sıra
 
-1. Güncellemede nelerin değiştiği
-2. Oynama süresi
+1. Oynama süresi
 
 ## Deneysel dal nasıl çalışır
 
@@ -55,6 +54,7 @@ Dal: `deneysel-arayuz`. Her değişiklik tek kayıttır; `git revert <kayıt>` y
 - `d651ce1` açılış süresi
 - `c8c90cc` Oyna'nın altında çubuk, mod kurulumu sol altta
 - `d347f32` paket ayarlarının üstü ve boş sayfalar
+- `dcd1c15` güncellemede nelerin değiştiği
 
 ## Kaynaklar
 
