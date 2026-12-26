@@ -10,6 +10,10 @@ fn file(dir: &Path) -> PathBuf {
     dir.join(FILE)
 }
 
+pub(crate) fn is_marker(name: &str) -> bool {
+    name == FILE
+}
+
 /// Oyun başladı (en iyi çaba: yazılamazsa yalnız bu korunma eksik kalır).
 pub fn mark(dir: &Path, pid: u32) {
     let _ = std::fs::write(file(dir), pid.to_string());

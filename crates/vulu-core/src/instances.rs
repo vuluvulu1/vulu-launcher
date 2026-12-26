@@ -332,6 +332,74 @@ impl InstanceStore {
         std::fs::remove_dir_all(&p).map_err(|e| Error::io(&p, e))
     }
 
+    /// Paketi dünyaları, modları ve ayarlarıyla kopyalar; günlükler gitmez. vulu paketinin kopyası paketten bağımsızdır:
+    /// güncelleme almaz, içeriği serbestçe değiştirilir. Yarıda kalan kopya silinir. `progress(biten, toplam)` bayt.
+    pub fn duplicate(&self, folder: &str, cancel: &vulu_net::CancellationToken, progress: &dyn Fn(u64, u64)) -> Result<InstanceMeta> {
+        const SKIP: [&str; 6] = ["logs", "crash-reports", ".cache", "debug", META_FILE, INSTALLING_MARKER];
+        let src = self.get(folder)?;
+        let from = self.path_of(folder);
+        let mut files = Vec::new();
+        let mut dirs = Vec::new();
+        for e in std::fs::read_dir(&from).map_err(|e| Error::io(&from, e))? {
+            let name = e.map_err(|e| Error::io(&from, e))?.file_name();
+            let skip = name.to_str().is_some_and(|n| SKIP.iter().any(|s| s.eq_ignore_ascii_case(n)) || crate::game_marker::is_marker(n));
+            if !skip {
+                collect(&from, Path::new(&name), 0, &mut dirs, &mut files)?;
+            }
+        }
+        let name = self.copy_name(if src.name.trim().is_empty() { folder } else { src.name.trim() });
+        let mut meta = InstanceMeta { name: name.clone(), folder: self.unique_folder(&name), created_at: now_iso(), ..src };
+        if meta.shared_pack_id.take().is_some() {
+            meta.shared_pack_revision = 0;
+            meta.pack_files = None;
+            for c in &mut meta.content {
+                c.from_pack = false;
+            }
+        }
+        let to = self.path_of(&meta.folder);
+        std::fs::create_dir_all(&to).map_err(|e| Error::io(&to, e))?;
+        // işaret önce: launcher kopyalarken kapanırsa yarım klasör açılışta süpürülür
+        let done = (|| {
+            self.mark_installing(&meta.folder)?;
+            for d in &dirs {
+                let d = to.join(d);
+                std::fs::create_dir_all(&d).map_err(|e| Error::io(&d, e))?;
+            }
+            let total: u64 = files.iter().map(|f| f.1).sum();
+            let mut copied = 0;
+            for (f, size) in &files {
+                if cancel.is_cancelled() {
+                    return Err(Error::Invalid("Kopyalama iptal edildi.".into()));
+                }
+                std::fs::copy(from.join(f), to.join(f)).map_err(|e| Error::io(&from.join(f), e))?;
+                copied += size;
+                progress(copied, total);
+            }
+            self.save(&meta)?;
+            self.finish_install(&meta.folder)
+        })();
+        if let Err(e) = done {
+            let _ = self.discard(&meta.folder);
+            return Err(e);
+        }
+        Ok(meta)
+    }
+
+    /// "Ad (kopya)", doluysa "Ad (kopya 2)"…; 40 karaktere sığar.
+    fn copy_name(&self, name: &str) -> String {
+        let taken: Vec<String> = self.list().iter().map(|m| m.name.trim().to_lowercase()).collect();
+        // kopyanın kopyası: "Ad (kopya) (kopya)" olmasın
+        let base = name.rfind(" (kopya").filter(|_| name.ends_with(')')).map_or(name, |i| &name[..i]);
+        (1..)
+            .map(|i| {
+                let tail = if i == 1 { " (kopya)".to_string() } else { format!(" (kopya {i})") };
+                let head: String = base.chars().take(40 - tail.chars().count()).collect();
+                format!("{}{tail}", head.trim_end())
+            })
+            .find(|n| !taken.contains(&n.to_lowercase()))
+            .expect("sonsuz sıra")
+    }
+
     fn unique_folder(&self, name: &str) -> String {
         let base = slug(name);
         let mut folder = base.clone();
@@ -342,6 +410,24 @@ impl InstanceStore {
         }
         folder
     }
+}
+
+/// `root/rel` altındaki klasörler ve dosyalar (göreli yol, boyut). Bağlar izlenir; döngüye karşı derinlik sınırlı.
+fn collect(root: &Path, rel: &Path, depth: u32, dirs: &mut Vec<PathBuf>, files: &mut Vec<(PathBuf, u64)>) -> Result<()> {
+    let p = root.join(rel);
+    let md = std::fs::metadata(&p).map_err(|e| Error::io(&p, e))?;
+    if !md.is_dir() {
+        files.push((rel.to_path_buf(), md.len()));
+        return Ok(());
+    }
+    if depth > 40 {
+        return Err(Error::Invalid(format!("Klasör çok derin: {}", p.display())));
+    }
+    dirs.push(rel.to_path_buf());
+    for e in std::fs::read_dir(&p).map_err(|e| Error::io(&p, e))? {
+        collect(root, &rel.join(e.map_err(|e| Error::io(&p, e))?.file_name()), depth + 1, dirs, files)?;
+    }
+    Ok(())
 }
 
 /// C# `UniqueFolder` kuralı: NFD, yalnız ASCII harf/rakam; boşluk, `-`, `_` tek tire; en çok 32 karakter.
@@ -415,6 +501,43 @@ pub fn now_iso() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_copies_everything_but_logs_and_detaches_from_the_pack() {
+        let d = tempfile::tempdir().unwrap();
+        let store = InstanceStore::new(d.path());
+        let mut m = store.create("Paket", "1.21.1", "fabric", Some("0.16")).unwrap();
+        m.shared_pack_id = Some("p1".into());
+        m.shared_pack_revision = 4;
+        m.content = vec![InstalledContent { project_id: "x".into(), file: "mods/x.jar".into(), from_pack: true, ..Default::default() }];
+        store.save(&m).unwrap();
+        for f in ["mods/x.jar", "saves/D/level.dat", "saves/D/region/r.mca", "options.txt", "logs/latest.log", ".vulu-oyun"] {
+            let p = store.path_of(&m.folder).join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"12345").unwrap();
+        }
+        std::fs::create_dir_all(store.path_of(&m.folder).join("resourcepacks")).unwrap();
+        let cancel = vulu_net::CancellationToken::new();
+        let last = std::cell::Cell::new((0, 0));
+        let c = store.duplicate(&m.folder, &cancel, &|a, b| last.set((a, b))).unwrap();
+        assert_eq!(last.get(), (20, 20));
+        let dir = store.path_of(&c.folder);
+        for f in ["mods/x.jar", "saves/D/level.dat", "saves/D/region/r.mca", "options.txt", "resourcepacks"] {
+            assert!(dir.join(f).exists(), "{f}");
+        }
+        assert!(!dir.join("logs").exists() && !dir.join(".vulu-oyun").exists() && !dir.join(INSTALLING_MARKER).exists());
+        let c = store.get(&c.folder).unwrap();
+        assert_eq!((c.name.as_str(), c.shared_pack_id, c.shared_pack_revision, c.content[0].from_pack), ("Paket (kopya)", None, 0, false));
+        assert_eq!(store.get(&m.folder).unwrap(), m, "asıl paket değişmez");
+        assert_eq!(store.duplicate(&c.folder, &cancel, &|_, _| {}).unwrap().name, "Paket (kopya 2)");
+        // iptal: yarım klasör kalmaz
+        cancel.cancel();
+        assert!(store.duplicate(&m.folder, &cancel, &|_, _| {}).is_err());
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 3);
+        // uzun ad 40 karaktere sığar
+        let long = store.copy_name(&"ş".repeat(40));
+        assert_eq!(long.chars().count(), 40);
+    }
 
     #[test]
     fn slug_matches_csharp_rule() {

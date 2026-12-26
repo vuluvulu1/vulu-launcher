@@ -468,6 +468,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
         .unwrap_or_default();
     ui.set_backup_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
     ui.set_bk_enabled(h.backups_enabled());
+    ui.set_world_can_play(h.can_play_world());
     let bk_job = h.job.as_ref().filter(|j| j.backup);
     ui.set_bk_busy(bk_job.is_some());
     ui.set_bk_job_pct(pct(bk_job));
@@ -490,6 +491,8 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_s_beta(f.beta);
     ui.set_s_presence(f.presence.clone().into());
     ui.set_s_discord(f.discord);
+    ui.set_s_notify(f.notify);
+    ui.set_s_can_notify(cfg!(windows));
     let (bk, bt, bp) = banner_view(h);
     ui.set_banner_kind(bk);
     ui.set_banner_text(bt.into());

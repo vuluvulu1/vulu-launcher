@@ -53,6 +53,9 @@ export component SettingsBody inherits Flickable {
     /// "full", "online", "hidden"
     in property <string> presence: "full";
     in property <bool> discord: true;
+    in property <bool> notify: true;
+    /// Windows bildirimi yalnız Windows'ta
+    in property <bool> can-notify;
     in property <string> version;
     in property <string> check-text;
     in property <bool> check-error;
@@ -68,6 +71,7 @@ export component SettingsBody inherits Flickable {
     callback set-beta(bool);
     callback set-presence(string);
     callback set-discord(bool);
+    callback set-notify(bool);
     callback open-url(string);
     vertical-stretch: 1; min-height: 0;
     content-height: body.preferred-height;
@@ -103,6 +107,7 @@ export component SettingsBody inherits Flickable {
                 Chip { y: 5px; text: "English"; on: root.language == "en"; clicked => { root.set-language("en"); } }
             }
             SwitchRow { label: @tr("Kapatınca tepside kal"); on: root.tray; toggled(v) => { root.set-tray(v); } }
+            if root.can-notify: SwitchRow { label: @tr("Mesaj ve arkadaşlık isteği bildirimi"); on: root.notify; toggled(v) => { root.set-notify(v); } }
             SwitchRow { label: @tr("Paket geçişinde efekt"); on: root.pack-fx; toggled(v) => { root.set-pack-fx(v); } }
             SwitchRow { label: @tr("Beta sürümlerini de al"); on: root.beta; toggled(v) => { root.set-beta(v); } }
             Row {

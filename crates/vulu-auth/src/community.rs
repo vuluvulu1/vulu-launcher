@@ -1,5 +1,5 @@
 //! Topluluk uçları (vulu-api): çevrimiçi durum, arkadaşlar, sunucular ve sunucu sohbeti.
-//! Arkadaşlık isteği gönderme/kabul sitede; launcher yalnız okur.
+//! Arkadaşlık isteği gönderme, kabul, ret ve arkadaşlıktan çıkarma da burada.
 
 use serde::{Deserialize, Serialize};
 use vulu_net::Net;
@@ -110,6 +110,38 @@ pub async fn friends(net: &Net) -> Result<Friends> {
     Ok(net.api_get("/friends").await?)
 }
 
+/// Bir kişiyle arkadaşlık işlemi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FriendAction {
+    /// İstek gönder.
+    Add,
+    /// Gelen isteği kabul et.
+    Accept,
+    /// Gelen isteği reddet ya da gönderileni geri al.
+    Drop,
+    /// Arkadaşlıktan çıkar.
+    Remove,
+}
+
+pub async fn friend_action(net: &Net, action: FriendAction, name: &str) -> Result<()> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 64 || matches!(name, "." | "..") {
+        return Err(Error::Invalid("kullanıcı adı geçersiz".into()));
+    }
+    // ad yola girer: harf, rakam, '-', '_', '.' dışı kaçışlanır
+    let user: String = name
+        .bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.') { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect();
+    let _: serde_json::Value = match action {
+        FriendAction::Add => net.api_post("/friends/requests", &serde_json::json!({ "username": name })).await?,
+        FriendAction::Accept => net.api_post(&format!("/friends/requests/{user}/accept"), &serde_json::json!({})).await?,
+        FriendAction::Drop => net.api_delete(&format!("/friends/requests/{user}")).await?,
+        FriendAction::Remove => net.api_delete(&format!("/friends/{user}")).await?,
+    };
+    Ok(())
+}
+
 pub async fn servers(net: &Net) -> Result<Vec<ServerInfo>> {
     Ok(net.api_get("/servers").await?)
 }
@@ -188,6 +220,29 @@ mod tests {
         assert_eq!((f.friends, f.incoming), (vec!["ali".to_string()], vec!["veli".to_string()]));
         let s = servers(&net).await.unwrap();
         assert_eq!((s[0].name.as_str(), s[0].chat, s[0].pack_id.is_none()), ("vulu SMP", true, true));
+    }
+
+    #[tokio::test]
+    async fn friend_actions_hit_the_right_paths() {
+        let srv = serve_body(|_, _, _| Reply::json(r#"{"ok":true}"#)).await;
+        let net = local_net(srv.port);
+        for (a, n) in [(FriendAction::Add, " ali "), (FriendAction::Accept, "veli"), (FriendAction::Drop, "a/b ş"), (FriendAction::Remove, "can_1")] {
+            friend_action(&net, a, n).await.unwrap();
+        }
+        assert!(friend_action(&net, FriendAction::Remove, "..").await.is_err());
+        assert!(friend_action(&net, FriendAction::Add, "  ").await.is_err());
+        let seen = srv.seen.lock().unwrap().clone();
+        let got: Vec<_> = seen.iter().map(|r| (r.method.as_str(), r.path.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("POST", "/api/friends/requests"),
+                ("POST", "/api/friends/requests/veli/accept"),
+                ("DELETE", "/api/friends/requests/a%2Fb%20%C5%9F"),
+                ("DELETE", "/api/friends/can_1"),
+            ]
+        );
+        assert_eq!(seen[0].body, r#"{"username":"ali"}"#);
     }
 
     #[tokio::test]

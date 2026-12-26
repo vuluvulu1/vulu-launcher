@@ -19,7 +19,7 @@ use vulu_play::{Event, PlayError};
 use crate::community::CommunityUpdate;
 use crate::radio::RadioUpdate;
 use crate::messages::{Msg, t};
-use crate::state::{
+use crate::state::{Join, 
     Announce, CfContentKey, CfDetail, CfFileRow, CfKey, CfRow, ContentRow, InstanceView, JobUpdate, PackRow, Profile, SettingsForm, Update, compact, html_text,
 };
 
@@ -38,9 +38,9 @@ pub enum Cmd {
     DmUnlock { password: String },
     DmRetry,
     /// `server`: açılınca bağlanılacak sunucu (Katıl).
-    Play { folder: String, update: bool, server: Option<String> },
+    Play { folder: String, update: bool, join: Option<Join> },
     /// Eksik bağımlılık uyarısına rağmen oyna.
-    PlayAnyway { folder: String, server: Option<String> },
+    PlayAnyway { folder: String, join: Option<Join> },
     /// Eksik modları CurseForge'dan kur (kimlikler mod kimliğidir).
     InstallMissing { folder: String, ids: Vec<String> },
     InstallPack(String),
@@ -54,6 +54,8 @@ pub enum Cmd {
     Select(String),
     LoadPacks,
     DeleteInstance(String),
+    /// Paketi dünyaları ve modlarıyla kopyala.
+    CopyInstance(String),
     SetRam { folder: String, gb: u32 },
     OpenFolder(String),
     OpenUrl(String),
@@ -115,6 +117,8 @@ pub enum Cmd {
     RollbackMod { folder: String, project_id: u32 },
     /// Kim oynuyor + arkadaşlar.
     LoadCommunity,
+    /// Arkadaşlık isteği / kabul / ret / çıkarma.
+    Friend { action: community::FriendAction, name: String },
     /// Sunucu listesi; ardından her sunucunun durumu ayrı ayrı gelir.
     LoadServers,
     LoadChat { id: String, from: ChatFrom },
@@ -692,8 +696,16 @@ impl Worker {
                 *self.user.lock().unwrap() = None;
                 self.send(Update::NeedLogin(None));
             }
-            Cmd::Play { folder, update, server } => self.play(folder, update, true, server).await,
-            Cmd::PlayAnyway { folder, server } => self.play(folder, false, false, server).await,
+            Cmd::Play { folder, update, join } => self.play(folder, update, true, join).await,
+            Cmd::PlayAnyway { folder, join } => self.play(folder, false, false, join).await,
+            Cmd::Friend { action, name } => {
+                let r = async {
+                    community::friend_action(&self.net, action, &name).await?;
+                    community::friends(&self.net).await
+                };
+                let result = r.await.map_err(|e| auth_error_text(&e));
+                self.send(Update::Community(CommunityUpdate::Friend { action, name, result }));
+            }
             Cmd::LoadCommunity => {
                 let r = tokio::try_join!(community::presence(&self.net), community::friends(&self.net));
                 self.send(Update::Community(CommunityUpdate::People(r.map_err(|e| auth_error_text(&e)))));
@@ -977,6 +989,7 @@ impl Worker {
             Cmd::CfContentSearch { folder, kind, query, sort, page } => self.cf_content_search(CfContentKey { folder, kind, query, sort, page }).await,
             Cmd::CfInstallContent { folder, id, file } => self.cf_install_content(folder, id, file).await,
             Cmd::VerifyInstance(folder) => self.verify_instance(folder).await,
+            Cmd::CopyInstance(folder) => self.copy_instance(folder).await,
             Cmd::CheckModUpdates { folder } => self.check_mod_updates(folder).await,
             Cmd::UpdateMods { folder, items } => self.update_mods(folder, items).await,
             Cmd::RollbackMod { folder, project_id } => self.rollback_mod(folder, project_id).await,
@@ -1340,7 +1353,22 @@ impl Worker {
         }));
     }
 
+    /// Yeni pakete son oynanan paketteki dil, ses, tuş gibi ayarlar taşınır (en iyi çaba: olmazsa oyunun varsayılanı kalır).
+    async fn carry_options(&self, folder: &str) {
+        let (store, f) = (self.store(), folder.to_string());
+        let r = tokio::task::spawn_blocking(move || {
+            vulu_core::pack_options::last_played(&store, &f).map_or(Ok(false), |from| vulu_core::pack_options::carry(&from, &store.path_of(&f)))
+        })
+        .await;
+        if let Ok(Err(e)) = r {
+            tracing::warn!("oyun ayarları taşınamadı: {e}");
+        }
+    }
+
     async fn finish_install(&self, r: vulu_core::Result<vulu_core::instances::InstanceMeta>, cancel: &CancellationToken) {
+        if let Ok(m) = &r {
+            self.carry_options(&m.folder).await;
+        }
         self.finish_job(&self.install_job, Update::Install, r.map(|m| m.folder), cancel).await;
     }
 
@@ -1405,6 +1433,36 @@ impl Worker {
         self.finish_job(&self.job, Update::Job, r.map(|m| m.folder), &cancel).await;
     }
 
+    /// Paketi kopyalar. Sürerken asıl paketin oyunu ve içerik işleri bekler: yarım yazılmış dosya kopyalanmasın.
+    async fn copy_instance(&self, folder: String) {
+        let cancel = match self.try_take_instance_job(&folder, Msg::CopyGameRunning) {
+            Ok(c) => c,
+            Err((m, _)) => {
+                self.send(Update::Job(JobUpdate::Finished));
+                self.send(Update::Notice(t(m).into()));
+                return;
+            }
+        };
+        let (store, c, f, progress) = (self.store(), cancel.clone(), folder, self.backup_progress(t(Msg::Copying).into()));
+        let r = tokio::task::spawn_blocking(move || store.duplicate(&f, &c, &progress)).await;
+        self.backup_busy.store(false, std::sync::atomic::Ordering::SeqCst);
+        *self.job.lock().unwrap() = None;
+        let failed = match r {
+            Ok(Ok(meta)) => {
+                self.refresh_instances().await;
+                self.send(Update::Job(JobUpdate::Done { folder: meta.folder }));
+                return;
+            }
+            Ok(Err(_)) if cancel.is_cancelled() => None,
+            Ok(Err(e)) => Some(e.to_string()),
+            Err(e) => Some(e.to_string()),
+        };
+        self.send(Update::Job(JobUpdate::Cancelled));
+        if let Some(e) = failed {
+            self.send(Update::Notice(t(Msg::CopyFailed).replace("{}", &e)));
+        }
+    }
+
     // --- Kendi instance'ım ve içerik ---
 
     /// Katalog hatasının kullanıcıya gösterilen metni.
@@ -1435,6 +1493,7 @@ impl Worker {
         let r = tokio::task::spawn_blocking(move || store.create_custom(&name, &mc, &loader, lv.as_deref())).await;
         match r {
             Ok(Ok(meta)) => {
+                self.carry_options(&meta.folder).await;
                 self.refresh_instances().await;
                 self.send(Update::Created { folder: meta.folder });
             }
@@ -1894,11 +1953,25 @@ impl Worker {
         }
     }
 
+    /// Yeni arkadaşlık isteği var mı (durum bildirimiyle aynı turda).
+    async fn friends_tick(&self) {
+        let user = self.user.lock().unwrap().clone();
+        if user.is_none() || !*self.online.lock().unwrap() || self.closing.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(Ok(f)) = tokio::time::timeout(PRESENCE_REQ, community::friends(&self.net)).await
+            && *self.user.lock().unwrap() == user
+        {
+            self.send(Update::Community(CommunityUpdate::Friends(f)));
+        }
+    }
+
     /// Girişten sonra 45 sn'de bir ve durum değişince bildirir (art arda değişiklikler 2 sn'de birleşir).
     async fn presence_loop(self: Arc<Self>) {
         let mut hidden_sent = false;
         loop {
             self.presence_tick(&mut hidden_sent).await;
+            self.friends_tick().await;
             tokio::select! {
                 _ = self.presence_wake.notified() => tokio::time::sleep(std::time::Duration::from_secs(2)).await,
                 _ = tokio::time::sleep(PRESENCE_EVERY) => {}
@@ -1975,7 +2048,7 @@ impl Worker {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(3), community::clear_presence(&self.net)).await;
     }
 
-    async fn play(&self, folder: String, update: bool, check: bool, server: Option<String>) {
+    async fn play(&self, folder: String, update: bool, check: bool, join: Option<Join>) {
         {
             // backup_busy `playing` kilidi altında okunur: begin_backup_job ile yarışmaz
             let mut playing = self.playing.lock().unwrap();
@@ -1994,14 +2067,14 @@ impl Worker {
         }
         let cancel = CancellationToken::new();
         *self.play_job.lock().unwrap() = cancel.clone();
-        self.play_inner(&folder, update, check, server, &cancel).await;
+        self.play_inner(&folder, update, check, join, &cancel).await;
         let mut p = self.playing.lock().unwrap();
         if let Some(i) = p.iter().position(|f| *f == folder) {
             p.remove(i);
         }
     }
 
-    async fn play_inner(&self, folder: &str, update: bool, check: bool, server: Option<String>, cancel: &CancellationToken) {
+    async fn play_inner(&self, folder: &str, update: bool, check: bool, join: Option<Join>, cancel: &CancellationToken) {
         let folder = folder.to_string();
         let Some(user) = self.user.lock().unwrap().clone() else { return };
         let sink = self.sink.clone();
@@ -2036,7 +2109,7 @@ impl Worker {
             self.send(stopped());
             return;
         }
-        if check && self.warn_missing(&folder, server.as_deref()).await {
+        if check && self.warn_missing(&folder, join.as_ref()).await {
             return;
         }
         let settings = Settings::load_or_default(&self.paths.settings());
@@ -2047,8 +2120,8 @@ impl Worker {
             account: &user,
             offline: !*self.online.lock().unwrap(),
             existing: vulu_net::Existing::Size,
-            quick_play_world: None,
-            quick_play_server: server.clone(),
+            quick_play_world: join.as_ref().and_then(Join::world).map(str::to_string),
+            quick_play_server: join.as_ref().and_then(Join::server).map(str::to_string),
             events,
         };
         let launched = tokio::select! {
@@ -2061,7 +2134,7 @@ impl Worker {
         let played = launched.is_ok();
         match launched {
             Ok(running) => {
-                self.set_playing(&folder, Some(self.playing_body(&folder, server.as_deref())));
+                self.set_playing(&folder, Some(self.playing_body(&folder, join.as_ref().and_then(Join::server))));
                 let opts = vulu_play::RunOpts { cancel: cancel.clone(), ..Default::default() };
                 let (file, every) = (self.paths.playtime(), vulu_core::playtime::EVERY);
                 let r = vulu_core::playtime::track(&file, &folder, every, running.wait_opts(&opts)).await;
@@ -2084,7 +2157,7 @@ impl Worker {
     }
 
     /// OYNA öncesi eksik bağımlılık denetimi (vulu Packs dışındaki instance'larda). Eksik varsa uyarıyı gönderir, true döner.
-    async fn warn_missing(&self, folder: &str, server: Option<&str>) -> bool {
+    async fn warn_missing(&self, folder: &str, join: Option<&Join>) -> bool {
         let (store, f) = (self.store(), folder.to_string());
         let found = tokio::task::spawn_blocking(move || {
             let meta = store.get(&f).ok()?;
@@ -2101,7 +2174,7 @@ impl Worker {
         self.send(Update::MissingDeps {
             folder: folder.to_string(),
             items: missing.into_iter().map(|m| (m.id, m.required_by)).collect(),
-            server: server.map(str::to_string),
+            join: join.cloned(),
         });
         true
     }
@@ -2810,7 +2883,7 @@ mod tests {
         *w.user.lock().unwrap() = Some("ali".into());
         world_in(dir.path(), "inst", "Dunya");
         let cancel = w.begin_backup_job("inst").expect("iş başlar");
-        w.clone().handle(Cmd::Play { folder: "inst".into(), update: false, server: None }).await;
+        w.clone().handle(Cmd::Play { folder: "inst".into(), update: false, join: None }).await;
         assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::PlayFailed(m) if *m == t(Msg::BackupBusyPlay))), "{:?}", got.lock().unwrap());
         assert!(w.playing.lock().unwrap().is_empty(), "oyun işaretlenmemeli");
         // iş bitince tekrar yedek başlayabilir; oyun varken başlayamaz
@@ -2907,6 +2980,7 @@ mod tests {
             fullscreen: false,
             language: "en".into(),
             tray: true,
+            notify: false,
             beta: false,
             presence: "online".into(),
             discord: false,
@@ -3316,7 +3390,7 @@ mod tests {
         *w.user.lock().unwrap() = Some("ali".into());
         let m = w.store().create("Deneme", "1.21.1", "fabric", Some("0.16.9")).unwrap();
         put_jar(dir.path(), &m.folder, "a.jar", r#"{"id":"a","name":"A","depends":{"yacl":"*","minecraft":"1.21"}}"#);
-        w.clone().handle(Cmd::Play { folder: m.folder.clone(), update: false, server: None }).await;
+        w.clone().handle(Cmd::Play { folder: m.folder.clone(), update: false, join: None }).await;
         let ups = updates(&got);
         assert!(ups.iter().any(|u| matches!(u, Update::MissingDeps { items, .. } if items == &[("yacl".to_string(), vec!["A".to_string()])])), "{ups:?}");
         assert!(!ups.iter().any(|u| matches!(u, Update::PlayFailed(_))), "uyarı hata değil");

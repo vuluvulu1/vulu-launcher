@@ -1,5 +1,5 @@
-//! Direkt mesajlar: Topluluk'ta bir kişiye tıklayınca açılan sohbet, okunmamış sayıları, launcher içi kısa not.
-//! Yalnız metin. Şifreleme `vulu_auth::dm`'de (eski launcher'la aynı şema). Masaüstü bildirimi yok.
+//! Direkt mesajlar: Topluluk'ta bir kişiye tıklayınca açılan sohbet, okunmamış sayıları, launcher içi kısa not
+//! ve launcher önde değilken Windows bildirimi. Yalnız metin. Şifreleme `vulu_auth::dm`'de (eski launcher'la aynı şema).
 //!
 //! Arayüz tarafı (`DmState`, `Home` yöntemleri, görünüm) ve işçi tarafı (`DmClient`: anahtar, yoklama, gönderme).
 //! Açık sohbet ve yükleme isteği tek yerden (`dm_sync`) işçiye bildirilir: katman hangi yoldan değişirse değişsin,
@@ -19,6 +19,7 @@ use vulu_net::Net;
 
 use crate::controller::{Cmd, Sink, auth_error_text};
 use crate::messages::{Msg, t};
+use crate::notify::Note;
 use crate::state::{Home, Modal, Screen, Update};
 use crate::{DmRow, DmView, MainWindow};
 
@@ -196,6 +197,25 @@ impl Home {
         load
     }
 
+    /// Windows bildirimine tıklandı: mesajsa o kişiyle sohbet, istekse arkadaşlar sekmesi.
+    pub fn on_note(&mut self, n: &Note) -> Option<Cmd> {
+        if self.screen != Screen::Home {
+            return None;
+        }
+        self.dm.toast = None;
+        let load = if self.modal != Modal::Community { self.on_modal(Modal::Community) } else { None };
+        match &n.dm {
+            Some(from) => {
+                self.on_dm_open(from);
+            }
+            None => {
+                self.on_dm_back();
+                self.on_community_tab(1);
+            }
+        }
+        load
+    }
+
     pub fn on_dm_unlock(&mut self, password: &str) -> Option<Cmd> {
         if password.is_empty() || self.dm.key == KeyStatus::Unlocking || !self.online {
             return None;
@@ -280,6 +300,7 @@ impl Home {
                         continue;
                     }
                     *d.unread.entry(from.clone()).or_default() += 1;
+                    self.notes.push(Note { title: from.clone(), body: line.text.clone(), dm: Some(from.clone()) });
                     d.toast = Some((from, line.text));
                     d.toast_at = Some(std::time::Instant::now());
                     d.toast_rev += 1;
@@ -346,6 +367,15 @@ pub fn dev_demo(h: &mut Home, kind: u8) {
             h.dm.unread.insert("davarcan_".into(), 2);
             h.dm.toast = Some(("davarcan_".into(), "akşam vulu resmi'ye giriyor musun?".into()));
             h.dm.toast_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(3600));
+        }
+        4 => {
+            h.modal = Modal::Community;
+            h.community.tab = 1;
+            h.community.loaded = true;
+            h.community.error = None;
+            h.community.friends =
+                vulu_auth::community::Friends { friends: h.dm.peers.clone(), incoming: vec!["Kaan_06".into()], outgoing: vec!["elifcraft".into()] };
+            h.community.rev += 1;
         }
         _ => {
             h.modal = Modal::Community;

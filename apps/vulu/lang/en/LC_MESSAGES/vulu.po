@@ -169,8 +169,8 @@ msgstr "Reset to default"
 msgid "Vazgeç"
 msgstr "Cancel"
 
-msgid "Yedekler"
-msgstr "Backups"
+msgid "Dünyalar"
+msgstr "Worlds"
 
 msgid "Yeni şifre"
 msgstr "New password"
@@ -439,9 +439,6 @@ msgstr "Verify files"
 msgid "Arkadaşlar"
 msgstr "Friends"
 
-msgid "Arkadaşları sitede yönet"
-msgstr "Manage friends on the site"
-
 msgid "Daha eski"
 msgstr "Older"
 
@@ -531,9 +528,6 @@ msgstr "Volume"
 
 msgid "Radyo"
 msgstr "Radio"
-
-msgid "Arkadaşları sitede yönet ↗"
-msgstr "Manage friends on the site ↗"
 
 msgid "Geri"
 msgstr "Back"
@@ -715,5 +709,41 @@ msgstr "Search CurseForge to install, or add a file from your computer."
 msgid "Bu pakette mod yükleyici yok, bu yüzden mod çalışmaz."
 msgstr "This pack has no mod loader, so mods won't work."
 
-msgid "Arkadaşlarını sitede ekle, burada görünürler ve yazışabilirsiniz."
-msgstr "Add friends on the website; they show up here and you can chat."
+msgid "Kullanıcı adını yazıp istek gönder. Kabul edince burada görünür, yazışabilirsiniz."
+msgstr "Type a username and send a request. Once accepted, they show up here and you can chat."
+
+msgid "Bu dünyada oyna"
+msgstr "Play this world"
+
+msgid "Paketi kopyala"
+msgstr "Duplicate pack"
+
+msgid "Arkadaşlar ({})"
+msgstr "Friends ({})"
+
+msgid "Arkadaş ekle"
+msgstr "Add friend"
+
+msgid "Kabul et"
+msgstr "Accept"
+
+msgid "Reddet"
+msgstr "Decline"
+
+msgid "İsteği geri al"
+msgstr "Withdraw"
+
+msgid "Çıkar"
+msgstr "Remove"
+
+msgid "Arkadaşlıktan çıkar"
+msgstr "Remove friend"
+
+msgid "Arkadaşlıktan çıkarılsın mı?"
+msgstr "Remove this friend?"
+
+msgid "Mesaj ve arkadaşlık isteği bildirimi"
+msgstr "Notify me of messages and friend requests"
+
+msgid "{} arkadaşlık isteği"
+msgstr "{} friend request(s)"

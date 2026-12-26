@@ -12,6 +12,8 @@ export struct PersonRow {
     can-dm: bool,
     /// okunmamış mesaj sayısı
     unread: int,
+    /// 0 kişi, 1 gelen arkadaşlık isteği, 2 gönderilen istek
+    kind: int,
 }
 
 export struct DmRow {
@@ -43,8 +45,11 @@ export struct CommunityView {
     tab: int,
     people: [PersonRow],
     friends: [PersonRow],
-    /// "2 arkadaşlık isteği bekliyor" (yoksa boş)
-    incoming: string,
+    /// bekleyen arkadaşlık isteği sayısı
+    incoming: int,
+    friend-busy: bool,
+    friend-msg: string,
+    friend-ok: bool,
     msg: string,
     loading: bool,
 }
@@ -83,14 +88,22 @@ export struct ServersView {
 component PersonList inherits Flickable {
     in property <[PersonRow]> rows;
     in property <string> empty;
+    /// arkadaşlar sekmesi: çıkarma düğmesi görünür
+    in property <bool> manage;
+    in property <bool> busy;
     callback open(string);
+    callback accept(string);
+    callback drop(string);
+    callback remove(string);
+    /// "Çıkarılsın mı?" sorulan kişi
+    property <string> asking;
     // içerik kadar değil, kalan yüksekliğin hepsi (Flickable yoksa içeriğe göre büyür)
     max-height: 10000px;
     content-height: list.preferred-height;
     list := VerticalLayout {
         spacing: 2px;
         if root.rows.length == 0: Text { text: root.empty; color: Theme.muted; font-size: 13px; }
-        for p in root.rows: Rectangle {
+        for p in root.rows: row := Rectangle {
             height: 46px; border-radius: 8px;
             background: pt.has-hover && p.can-dm ? Theme.card : transparent;
             accessible-role: button;
@@ -98,26 +111,28 @@ component PersonList inherits Flickable {
             accessible-label: p.name;
             accessible-description: p.unread > 0 ? @tr("{} okunmamış mesaj", p.unread) : p.detail;
             accessible-action-default => { if (p.can-dm) { root.open(p.name); } }
+            property <bool> asked: root.manage && root.asking == p.name && p.kind == 0;
+            pt := TouchArea { enabled: p.can-dm; clicked => { root.open(p.name); } mouse-cursor: p.can-dm ? pointer : default; }
             HorizontalLayout {
                 padding-left: 8px; padding-right: 10px; spacing: 10px;
                 Rectangle {
                     width: 30px; height: 30px; y: (parent.height - self.height) / 2; border-radius: 8px;
                     background: Theme.card.brighter(10%); border-width: 1px; border-color: Theme.line;
-                    Icon { name: "user"; tint: Theme.muted; size: 15px; }
-                    Rectangle {
+                    Icon { name: "user"; tint: p.kind == 1 ? Theme.accent : Theme.muted; size: 15px; }
+                    if p.kind == 0: Rectangle {
                         x: parent.width - 8px; y: parent.height - 8px; width: 10px; height: 10px; border-radius: 5px;
                         background: p.active ? Theme.ok : Theme.faint; border-width: 2px; border-color: Theme.raised;
                     }
                 }
                 VerticalLayout {
-                    alignment: center; spacing: 1px;
+                    alignment: center; spacing: 1px; horizontal-stretch: 1;
                     HorizontalLayout {
                         spacing: 6px;
                         Text { text: p.name; color: Theme.ink; font-size: 13px; font-weight: 600; }
                         if p.friend: Text { text: @tr("arkadaş"); color: Theme.accent; font-size: 11px; vertical-alignment: center; }
                         Rectangle { }
                     }
-                    Text { text: p.detail; color: Theme.muted; font-size: 11px; overflow: elide; }
+                    Text { text: row.asked ? @tr("Arkadaşlıktan çıkarılsın mı?") : p.detail; color: Theme.muted; font-size: 11px; overflow: elide; }
                 }
                 // okunmamış: küçük kehribar mühür
                 if p.unread > 0: Rectangle {
@@ -129,8 +144,13 @@ component PersonList inherits Flickable {
                     width: 20px;
                     Icon { name: "chat"; tint: Theme.accent; size: 15px; }
                 }
+                if p.kind == 1: PrimaryButton { y: 8px; width: 92px; height: 30px; text: @tr("Kabul et"); enabled: !root.busy; clicked => { root.accept(p.name); } }
+                if p.kind == 1: GhostButton { y: 8px; width: 84px; height: 30px; text: @tr("Reddet"); enabled: !root.busy; clicked => { root.drop(p.name); } }
+                if p.kind == 2: GhostButton { y: 8px; width: 118px; height: 30px; text: @tr("İsteği geri al"); enabled: !root.busy; clicked => { root.drop(p.name); } }
+                if row.asked: GhostButton { y: 8px; width: 84px; height: 30px; text: @tr("Çıkar"); tint: Theme.danger-soft; enabled: !root.busy; clicked => { root.asking = ""; root.remove(p.name); } }
+                if row.asked: GhostButton { y: 8px; width: 84px; height: 30px; text: @tr("Vazgeç"); clicked => { root.asking = ""; } }
+                if root.manage && p.friend && !row.asked: IconButton { y: 7px; icon: "close"; label: @tr("Arkadaşlıktan çıkar"); tint: Theme.faint; clicked => { root.asking = p.name; } }
             }
-            pt := TouchArea { enabled: p.can-dm; clicked => { root.open(p.name); } mouse-cursor: p.can-dm ? pointer : default; }
         }
     }
 }
@@ -223,14 +243,18 @@ component DmPane inherits VerticalLayout {
     }
 }
 
-/// Topluluk: kim oynuyor ve arkadaşlar. Arkadaşlık istekleri sitede.
+/// Topluluk: kim oynuyor ve arkadaşlar. Ad yazılıp istek gönderilir; gelen istekler listenin başında durur.
 export component CommunityBody inherits VerticalLayout {
     in property <CommunityView> v;
     in property <DmView> dm;
     in-out property <string> dm-draft;
     in-out property <string> dm-pass;
+    in-out property <string> friend-draft;
     callback set-tab(int);
-    callback open-url(string);
+    callback friend-add(string);
+    callback friend-accept(string);
+    callback friend-drop(string);
+    callback friend-remove(string);
     callback dm-open(string);
     callback dm-back();
     callback dm-send(string);
@@ -247,19 +271,28 @@ export component CommunityBody inherits VerticalLayout {
     if !root.dm.open: HorizontalLayout {
         spacing: 6px;
         Chip { text: @tr("Kim oynuyor"); on: root.v.tab == 0; clicked => { root.set-tab(0); } }
-        Chip { text: @tr("Arkadaşlar"); on: root.v.tab == 1; clicked => { root.set-tab(1); } }
+        Chip { text: root.v.incoming > 0 ? @tr("Arkadaşlar ({})", root.v.incoming) : @tr("Arkadaşlar"); on: root.v.tab == 1; clicked => { root.set-tab(1); } }
         Rectangle { }
-        Link { text: @tr("Arkadaşları sitede yönet ↗"); accessible-label: @tr("Arkadaşları sitede yönet"); font-size: 12px; vertical-alignment: center;
-            clicked => { root.open-url("https://vuluvulu.com.tr/hesap/arkadaslar"); } }
     }
+    if !root.dm.open && root.v.tab == 1 && !root.v.loading: HorizontalLayout {
+        spacing: 8px;
+        Field { placeholder: @tr("Kullanıcı adı"); text <=> root.friend-draft; accepted => { root.friend-add(root.friend-draft); } }
+        PrimaryButton { icon: "plus"; text: @tr("Arkadaş ekle"); enabled: root.friend-draft != "" && !root.v.friend-busy; clicked => { root.friend-add(root.friend-draft); } }
+    }
+    if !root.dm.open && root.v.tab == 1 && root.v.friend-msg != "": Text { text: root.v.friend-msg; color: root.v.friend-ok ? Theme.ok : Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
     if !root.dm.open && root.v.msg != "": Text { text: root.v.msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
     if !root.dm.open && root.v.loading: Text { text: @tr("Yükleniyor…"); color: Theme.muted; font-size: 13px; }
     if !root.dm.open && root.v.tab == 0: PersonList { vertical-stretch: 1; rows: root.v.people; empty: root.v.loading ? "" : @tr("Şu an kimse çevrimiçi değil."); open(n) => { root.dm-open(n); } }
     if !root.dm.open && root.v.tab == 1 && !root.v.loading && root.v.msg == "" && root.v.friends.length == 0: Empty {
-        icon: "people"; title: @tr("Henüz arkadaşın yok"); text: @tr("Arkadaşlarını sitede ekle, burada görünürler ve yazışabilirsiniz.");
+        icon: "people"; title: @tr("Henüz arkadaşın yok"); text: @tr("Kullanıcı adını yazıp istek gönder. Kabul edince burada görünür, yazışabilirsiniz.");
     }
-    if !root.dm.open && root.v.tab == 1 && root.v.friends.length > 0: PersonList { vertical-stretch: 1; rows: root.v.friends; open(n) => { root.dm-open(n); } }
-    if !root.dm.open && root.v.tab == 1 && root.v.incoming != "": Text { text: root.v.incoming; color: Theme.muted; font-size: 12px; }
+    if !root.dm.open && root.v.tab == 1 && root.v.friends.length > 0: PersonList {
+        vertical-stretch: 1; rows: root.v.friends; manage: true; busy: root.v.friend-busy;
+        open(n) => { root.dm-open(n); }
+        accept(n) => { root.friend-accept(n); }
+        drop(n) => { root.friend-drop(n); }
+        remove(n) => { root.friend-remove(n); }
+    }
 }
 
 /// Sunucular: solda liste ve durum, sağda ayrıntı, Katıl ve (varsa) sohbet.

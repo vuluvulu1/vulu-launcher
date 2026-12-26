@@ -40,6 +40,9 @@ pub struct Settings {
     /// Discord durumu (varsayılan açık). C# adı.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discord_presence: Option<bool>,
+    /// Launcher önde değilken mesaj ve arkadaşlık isteği bildirimi (varsayılan açık). C# adı.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_notifications: Option<bool>,
     /// Radyo ses düzeyi 0–100 (varsayılan 40). C# adı.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music_volume: Option<i64>,
@@ -80,6 +83,10 @@ impl Settings {
 
     pub fn discord_enabled(&self) -> bool {
         self.discord_presence.unwrap_or(true)
+    }
+
+    pub fn notifications_enabled(&self) -> bool {
+        self.dm_notifications.unwrap_or(true)
     }
 
     pub fn pack_fx_enabled(&self) -> bool {
@@ -168,10 +175,10 @@ mod tests {
 
     #[test]
     fn community_fields_use_csharp_names_and_defaults() {
-        let s: Settings = serde_json::from_str(r#"{"presenceMode":"hidden","discordPresence":false}"#).unwrap();
-        assert_eq!((s.presence_mode(), s.discord_enabled()), ("hidden", false));
+        let s: Settings = serde_json::from_str(r#"{"presenceMode":"hidden","discordPresence":false,"dmNotifications":false}"#).unwrap();
+        assert_eq!((s.presence_mode(), s.discord_enabled(), s.notifications_enabled()), ("hidden", false, false));
         let d = Settings::default();
-        assert_eq!((d.presence_mode(), d.discord_enabled()), ("full", true));
+        assert_eq!((d.presence_mode(), d.discord_enabled(), d.notifications_enabled()), ("full", true, true));
         let odd: Settings = serde_json::from_str(r#"{"presenceMode":"tuhaf"}"#).unwrap();
         assert_eq!(odd.presence_mode(), "full");
         let v: Settings = serde_json::from_str(r#"{"musicVolume":140}"#).unwrap();
