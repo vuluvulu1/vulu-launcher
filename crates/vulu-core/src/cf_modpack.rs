@@ -203,14 +203,14 @@ async fn resolve(net: &Net, m: &Manifest, job: &Job<'_>) -> Result<Resolved> {
     let mut out = Resolved { downloads: Vec::new(), manual: Vec::new() };
     for entry in wanted {
         let Some(file) = files.get(&entry.file_id) else {
-            (job.log)(&format!("CurseForge'da bulunamayan dosya atlandı (proje {}, dosya {}).", entry.project_id, entry.file_id));
+            job.say(&format!("CurseForge'da bulunamayan dosya atlandı (proje {}, dosya {}).", entry.project_id, entry.file_id));
             continue;
         };
         let project = projects.get(&entry.project_id);
         let folder = folder_of(project.map_or(6, |p| p.class_id));
         let relative = format!("{folder}/{}", file_name_of(&file.file_name));
         if resolve_inside(Path::new("/"), &relative).is_none() {
-            (job.log)(&format!("{}: geçersiz dosya adı ({}), atlandı.", file.display_name, file.file_name));
+            job.say(&format!("{}: geçersiz dosya adı ({}), atlandı.", file.display_name, file.file_name));
             continue;
         }
         // Aynı yola iki kayıt: ilki kalır (paralel indirme aynı dosyayı bozmasın)
@@ -220,7 +220,7 @@ async fn resolve(net: &Net, m: &Manifest, job: &Job<'_>) -> Result<Resolved> {
         let url = file.download_url.as_deref().unwrap_or("");
         if url.is_empty() || !allowed_source(url) {
             if !url.is_empty() {
-                (job.log)(&format!("{}: indirme adresi izinli kaynaklardan değil, elle indirilmesi gerekecek.", file.display_name));
+                job.say(&format!("{}: indirme adresi izinli kaynaklardan değil, elle indirilmesi gerekecek.", file.display_name));
             }
             out.manual.push(manual_of(project, file, folder));
         } else {
@@ -273,8 +273,7 @@ fn pack_content(r: &Resolved, overrides: &[String]) -> Vec<String> {
 
 /// Dosyaları `root` altına (`relative` yollarıyla) indirir; sha1 ve boyut doğrulanır.
 async fn download_all(ctx: &Ctx<'_>, downloads: &[Dl], root: &Path, job: &Job<'_>) -> Result<()> {
-    let total = downloads.len();
-    let mut items = Vec::with_capacity(total);
+    let mut items = Vec::with_capacity(downloads.len());
     for d in downloads {
         let path = resolve_inside(root, &d.relative).ok_or_else(|| invalid(format!("Modpack geçersiz bir dosya yolu içeriyor: {}", d.relative)))?;
         let url = d.file.download_url.as_deref().unwrap_or("");
@@ -289,16 +288,16 @@ async fn download_all(ctx: &Ctx<'_>, downloads: &[Dl], root: &Path, job: &Job<'_
             sha512: None,
         });
     }
-    let done = std::sync::atomic::AtomicUsize::new(0);
+    let meter = crate::pack_apply::Meter::new(job, "Dosyalar", items.iter().map(|i| i.size.unwrap_or(0)));
     let net = ctx.net;
     let cancel = job.cancel;
     futures_util::stream::iter(items.into_iter().map(Ok::<DownloadItem, Error>))
         .map_ok(|item| {
-            let done = &done;
+            let meter = &meter;
             async move {
-                net.download_all_cancel(vec![item], 1, vulu_net::Existing::Hash, cancel, |_, _| {}).await?;
-                let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                (job.log)(&format!("Modpack dosyaları indiriliyor... {n}/{total}"));
+                let mine = std::sync::atomic::AtomicU64::new(0);
+                net.download_all_cancel(vec![item], 1, vulu_net::Existing::Hash, cancel, |n, _| meter.got(&mine, n)).await?;
+                meter.file_done();
                 Ok::<_, Error>(())
             }
         })
@@ -366,7 +365,7 @@ async fn create_from_zip(ctx: &Ctx<'_>, store: &InstanceStore, zip_path: &Path, 
         .take(40)
         .collect();
 
-    (job.log)("Mod listesi alınıyor...");
+    job.say("Mod listesi alınıyor...");
     let resolved = resolve(ctx.net, &manifest, job).await?;
     if job.cancel.is_cancelled() {
         return Err(cancelled());
@@ -382,13 +381,13 @@ async fn create_from_zip(ctx: &Ctx<'_>, store: &InstanceStore, zip_path: &Path, 
         meta.modpack_version = origin.version.clone().or_else(|| manifest.version.clone());
         store.save(&meta)?;
 
-        (job.log)(&format!("{name} kuruluyor..."));
+        job.say(&format!("{name} kuruluyor..."));
         download_all(ctx, &resolved.downloads, &dir, job).await?;
         meta.content = resolved.downloads.iter().map(content_of).collect();
         meta.pending_manual = resolved.manual.clone();
         store.save(&meta)?;
 
-        (job.log)("Modpack ayarları açılıyor...");
+        job.say("Modpack ayarları açılıyor...");
         let (zp, d, prefix, c) = (zip_path.to_path_buf(), dir.clone(), overrides_prefix(&manifest), job.cancel.clone());
         let written = tokio::task::spawn_blocking(move || extract_overrides(&zp, &prefix, &d, &c)).await.expect("zip görevi")?;
         meta.pack_files = Some(pack_content(&resolved, &written));
@@ -455,7 +454,7 @@ fn pick_file(files: &[CfFile], wanted: Option<u32>, name: &str) -> Result<CfFile
 }
 
 /// Modpack zip'ini geçici dosyaya indirir (adres ve sha1 denetimiyle).
-async fn download_pack_zip(ctx: &Ctx<'_>, store: &InstanceStore, file: &CfFile, name: &str, cancel: &CancellationToken) -> Result<PathBuf> {
+async fn download_pack_zip(ctx: &Ctx<'_>, store: &InstanceStore, file: &CfFile, name: &str, text: String, job: &Job<'_>) -> Result<PathBuf> {
     let url = file.download_url.as_deref().unwrap_or("");
     if url.is_empty() {
         return Err(invalid(format!(
@@ -473,7 +472,7 @@ async fn download_pack_zip(ctx: &Ctx<'_>, store: &InstanceStore, file: &CfFile, 
         size: (file.file_length > 0).then_some(file.file_length),
         sha512: None,
     };
-    if let Err(e) = ctx.net.download_all_cancel(vec![item], 1, vulu_net::Existing::Hash, cancel, |_, _| {}).await {
+    if let Err(e) = ctx.net.download_all_cancel(vec![item], 1, vulu_net::Existing::Hash, job.cancel, job.bar(text)).await {
         remove_temp(&zip);
         return Err(e.into());
     }
@@ -484,8 +483,8 @@ pub(crate) async fn install_modpack_in(ctx: &Ctx<'_>, store: &InstanceStore, pro
     let project = curseforge::modpack(ctx.net, project_id).await?;
     let files = curseforge::files(ctx.net, project.id).await?;
     let file = &pick_file(&files, file_id, &project.name)?;
-    (job.log)(&format!("{} {} indiriliyor...", project.name, file.display_name));
-    let zip = download_pack_zip(ctx, store, file, &project.name, job.cancel).await?;
+    let text = format!("{} {} indiriliyor...", project.name, file.display_name);
+    let zip = download_pack_zip(ctx, store, file, &project.name, text, job).await?;
     let origin = Origin {
         title: Some(project.name.clone()),
         icon: project.icon(),
@@ -498,7 +497,7 @@ pub(crate) async fn install_modpack_in(ctx: &Ctx<'_>, store: &InstanceStore, pro
 }
 
 pub(crate) async fn import_zip_in(ctx: &Ctx<'_>, store: &InstanceStore, zip_path: &Path, job: &Job<'_>) -> Result<InstanceMeta> {
-    (job.log)("Modpack okunuyor...");
+    job.say("Modpack okunuyor...");
     create_from_zip(ctx, store, zip_path, Origin { title: None, icon: None, project_ref: None, version: None }, job).await
 }
 
@@ -715,8 +714,7 @@ async fn switch_inner(
                 .ok_or_else(|| {
                     invalid("Kurulu sürüm CurseForge'da bulunamadı; eski dosyalar güvenle ayrılamıyor. Paketi yeniden kurmak daha güvenli.")
                 })?;
-            (job.log)("Kurulu sürüm okunuyor...");
-            let zip = download_pack_zip(ctx, store, old, &meta.name, job.cancel).await?;
+            let zip = download_pack_zip(ctx, store, old, &meta.name, "Kurulu sürüm okunuyor...".into(), job).await?;
             temps.zips.push(zip.clone());
             let (zp, zp2) = (zip.clone(), zip);
             let manifest = tokio::task::spawn_blocking(move || read_manifest(&zp)).await.expect("zip görevi")?;
@@ -727,13 +725,13 @@ async fn switch_inner(
         }
     };
 
-    (job.log)(&format!("{} {} indiriliyor...", meta.name, target.display_name));
-    let zip = download_pack_zip(ctx, store, target, &meta.name, job.cancel).await?;
+    let text = format!("{} {} indiriliyor...", meta.name, target.display_name);
+    let zip = download_pack_zip(ctx, store, target, &meta.name, text, job).await?;
     temps.zips.push(zip.clone());
     let zp = zip.clone();
     let manifest = tokio::task::spawn_blocking(move || read_manifest(&zp)).await.expect("zip görevi")?;
     let (mc, loader, loader_version) = pack_versions(&manifest)?;
-    (job.log)("Mod listesi alınıyor...");
+    job.say("Mod listesi alınıyor...");
     let resolved = resolve(ctx.net, &manifest, job).await?;
 
     // Değişiklikten önce dünyalar yedeklenir; yedek alınamazsa hiçbir şeye dokunulmaz
@@ -743,7 +741,7 @@ async fn switch_inner(
     std::fs::create_dir_all(&stage).map_err(|e| Error::io(&stage, e))?;
     temps.stage = Some(stage.clone());
     download_all(ctx, &resolved.downloads, &stage, job).await?;
-    (job.log)("Modpack ayarları açılıyor...");
+    job.say("Modpack ayarları açılıyor...");
     let (zp, st, prefix, c) = (zip, stage.clone(), overrides_prefix(&manifest), job.cancel.clone());
     let written = tokio::task::spawn_blocking(move || extract_overrides(&zp, &prefix, &st, &c)).await.expect("zip görevi")?;
     if job.cancel.is_cancelled() {
@@ -751,13 +749,13 @@ async fn switch_inner(
     }
 
     // Değişiklikten hemen önce (indirme bittikten sonra): ayarların ve dünyaların yedeği. Yedek alınamazsa dokunulmaz.
-    (job.log)("Ayarlar yedekleniyor...");
+    job.say("Ayarlar yedekleniyor...");
     let (d, v) = (dir.clone(), meta.modpack_version.clone());
     tokio::task::spawn_blocking(move || backup_configs(&d, v.as_deref()))
         .await
         .expect("yedek görevi")
         .map_err(|e| invalid(format!("Ayarlar yedeklenemedi, sürüm değiştirilmedi: {e}")))?;
-    (job.log)("Dünyalar yedekleniyor...");
+    job.say("Dünyalar yedekleniyor...");
     let (p, d, f, c) = (paths.clone(), dir.clone(), folder.clone(), job.cancel.clone());
     tokio::task::spawn_blocking(move || crate::backups::backup_all_before_update(&p, &d, &f, &c, &|_| {}))
         .await
@@ -796,7 +794,7 @@ async fn switch_inner(
     meta.modpack_version = Some(target.display_name.clone());
     meta.pack_files = Some(new_files);
     store.save(&meta)?;
-    (job.log)(&format!("{} artık {}.", meta.name, target.display_name));
+    job.say(&format!("{} artık {}.", meta.name, target.display_name));
     Ok(meta)
 }
 
@@ -852,7 +850,7 @@ mod tests {
     }
 
     fn job(cancel: &CancellationToken) -> Job<'_> {
-        Job { cancel, log: &|_| {} }
+        Job { cancel, log: &|_, _| {} }
     }
 
     /// Sahte CurseForge: vekil uçları + CDN yolları. Proje/dosya JSON'ları `files`/`mods`; CDN gövdeleri `blobs`.
@@ -1118,8 +1116,8 @@ mod tests {
         let zp = write_zip(tmp.path(), &full_zip());
         let n = net(srv.port);
         let c = cancel.clone();
-        let log = move |s: &str| {
-            if s.contains("indiriliyor") {
+        let log = move |s: &str, _: Option<u8>| {
+            if s.starts_with("Dosyalar · ") {
                 c.cancel();
             }
         };
@@ -1339,8 +1337,8 @@ mod tests {
         let t = installed_v1(two_versions()).await;
         let before = t.store.get(&t.folder).unwrap();
         let c = t.cancel.clone();
-        let log = move |s: &str| {
-            if s.contains("indiriliyor") {
+        let log = move |s: &str, _: Option<u8>| {
+            if s.starts_with("Dosyalar · ") {
                 c.cancel();
             }
         };
@@ -1492,7 +1490,7 @@ mod tests {
         let zp = write_zip(tmp.path(), &pack_zip(manifest(&[(10, 100), (11, 101)]), &[]));
         let n = net(srv.port);
         let logs = std::sync::Mutex::new(Vec::<String>::new());
-        let log = |s: &str| logs.lock().unwrap().push(s.into());
+        let log = |s: &str, _: Option<u8>| logs.lock().unwrap().push(s.into());
         let meta = import_zip_in(&ctx(&n, srv.port), &store, &zp, &Job { cancel: &cancel, log: &log }).await.unwrap();
         assert_eq!(meta.content.len(), 1);
         assert!(meta.pending_manual.is_empty());

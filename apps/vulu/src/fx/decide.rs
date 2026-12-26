@@ -1,7 +1,5 @@
 //! Geçiş efektinin türünü seçen saf karar fonksiyonu.
 
-use std::time::Duration;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FxKind {
     /// 3,9 sn'lik "vulu exclusive" koridor efekti.
@@ -29,14 +27,9 @@ pub struct FxInput<'a> {
     pub gpu_available: bool,
     /// Görünür ve küçültülmemiş.
     pub window_visible: bool,
-    /// Bu pakete son koridordan beri geçen süre.
-    pub since_last_corridor: Option<Duration>,
-    /// Şu an bir efekt oynuyor mu.
+        /// Şu an bir efekt oynuyor mu.
     pub playing: bool,
 }
-
-/// Aynı pakete koridor en erken bu kadar sonra tekrar oynar.
-pub const REPLAY_COOLDOWN: Duration = Duration::from_secs(600);
 
 /// Kural sırası: önce `None` koşulları, sonra `Plain`, en son `Corridor`.
 pub fn decide(i: &FxInput) -> FxKind {
@@ -44,8 +37,7 @@ pub fn decide(i: &FxInput) -> FxKind {
     if i.prev == Some(next) || !i.user_initiated || !i.window_visible {
         return FxKind::None;
     }
-    let cooling = i.since_last_corridor.is_some_and(|d| d < REPLAY_COOLDOWN);
-    if !i.next_shared || !i.setting_on || !i.os_animations || !i.gpu_available || cooling || i.playing {
+    if !i.next_shared || !i.setting_on || !i.os_animations || !i.gpu_available || i.playing {
         return FxKind::Plain;
     }
     FxKind::Corridor
@@ -65,7 +57,6 @@ mod tests {
             os_animations: true,
             gpu_available: true,
             window_visible: true,
-            since_last_corridor: None,
             playing: false,
         }
     }
@@ -113,13 +104,6 @@ mod tests {
     #[test]
     fn no_gpu_is_plain() {
         assert_eq!(decide(&FxInput { gpu_available: false, ..base() }), FxKind::Plain);
-    }
-
-    #[test]
-    fn cooldown_blocks_replay() {
-        let at = |s| FxInput { since_last_corridor: Some(Duration::from_secs(s)), ..base() };
-        assert_eq!(decide(&at(599)), FxKind::Plain);
-        assert_eq!(decide(&at(600)), FxKind::Corridor);
     }
 
     #[test]

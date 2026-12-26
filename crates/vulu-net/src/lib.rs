@@ -110,6 +110,9 @@ impl Request {
 #[derive(Clone)]
 pub struct Net {
     client: reqwest::Client,
+    /// Büyük indirmeler (vulu sunucusu): yalnız HTTP/1.1. HTTP/2 bütün dosyaları tek bağlantıdan geçirir ve sunucuya giden
+    /// yolda bağlantı başına hız sınırlı; ayrı bağlantılar birkaç kat hızlı.
+    bulk: reqwest::Client,
     server: Option<Arc<State>>,
     token: Arc<RwLock<Option<String>>>,
 }
@@ -136,14 +139,16 @@ fn builder() -> reqwest::ClientBuilder {
 impl Net {
     /// Yedeksiz istemci (yalnız dış kaynaklar).
     pub fn new() -> Result<Self> {
-        Ok(Self { client: builder().build()?, server: None, token: Default::default() })
+        let client = builder().build()?;
+        Ok(Self { bulk: client.clone(), client, server: None, token: Default::default() })
     }
 
     /// vulu sunucusuna yedekli bağlanan istemci.
     pub fn with_server(cfg: ServerConfig) -> Result<Self> {
         let state = Arc::new(State::new(cfg));
         let client = builder().dns_resolver(Arc::new(ServerResolver(state.clone()))).build()?;
-        Ok(Self { client, server: Some(state), token: Default::default() })
+        let bulk = builder().dns_resolver(Arc::new(ServerResolver(state.clone()))).http1_only().build()?;
+        Ok(Self { client, bulk, server: Some(state), token: Default::default() })
     }
 
     /// Sunucu isteklerine eklenecek Bearer token (JWT).
@@ -173,8 +178,8 @@ impl Net {
         self.server.as_deref().expect("sunucu yapılandırması")
     }
 
-    fn build(&self, req: &Request, url: &str, auth: bool) -> reqwest::RequestBuilder {
-        let mut b = self.client.request(req.method.clone(), url);
+    fn build(&self, client: &reqwest::Client, req: &Request, url: &str, auth: bool) -> reqwest::RequestBuilder {
+        let mut b = client.request(req.method.clone(), url);
         if let Some(j) = &req.json {
             b = b.json(j);
         }
@@ -203,15 +208,25 @@ impl Net {
 
     /// İsteği gönderir. Sunucu adresleri yedek zincirinden geçer; diğerleri doğrudan. Durum kodu denetlenmez.
     pub async fn send(&self, req: Request) -> Result<reqwest::Response> {
+        self.send_on(&self.client, req).await
+    }
+
+    /// Büyük dosya için `send`: vulu sunucusunda her indirme kendi bağlantısından gider.
+    pub async fn send_download(&self, url: &str) -> Result<reqwest::Response> {
+        let own = self.server.as_ref().is_some_and(|s| s.is_server_url(url));
+        self.send_on(if own { &self.bulk } else { &self.client }, Request::get(url)).await
+    }
+
+    async fn send_on(&self, client: &reqwest::Client, req: Request) -> Result<reqwest::Response> {
         let Some(state) = self.server.clone().filter(|s| s.is_server_url(&req.url)) else {
-            return Ok(self.build(&req, &req.url, false).send().await?);
+            return Ok(self.build(client, &req, &req.url, false).send().await?);
         };
         if state.relay_active()
-            && let Some(resp) = self.via_relay(&state, &req).await
+            && let Some(resp) = self.via_relay(client, &state, &req).await
         {
             return Ok(resp);
         }
-        let mut result = self.build(&req, &req.url, true).send().await;
+        let mut result = self.build(client, &req, &req.url, true).send().await;
         // Yalnız bağlantı hiç kurulamadıysa yinelenir: istek sunucuya ulaştıysa (okuma zaman aşımı, kopan cevap)
         // yeniden göndermek tek kullanımlık işlemleri (ör. /auth/refresh rotasyonu) bozar.
         if let Err(e) = &result
@@ -219,7 +234,7 @@ impl Net {
             && !state.in_fallback()
         {
             state.enter_fallback();
-            result = self.build(&req, &req.url, true).send().await;
+            result = self.build(client, &req, &req.url, true).send().await;
         }
         match result {
             Ok(resp) if !state.is_blocked(&req.url, &resp) => {
@@ -232,15 +247,15 @@ impl Net {
                 }
                 Ok(resp)
             }
-            Ok(resp) => Ok(self.via_relay(&state, &req).await.unwrap_or(resp)),
-            Err(e) if e.is_connect() => self.via_relay(&state, &req).await.ok_or(Error::Http(e)),
+            Ok(resp) => Ok(self.via_relay(client, &state, &req).await.unwrap_or(resp)),
+            Err(e) if e.is_connect() => self.via_relay(client, &state, &req).await.ok_or(Error::Http(e)),
             Err(e) => Err(Error::Http(e)),
         }
     }
 
-    async fn via_relay(&self, state: &State, req: &Request) -> Option<reqwest::Response> {
+    async fn via_relay(&self, client: &reqwest::Client, state: &State, req: &Request) -> Option<reqwest::Response> {
         for url in state.relay_urls(&req.url) {
-            if let Ok(resp) = self.build(req, &url, true).send().await
+            if let Ok(resp) = self.build(client, req, &url, true).send().await
                 && !state.is_blocked(&req.url, &resp)
             {
                 state.enter_relay();

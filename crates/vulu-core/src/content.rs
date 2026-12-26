@@ -403,7 +403,7 @@ pub(crate) async fn install_cf_in(
             continue;
         }
         if visited.len() > MAX_PROJECTS {
-            (job.log)("Bağımlılık zinciri çok uzun; kalanı atlandı.");
+            job.say("Bağımlılık zinciri çok uzun; kalanı atlandı.");
             break;
         }
         let sid = id.to_string();
@@ -416,7 +416,7 @@ pub(crate) async fn install_cf_in(
             ($msg:expr) => {{
                 let msg: String = $msg;
                 if is_dep {
-                    (job.log)(&format!("{msg} Atlandı."));
+                    job.say(&format!("{msg} Atlandı."));
                     continue;
                 }
                 return Err(invalid(msg));
@@ -450,7 +450,7 @@ pub(crate) async fn install_cf_in(
             && previous.is_none()
             && let Some(found) = untracked_copy(&dir, &meta, kind, &project.slug, file.sha1().as_deref())
         {
-            (job.log)(&format!("{}: {found} zaten var, bağımlılık atlandı.", project.name));
+            job.say(&format!("{}: {found} zaten var, bağımlılık atlandı.", project.name));
             continue;
         }
         if previous.is_some_and(|i| meta.content[i].from_pack) {
@@ -460,7 +460,7 @@ pub(crate) async fn install_cf_in(
         let url = file.download_url.as_deref().unwrap_or("");
         if url.is_empty() || !allowed_source(url) {
             // Yapımcı başka uygulamalardan indirmeye izin vermiyor (ya da adres izinli değil): kullanıcı elle indirecek
-            (job.log)(&format!("{}: CurseForge sitesinden elle indirilmesi gerekiyor.", project.name));
+            job.say(&format!("{}: CurseForge sitesinden elle indirilmesi gerekiyor.", project.name));
             let m = crate::cf_modpack::manual_of(Some(&project), &file, kind.folder());
             meta.pending_manual.retain(|p| p.project_id.as_deref() != Some(sid.as_str()));
             meta.pending_manual.push(m.clone());
@@ -491,9 +491,9 @@ pub(crate) async fn install_cf_in(
                 adopt_disabled = Some(!exists(&target));
             }
             match adopt_disabled {
-                Some(_) => (job.log)(&format!("{} zaten kurulu, kaydedildi.", project.name)),
+                Some(_) => job.say(&format!("{} zaten kurulu, kaydedildi.", project.name)),
                 None => {
-                    (job.log)(&format!("{} indiriliyor ({})...", project.name, file.display_name));
+                    let bar = job.bar(format!("{} indiriliyor ({})...", project.name, file.display_name));
                     let item = DownloadItem {
                         url: ctx.fetch_url(url),
                         path: target.clone(),
@@ -501,7 +501,7 @@ pub(crate) async fn install_cf_in(
                         size: (file.file_length > 0).then_some(file.file_length),
                         sha512: None,
                     };
-                    ctx.net.download_all_cancel(vec![item], 1, vulu_net::Existing::Hash, job.cancel, |_, _| {}).await?;
+                    ctx.net.download_all_cancel(vec![item], 1, vulu_net::Existing::Hash, job.cancel, bar).await?;
                 }
             }
             // Önceki sürümün dosyaları (açık/kapalı) kalkar; yeni dosya eski durumunu (kapalıysa kapalı) alır
@@ -888,13 +888,13 @@ pub(crate) async fn verify_in(
             if file_ok(&actual, sha1) {
                 continue;
             }
-            (job.log)(&format!("{name} onarılıyor..."));
+            job.say(&format!("{name} onarılıyor..."));
             if m.manual {
                 crate::pack_apply::queue_manual(&dir, &mut meta, m);
                 report.manual.push(name);
                 continue;
             }
-            match crate::pack_apply::download_mod(ctx.net, api_base, m, actual, job.cancel, job.log).await {
+            match crate::pack_apply::download_mod(ctx.net, api_base, m, actual, job, |_| {}).await {
                 Ok(()) => report.repaired.push(name),
                 Err(Error::Net(vulu_net::Error::Cancelled)) => return Err(cancelled()),
                 Err(e) => report.failed.push(format!("{name}: {e}")),
@@ -947,7 +947,7 @@ pub(crate) async fn verify_in(
                         report.manual.push(c.title.clone());
                         continue;
                     }
-                    (job.log)(&format!("{} onarılıyor...", c.title));
+                    job.say(&format!("{} onarılıyor...", c.title));
                     let item = DownloadItem { url: ctx.fetch_url(url), path: actual, sha1, size: (file.file_length > 0).then_some(file.file_length), sha512: None };
                     match ctx.net.download_all_cancel(vec![item], 1, vulu_net::Existing::Hash, job.cancel, |_, _| {}).await {
                         Ok(()) => report.repaired.push(c.title.clone()),
@@ -1360,7 +1360,7 @@ mod tests {
     async fn run(e: &Env, srv: &Server, folder: &str, id: u32, file: Option<u32>) -> Result<(Vec<String>, Vec<ManualDownload>)> {
         let n = net(srv.port);
         let cancel = CancellationToken::new();
-        let job = Job { cancel: &cancel, log: &|_| {} };
+        let job = Job { cancel: &cancel, log: &|_, _| {} };
         install_cf_in(&Ctx { net: &n, cdn: Some(format!("http://127.0.0.1:{}", srv.port)) }, &e.store, folder, id, file, &job).await
     }
 
@@ -1754,7 +1754,7 @@ mod tests {
     async fn upd(e: &Env, srv: &Server, folder: &str, project: u32, file: u32) -> Result<(Vec<String>, Vec<ManualDownload>)> {
         let n = net(srv.port);
         let cancel = CancellationToken::new();
-        let job = Job { cancel: &cancel, log: &|_| {} };
+        let job = Job { cancel: &cancel, log: &|_, _| {} };
         let ctx = Ctx { net: &n, cdn: Some(format!("http://127.0.0.1:{}", srv.port)) };
         update_in(&ctx, &e.store, folder, project, file, &job).await
     }
@@ -1879,7 +1879,7 @@ mod tests {
     async fn ver(e: &Env, srv: &Server, folder: &str, pack: Option<&crate::packs::SharedPack>) -> Result<VerifyReport> {
         let n = net(srv.port);
         let cancel = CancellationToken::new();
-        let job = Job { cancel: &cancel, log: &|_| {} };
+        let job = Job { cancel: &cancel, log: &|_, _| {} };
         let ctx = Ctx { net: &n, cdn: Some(format!("http://127.0.0.1:{}", srv.port)) };
         verify_in(&ctx, &e.store, folder, pack, &format!("http://127.0.0.1:{}/api", srv.port), &job).await
     }

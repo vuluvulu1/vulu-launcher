@@ -1,20 +1,45 @@
 import { Theme } from "theme.slint";
-import { GhostButton, Chip, NumberField, Link } from "widgets.slint";
+import { GhostButton, Chip, NumberField, Link, Caption, Switch } from "widgets.slint";
 
+/// Bir ayar: solda adı (ve kısa açıklaması), sağda denetimi.
 component Row inherits Rectangle {
     in property <string> label;
+    in property <string> hint;
+    in property <bool> hint-error;
     in property <bool> last;
-    height: 40px;
+    height: root.hint != "" ? 46px : 38px;
     HorizontalLayout {
-        padding-left: 14px; padding-right: 10px; spacing: 6px;
-        Text { text: root.label; color: Theme.ink; font-size: 13px; vertical-alignment: center; min-width: 124px; max-width: 124px; }
+        padding-left: 14px; padding-right: 12px; spacing: 6px;
+        VerticalLayout {
+            alignment: center; spacing: 1px; horizontal-stretch: 1;
+            Text { text: root.label; color: Theme.ink; font-size: 13px; overflow: elide; }
+            if root.hint != "": Text { text: root.hint; color: root.hint-error ? Theme.danger-soft : Theme.muted; font-size: 11px; overflow: elide; }
+        }
         @children
     }
     if !root.last: Rectangle { x: 14px; y: parent.height - 1px; width: parent.width - 28px; height: 1px; background: Theme.line; }
 }
 
-/// Ayarlar: RAM, Java, oyun penceresi, dil, tepsi, güncelleme kanalı (6 öğe). Her değişiklik hemen kaydedilir.
-export component SettingsBody inherits VerticalLayout {
+/// Açık/kapalı ayar.
+component SwitchRow inherits Row {
+    in property <bool> on;
+    callback toggled(bool);
+    Switch { y: (parent.height - self.height) / 2; label: root.label; on: root.on; toggled(v) => { root.toggled(v); } }
+}
+
+component Section inherits VerticalLayout {
+    in property <string> title;
+    spacing: 6px;
+    Caption { text: root.title; }
+    Rectangle {
+        border-radius: Theme.radius-lg; background: Theme.card; border-width: 1px; border-color: Theme.line;
+        VerticalLayout { @children }
+    }
+}
+
+/// Ayarlar: Oyun, Launcher, Görünürlük. Her değişiklik hemen kaydedilir.
+/// Birden çok seçenek: yan yana düğmeler. Açık/kapalı: anahtar.
+export component SettingsBody inherits Flickable {
     in property <int> ram;
     in property <bool> java-custom;
     in property <string> java-path;
@@ -44,79 +69,62 @@ export component SettingsBody inherits VerticalLayout {
     callback set-presence(string);
     callback set-discord(bool);
     callback open-url(string);
-    spacing: 10px;
+    vertical-stretch: 1; min-height: 0;
+    content-height: body.preferred-height;
 
-    Rectangle {
-    border-radius: Theme.radius-lg; background: Theme.card; border-width: 1px; border-color: Theme.line;
-    VerticalLayout {
-    Row {
-        label: @tr("Varsayılan RAM");
-        Chip { y: 6px; text: @tr("Paketin önerdiği"); on: root.ram == 0; clicked => { root.set-ram(0); } }
-        for gb in [4, 8, 12, 16]: Chip { y: 6px; text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
-        Rectangle { }
-    }
-    Row {
-        label: "Java";
-        Chip { y: 6px; text: @tr("Otomatik"); on: !root.java-custom; clicked => { root.set-java-custom(false); } }
-        Chip { y: 6px; text: @tr("Kendi Java'm"); on: root.java-custom; clicked => { root.set-java-custom(true); } }
-        if root.java-custom: GhostButton { y: 6px; text: root.java-path == "" ? @tr("Dosya seç…") : @tr("Değiştir"); height: 28px; clicked => { root.pick-java(); } }
-        if root.java-custom: Text {
-            text: root.java-path; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide;
-            horizontal-stretch: 1;
+    body := VerticalLayout {
+        width: root.width; alignment: start; spacing: 14px;
+        Section {
+            title: @tr("OYUN");
+            Row {
+                label: @tr("Varsayılan RAM");
+                Chip { y: 5px; text: @tr("Paketin önerdiği"); on: root.ram == 0; clicked => { root.set-ram(0); } }
+                for gb in [4, 8, 12, 16]: Chip { y: 5px; text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
+            }
+            Row {
+                label: "Java"; hint: root.java-custom ? root.java-path : "";
+                if root.java-custom: GhostButton { y: 9px; text: root.java-path == "" ? @tr("Dosya seç…") : @tr("Değiştir"); height: 28px; clicked => { root.pick-java(); } }
+                Chip { y: (parent.height - self.height) / 2; text: @tr("Otomatik"); on: !root.java-custom; clicked => { root.set-java-custom(false); } }
+                Chip { y: (parent.height - self.height) / 2; text: @tr("Kendi Java'm"); on: root.java-custom; clicked => { root.set-java-custom(true); } }
+            }
+            Row {
+                label: @tr("Oyun penceresi");
+                w := NumberField { y: 5px; label: @tr("Genişlik"); text: root.game-width; edited(t) => { root.set-size(t, h.text); } }
+                Text { text: "×"; color: Theme.muted; vertical-alignment: center; }
+                h := NumberField { y: 5px; label: @tr("Yükseklik"); text: root.game-height; edited(t) => { root.set-size(w.text, t); } }
+            }
+            SwitchRow { last: true; label: @tr("Oyunu tam ekran aç"); on: root.fullscreen; toggled(v) => { root.set-fullscreen(v); } }
         }
-        if !root.java-custom: Rectangle { }
-    }
-    Row {
-        label: @tr("Oyun penceresi");
-        w := NumberField { y: 6px; label: @tr("Genişlik"); text: root.game-width; edited(t) => { root.set-size(t, h.text); } }
-        Text { text: "×"; color: Theme.muted; vertical-alignment: center; }
-        h := NumberField { y: 6px; label: @tr("Yükseklik"); text: root.game-height; edited(t) => { root.set-size(w.text, t); } }
-        Chip { y: 6px; text: @tr("Tam ekran"); on: root.fullscreen; clicked => { root.set-fullscreen(!root.fullscreen); } }
-        Rectangle { }
-    }
-    Row {
-        label: @tr("Dil");
-        Chip { y: 6px; text: "Türkçe"; on: root.language == "tr"; clicked => { root.set-language("tr"); } }
-        Chip { y: 6px; text: "English"; on: root.language == "en"; clicked => { root.set-language("en"); } }
-        Rectangle { }
-    }
-    Row {
-        label: @tr("Kapatınca");
-        Chip { y: 6px; text: @tr("Tamamen kapan"); on: !root.tray; clicked => { root.set-tray(false); } }
-        Chip { y: 6px; text: @tr("Tepside kal"); on: root.tray; clicked => { root.set-tray(true); } }
-        Rectangle { }
-    }
-    Row {
-        label: @tr("Paket geçişi");
-        Chip { y: 6px; text: @tr("Efektli"); on: root.pack-fx; clicked => { root.set-pack-fx(true); } }
-        Chip { y: 6px; text: @tr("Sade"); on: !root.pack-fx; clicked => { root.set-pack-fx(false); } }
-        Rectangle { }
-    }
-    Row {
-        label: @tr("Topluluk");
-        Chip { y: 6px; text: @tr("Ne oynadığım görünsün"); on: root.presence == "full"; clicked => { root.set-presence("full"); } }
-        Chip { y: 6px; text: @tr("Yalnız çevrimiçi"); on: root.presence == "online"; clicked => { root.set-presence("online"); } }
-        Chip { y: 6px; text: @tr("Gizli"); on: root.presence == "hidden"; clicked => { root.set-presence("hidden"); } }
-        Chip { y: 6px; text: "Discord"; on: root.discord; clicked => { root.set-discord(!root.discord); } }
-        Rectangle { }
-    }
-    Row {
-        last: true;
-        label: @tr("Güncellemeler");
-        Chip { y: 6px; text: @tr("Beta sürümlerini de al"); on: root.beta; clicked => { root.set-beta(!root.beta); } }
-        GhostButton { y: 6px; icon: "refresh"; text: @tr("Şimdi denetle"); height: 28px; tint: Theme.accent; clicked => { root.check-update(); } }
-        Text {
-            text: root.check-text; font-size: 12px; vertical-alignment: center; overflow: elide;
-            color: root.check-error ? Theme.danger : Theme.muted;
+        Section {
+            title: @tr("LAUNCHER");
+            Row {
+                label: @tr("Dil");
+                Chip { y: 5px; text: "Türkçe"; on: root.language == "tr"; clicked => { root.set-language("tr"); } }
+                Chip { y: 5px; text: "English"; on: root.language == "en"; clicked => { root.set-language("en"); } }
+            }
+            SwitchRow { label: @tr("Kapatınca tepside kal"); on: root.tray; toggled(v) => { root.set-tray(v); } }
+            SwitchRow { label: @tr("Paket geçişinde efekt"); on: root.pack-fx; toggled(v) => { root.set-pack-fx(v); } }
+            SwitchRow { label: @tr("Beta sürümlerini de al"); on: root.beta; toggled(v) => { root.set-beta(v); } }
+            Row {
+                last: true;
+                label: @tr("Sürüm {}", root.version);
+                hint: root.check-text; hint-error: root.check-error;
+                GhostButton { y: (parent.height - self.height) / 2; icon: "refresh"; text: @tr("Şimdi denetle"); height: 28px; clicked => { root.check-update(); } }
+            }
         }
-    }
-    }
-    }
-    Rectangle { }
-    HorizontalLayout {
-        spacing: 6px;
-        Text { text: "vulu " + root.version; color: Theme.faint; font-size: 11px; vertical-alignment: center; }
-        Rectangle { }
-        Link { text: "Made with Slint"; font-size: 11px; clicked => { root.open-url("https://slint.dev"); } }
+        Section {
+            title: @tr("BAŞKALARI NE GÖRSÜN");
+            Row {
+                label: @tr("Toplulukta");
+                Chip { y: 5px; text: @tr("Ne oynadığım"); on: root.presence == "full"; clicked => { root.set-presence("full"); } }
+                Chip { y: 5px; text: @tr("Yalnız çevrimiçi"); on: root.presence == "online"; clicked => { root.set-presence("online"); } }
+                Chip { y: 5px; text: @tr("Gizli"); on: root.presence == "hidden"; clicked => { root.set-presence("hidden"); } }
+            }
+            SwitchRow { last: true; label: @tr("Discord'da ne oynadığım görünsün"); on: root.discord; toggled(v) => { root.set-discord(v); } }
+        }
+        HorizontalLayout {
+            alignment: end;
+            Link { text: "Made with Slint"; font-size: 11px; clicked => { root.open-url("https://slint.dev"); } }
+        }
     }
 }

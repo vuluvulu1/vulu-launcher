@@ -80,6 +80,67 @@ fn mod_type() -> String {
     "mod".into()
 }
 
+/// Kurulu paketle sunucudaki yeni sürümü arasındaki fark.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PackChanges {
+    /// Yayınlayanın notları, yeniden eskiye (kurulu sürümden sonrakiler).
+    pub notes: Vec<String>,
+    /// Değişen Minecraft / yükleyici sürümü: (ad, eski, yeni).
+    pub game: Vec<(String, String, String)>,
+    pub added: Vec<String>,
+    /// (ad, eski sürüm, yeni sürüm)
+    pub updated: Vec<(String, String, String)>,
+    pub removed: Vec<String>,
+}
+
+/// Güncelleme neyi değiştirecek. Modlar kurulu içerikle karşılaştırılır (`pack_apply::apply` gibi proje başına ilk kayıt),
+/// notlar paketin `changelog` listesinden okunur; bozuk ya da eksik kayıtlar atlanır.
+pub fn changes(meta: &crate::instances::InstanceMeta, pack: &SharedPack) -> PackChanges {
+    let mut out = PackChanges::default();
+    if meta.mc_version != pack.mc_version {
+        out.game.push(("Minecraft".into(), meta.mc_version.clone(), pack.mc_version.clone()));
+    }
+    let (lv, pv) = (meta.loader_version.as_deref().unwrap_or_default(), pack.loader_version.as_deref().unwrap_or_default());
+    if meta.loader != pack.loader {
+        let full = |l: &str, v: &str| format!("{l} {v}").trim().to_string();
+        out.game.push((String::new(), full(&meta.loader, lv), full(&pack.loader, pv)));
+    } else if lv != pv {
+        let mut name = pack.loader.clone();
+        if let Some(first) = name.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        out.game.push((name, lv.into(), pv.into()));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for m in pack.mods.iter().filter(|m| seen.insert(m.project_id.as_str())) {
+        match meta.content.iter().find(|c| c.from_pack && c.project_id == m.project_id) {
+            None => out.added.push(m.title.clone()),
+            Some(c) if c.version_id != m.version_id => {
+                out.updated.push((m.title.clone(), c.version_number.clone(), m.version_number.clone()));
+            }
+            Some(_) => {}
+        }
+    }
+    out.removed = meta.content.iter().filter(|c| c.from_pack && !seen.contains(c.project_id.as_str())).map(|c| c.title.clone()).collect();
+    for l in [&mut out.added, &mut out.removed] {
+        l.sort_by_key(|t| t.to_lowercase());
+    }
+    out.updated.sort_by_key(|u| u.0.to_lowercase());
+
+    let mut notes: Vec<(u64, String)> = pack
+        .extra
+        .get("changelog")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|c| Some((c.get("revision")?.as_u64()?, c.get("note")?.as_str()?.trim().to_string())))
+        .filter(|(rev, note)| *rev > u64::from(meta.shared_pack_revision) && !note.is_empty())
+        .collect();
+    notes.sort_by_key(|n| std::cmp::Reverse(n.0));
+    out.notes = notes.into_iter().map(|n| n.1).collect();
+    out
+}
+
 pub async fn list(net: &Net) -> Result<Vec<SharedPack>> {
     Ok(net.api_get("/packs").await?)
 }
@@ -143,6 +204,47 @@ fn escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_compare_installed_content_and_collect_newer_notes() {
+        use crate::instances::{InstalledContent, InstanceMeta};
+        let c = |id: &str, v: &str, from_pack| InstalledContent {
+            project_id: id.into(),
+            version_id: v.into(),
+            version_number: v.into(),
+            title: id.to_uppercase(),
+            from_pack,
+            ..Default::default()
+        };
+        let meta = InstanceMeta {
+            mc_version: "1.21.1".into(),
+            loader: "fabric".into(),
+            loader_version: Some("0.16".into()),
+            shared_pack_revision: 3,
+            content: vec![c("ayni", "1", true), c("yeni-surum", "1", true), c("giden", "1", true), c("kendi-modum", "1", false)],
+            ..Default::default()
+        };
+        let pack: SharedPack = serde_json::from_str(
+            r#"{"id":"p","mcVersion":"1.21.1","loader":"fabric","loaderVersion":"0.17","revision":5,
+              "mods":[{"projectId":"ayni","versionId":"1","title":"A"},{"projectId":"yeni-surum","versionId":"2","versionNumber":"2","title":"B"},
+                      {"projectId":"gelen","versionId":"1","title":"C"},{"projectId":"gelen","versionId":"9","title":"C tekrar"}],
+              "changelog":[{"revision":3,"note":"eski"},{"revision":4,"note":" dört "},{"revision":5,"note":"beş"},{"revision":5,"note":""},{"note":"revizyonsuz"},7]}"#,
+        )
+        .unwrap();
+        let got = changes(&meta, &pack);
+        assert_eq!(got.notes, ["beş", "dört"]);
+        assert_eq!(got.game, [("Fabric".to_string(), "0.16".to_string(), "0.17".to_string())]);
+        let other = SharedPack { mc_version: "26.3".into(), loader: "neoforge".into(), loader_version: Some("5".into()), ..pack.clone() };
+        let game = changes(&meta, &other).game;
+        assert_eq!(game[0], ("Minecraft".to_string(), "1.21.1".to_string(), "26.3".to_string()));
+        assert_eq!(game[1], (String::new(), "fabric 0.16".to_string(), "neoforge 5".to_string()));
+        assert_eq!(got.added, ["C"]);
+        assert_eq!(got.updated, [("B".to_string(), "1".to_string(), "2".to_string())]);
+        assert_eq!(got.removed, ["GIDEN"], "kullanıcının kendi modu çıkarılmış sayılmaz");
+        // changelog hiç yoksa ya da liste değilse
+        let bare: SharedPack = serde_json::from_str(r#"{"id":"p","changelog":null}"#).unwrap();
+        assert!(changes(&InstanceMeta::default(), &bare).notes.is_empty());
+    }
 
     #[test]
     fn versions_and_urls() {

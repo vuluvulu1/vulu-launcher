@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Icon, RowCard, Thumb } from "widgets.slint";
+import { Bar, PrimaryButton, GhostButton, Icon, RowCard, Thumb } from "widgets.slint";
 import { CfBody, CfView } from "curseforge.slint";
 import { CreateBody, CreateView } from "create_instance.slint";
 
@@ -22,6 +22,7 @@ component PackCardBig inherits Rectangle {
     in property <bool> job-active;
     in property <string> job-pack;
     in property <string> job-text;
+    in property <int> job-pct: -1;
     callback install(string);
     callback cancel-job();
     property <bool> mine: root.job-active && root.job-pack == root.p.id;
@@ -42,6 +43,7 @@ component PackCardBig inherits Rectangle {
         padding-left: 12px; padding-right: 10px; padding-top: 22px; padding-bottom: 10px; spacing: 2px;
         Text { text: root.p.name; color: Theme.ink-bright; font-size: 13.5px; font-weight: 700; overflow: elide; }
         Text { text: root.mine ? root.job-text : root.p.meta; color: Theme.muted; font-size: 11px; overflow: elide; }
+        if root.mine: Bar { pct: root.job-pct; }
         Rectangle { }
         HorizontalLayout {
             alignment: end; height: 32px;
@@ -92,7 +94,9 @@ export component AddPackBody inherits VerticalLayout {
     in property <bool> job-active;
     in property <string> job-pack;
     in property <string> job-text;
+    in property <int> job-pct: -1;
     in property <string> job-error;
+    in property <string> packs-error;
     in property <CfView> cf;
     in property <CreateView> create;
     in-out property <string> create-name;
@@ -123,7 +127,7 @@ export component AddPackBody inherits VerticalLayout {
     }
     if root.source == 1: CfBody {
         vertical-stretch: 1;
-        v: root.cf; job-active: root.job-active; job-text: root.job-text; job-error: root.job-error;
+        v: root.cf; job-active: root.job-active; job-text: root.job-text; job-pct: root.job-pct; job-error: root.job-error;
         search(q, m) => { root.cf-search(q, m); }
         set-loader(i) => { root.cf-set-loader(i); }
         set-sort(i) => { root.cf-set-sort(i); }
@@ -145,7 +149,7 @@ export component AddPackBody inherits VerticalLayout {
         submit(n) => { root.create-submit(n); }
     }
     if root.source == 0 && root.packs.length == 0: Rectangle {
-        Text { text: root.job-error != "" ? root.job-error : @tr("Paketler yükleniyor…"); color: root.job-error != "" ? Theme.danger : Theme.muted; font-size: 13px; wrap: word-wrap; }
+        Text { text: root.packs-error != "" ? root.packs-error : @tr("Paketler yükleniyor…"); color: root.packs-error != "" ? Theme.danger : Theme.muted; font-size: 13px; wrap: word-wrap; }
     }
     // üçlü kart ızgarası
     if root.source == 0 && root.packs.length > 0: Flickable {
@@ -156,7 +160,7 @@ export component AddPackBody inherits VerticalLayout {
         for p[i] in root.packs: PackCardBig {
             x: Math.mod(i, 3) * (parent.cw + 10px); y: floor(i / 3) * (parent.ch + 10px);
             width: parent.cw; height: parent.ch;
-            p: p; index: i; job-active: root.job-active; job-pack: root.job-pack; job-text: root.job-text;
+            p: p; index: i; job-active: root.job-active; job-pack: root.job-pack; job-text: root.job-text; job-pct: root.job-pct;
             install(id) => { root.install(id); }
             cancel-job => { root.cancel-job(); }
         }

@@ -92,6 +92,16 @@ fn pick_latest_stable(list: Vec<LoaderInfo>) -> Option<String> {
         .map(|l| l.version)
 }
 
+/// Kurucusu önce oyunun kendi dosyalarını ister mi (kurulu olmayan Forge/NeoForge). Onlar ayrı aşamada, yüzdesiyle iner.
+pub fn needs_base(core: &Path, loader: Loader, mc: &str, loader_version: &str) -> bool {
+    use crate::forge::{Flavor, installed};
+    match loader {
+        Loader::Forge => !installed(core, Flavor::Forge, mc, loader_version),
+        Loader::NeoForge => !installed(core, Flavor::NeoForge, mc, loader_version),
+        _ => false,
+    }
+}
+
 /// Yükleyici profilini kurar (varsa ağa çıkmaz) ve başlatılacak sürüm kimliğini döner.
 /// `java` yalnız Forge/NeoForge kurucusunun adımları için kullanılır.
 #[allow(clippy::too_many_arguments)]
@@ -104,6 +114,7 @@ pub async fn install(
     java: &Path,
     env: &crate::Env,
     existing: vulu_net::Existing,
+    progress: &(dyn Fn(u64, u64) + Send + Sync),
 ) -> Result<String> {
     match loader {
         Loader::Vanilla => Ok(mc.to_string()),
@@ -127,8 +138,8 @@ pub async fn install(
             vulu_net::place::rename(&tmp, &path).map_err(|e| io(&path, e))?;
             Ok(id)
         }
-        Loader::Forge => crate::forge::install(net, core, crate::forge::Flavor::Forge, mc, loader_version, java, env, existing).await,
-        Loader::NeoForge => crate::forge::install(net, core, crate::forge::Flavor::NeoForge, mc, loader_version, java, env, existing).await,
+        Loader::Forge => crate::forge::install(net, core, crate::forge::Flavor::Forge, mc, loader_version, java, env, existing, progress).await,
+        Loader::NeoForge => crate::forge::install(net, core, crate::forge::Flavor::NeoForge, mc, loader_version, java, env, existing, progress).await,
     }
 }
 

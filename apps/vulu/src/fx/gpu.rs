@@ -1,10 +1,10 @@
 //! Ekran kartı tarafı: wgpu cihazı, ısınma, koridorun çizimi, uyarlanır çözünürlük, cihaz kaybı (tasarım §4).
 //!
 //! Yaşam döngüsü:
-//! - `warm_in_background()` (fare vulu paketinin üstüne gelince) bütün `Gpu`yu bir işçi iş parçacığında kurar
+//! - `warm_in_background()` (pencere açıkken ve vulu paketi varken, `trigger::keep_ready`) bütün `Gpu`yu bir işçi iş parçacığında kurar
 //!   (wgpu `Device`/`Queue` Send+Sync), sonra `slint::invoke_from_event_loop` ile arayüz iş parçacığındaki tekile koyar.
 //! - `warm()` (tıklamada) tekili verir; arka planda bir ısınma sürüyorsa onu bekler, yoksa kendisi kurar.
-//! - `release_if_idle(now)` son kullanımdan (ısınma ya da çizim) 30 sn sonra tekili bırakır.
+//! - `release()` efekt gerekmeyince (pencere gizli, oyun açık) tekili bırakır.
 //! - Cihaz kaybı ya da herhangi bir wgpu hatası → `mark_failed()`; oturumun geri kalanında sade geçiş.
 //!
 //! Renk uzayı: taslak gamma uzayında çalışır. Dokular `Rgba8Unorm` (sRGB değil), hedef görünümü de sRGB olmayan
@@ -15,15 +15,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 use wgpu::util::DeviceExt as _;
 
 use super::{KORIDOR_WGSL, MASK_PNG};
 
-/// Kullanılmadan bu kadar süre geçince cihaz ve her şey bırakılır.
-const IDLE: Duration = Duration::from_secs(30);
 /// Isınmada ölçülen kare zamanı (koridorun en pahalı anı: yazı ve meşaleler).
 const MEASURE_T: f32 = 2.0;
 /// Ölçüm hedefi: tam ekran 1080p (en kötü yaygın durum).
@@ -148,7 +146,6 @@ pub fn warm() -> Result<Rc<Gpu>, FxError> {
         return Err(FxError::Device("bu oturumda kullanılamaz".into()));
     }
     if let Some(g) = SLOT.with(|s| s.borrow().clone()) {
-        g.touch();
         return Ok(g);
     }
     let pending = PENDING.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -218,7 +215,6 @@ pub fn warm_in_background() {
 fn install(result: Result<Gpu, FxError>) -> Result<Rc<Gpu>, FxError> {
     match result {
         Ok(g) => {
-            g.touch();
             let g = Rc::new(g);
             SLOT.with(|s| *s.borrow_mut() = Some(g.clone()));
             Ok(g)
@@ -240,14 +236,11 @@ fn install_background(result: Result<Gpu, FxError>) {
     let _ = install(result);
 }
 
-/// Son kullanımdan (ısınma ya da çizim) 30 sn geçtiyse tekili bırakır. Efekt hâlâ tutuyorsa bırakmaz.
-pub fn release_if_idle(now: Instant) {
+/// Tekili bırakır; efekt hâlâ tutuyorsa bırakmaz.
+pub fn release() {
     SLOT.with(|s| {
         let mut s = s.borrow_mut();
-        if let Some(g) = s.as_ref()
-            && Rc::strong_count(g) == 1
-            && now.saturating_duration_since(g.last_use.get()) >= IDLE
-        {
+        if s.as_ref().is_some_and(|g| Rc::strong_count(g) == 1) {
             tracing::debug!("paket geçişi efekti: ekran kartı bırakıldı");
             *s = None;
         }
@@ -333,7 +326,6 @@ pub struct Gpu {
     scale: Cell<f32>,
     /// Testte ölçeği zorlamak için.
     forced_scale: Option<f32>,
-    last_use: Cell<Instant>,
 }
 
 impl Gpu {
@@ -525,7 +517,6 @@ impl Gpu {
             gpu_ms: None,
             scale: Cell::new(1.0),
             forced_scale: None,
-            last_use: Cell::new(Instant::now()),
         };
         // büyük shader tıklamada değil burada, tek kez derlensin (kopyalama boru hatları küçük, ilk karede)
         g.pipeline();
@@ -546,12 +537,9 @@ impl Gpu {
     }
 
     /// Isınmada ölçülen ekran kartı çizim süresi (1080p, t=2,0); zaman damgası yoksa `None`.
+    #[cfg(test)]
     pub fn measured_ms(&self) -> Option<f32> {
         self.gpu_ms
-    }
-
-    fn touch(&self) {
-        self.last_use.set(Instant::now());
     }
 
     fn check_lost(&self) -> Result<(), FxError> {
@@ -569,7 +557,6 @@ impl Gpu {
 
     /// Eski ve yeni kareyi yükler. `new` henüz yoksa `t_new` için `old` kullanılır.
     pub fn set_frames(&self, old: &SharedPixelBuffer<Rgba8Pixel>, new: Option<&SharedPixelBuffer<Rgba8Pixel>>) {
-        self.touch();
         self.upload_frame(&self.old, Some(old));
         self.upload_frame(&self.new, new);
         self.bind.borrow_mut().take();
@@ -856,7 +843,6 @@ impl Gpu {
     /// (sRGB olmayan görünüm, Fifo). Örtülü/zaman aşımı karede sessizce geçer.
     pub fn render(&self, surface: &wgpu::Surface<'_>, size: (u32, u32), t: f32) -> Result<(), FxError> {
         self.check_lost()?;
-        self.touch();
         let size = (size.0.max(1), size.1.max(1));
         let view_format = self.configure(surface, size, false)?;
         let frame = match surface.get_current_texture() {
@@ -1127,7 +1113,7 @@ mod tests {
     }
 
     #[test]
-    fn warm_reuses_and_releases_after_idle() {
+    fn warm_reuses_and_releases() {
         assert!(available());
         let started = Instant::now();
         let a = match warm() {
@@ -1149,11 +1135,11 @@ mod tests {
             a.measured_ms(),
             a.scale()
         );
-        let used = a.last_use.get();
-        drop((a, b));
-        release_if_idle(used + IDLE - std::time::Duration::from_millis(1));
-        assert!(SLOT.with(|s| s.borrow().is_some()), "30 sn dolmadan bırakılmaz");
-        release_if_idle(used + IDLE);
-        assert!(SLOT.with(|s| s.borrow().is_none()), "30 sn sonra bırakılır");
+        drop(a);
+        release();
+        assert!(SLOT.with(|s| s.borrow().is_some()), "kullanılırken bırakılmaz");
+        drop(b);
+        release();
+        assert!(SLOT.with(|s| s.borrow().is_none()));
     }
 }

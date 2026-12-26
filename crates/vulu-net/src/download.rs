@@ -44,6 +44,7 @@ impl Net {
     }
 
     /// İptal edilebilir kuyruk. İptalde süren indirmeler durur, `.part` dosyaları silinir, `Error::Cancelled` döner.
+    /// `progress(inen, toplam)` her dosya bitince ve inerken her yüzde ilerledikçe çağrılır.
     pub async fn download_all_cancel(
         &self,
         items: Vec<DownloadItem>,
@@ -56,25 +57,43 @@ impl Net {
 
         let total = items.iter().map(|i| i.size.unwrap_or(0)).sum();
         let done = AtomicU64::new(0);
-        let progress = &progress;
-        let done = &done;
+        let shown = AtomicU64::new(0);
+        let (progress, done, shown) = (&progress, &done, &shown);
         futures_util::stream::iter(items.into_iter().map(Ok))
             .try_for_each_concurrent(concurrency.max(1), |item| async move {
-                let n = self.download_retrying(&item, existing, cancel).await?;
-                progress(done.fetch_add(n, Ordering::Relaxed) + n, total);
+                // Dosyanın toplama katılan kısmı; yeniden denemede başa döner (taşan fark toplamda düzelir)
+                let mine = AtomicU64::new(0);
+                let count = |n: u64| {
+                    let d = n.wrapping_sub(mine.swap(n, Ordering::Relaxed));
+                    done.fetch_add(d, Ordering::Relaxed).wrapping_add(d)
+                };
+                let part = |n: u64| {
+                    let sum = count(n.min(item.size.unwrap_or(0)));
+                    if total > 0 && shown.swap(sum * 100 / total, Ordering::Relaxed) != sum * 100 / total {
+                        progress(sum, total);
+                    }
+                };
+                let n = self.download_retrying(&item, existing, cancel, &part).await?;
+                progress(count(n), total);
                 Ok(())
             })
             .await
     }
 
     /// Geçici hatalarda 3 deneme (0.5 s, 1 s, 2 s bekleyerek).
-    async fn download_retrying(&self, item: &DownloadItem, existing: Existing, cancel: &CancellationToken) -> Result<u64> {
+    async fn download_retrying(
+        &self,
+        item: &DownloadItem,
+        existing: Existing,
+        cancel: &CancellationToken,
+        part: &(dyn Fn(u64) + Send + Sync),
+    ) -> Result<u64> {
         let mut attempt = 0;
         loop {
             if cancel.is_cancelled() {
                 return Err(crate::Error::Cancelled);
             }
-            match self.download_one(item, existing, cancel).await {
+            match self.download_one(item, existing, cancel, part).await {
                 Err(e) if (worth_retry(&e) && attempt < RETRIES) || (damaged(&e) && attempt == 0) => {
                     let wait = std::time::Duration::from_millis(500 << attempt);
                     attempt += 1;
@@ -89,7 +108,13 @@ impl Net {
     }
 
     /// Tek dosya: geçerliyse atlanır; değilse işe özel `.part`'a indirilir, doğrulanır, yerine taşınır.
-    async fn download_one(&self, item: &DownloadItem, existing: Existing, cancel: &CancellationToken) -> Result<u64> {
+    async fn download_one(
+        &self,
+        item: &DownloadItem,
+        existing: Existing,
+        cancel: &CancellationToken,
+        got: &(dyn Fn(u64) + Send + Sync),
+    ) -> Result<u64> {
         if is_valid(item, existing).await? {
             return Ok(item.size.unwrap_or(0));
         }
@@ -100,16 +125,16 @@ impl Net {
         let part = PartGuard(part_path(&item.path));
         let result = tokio::select! {
             _ = cancel.cancelled() => Err(crate::Error::Cancelled),
-            r = self.fetch_to(item, &part.0) => r,
+            r = self.fetch_to(item, &part.0, got) => r,
         };
         result.map(|()| item.size.unwrap_or(0))
     }
 
-    async fn fetch_to(&self, item: &DownloadItem, part: &std::path::Path) -> Result<()> {
+    async fn fetch_to(&self, item: &DownloadItem, part: &std::path::Path, got: &(dyn Fn(u64) + Send + Sync)) -> Result<()> {
         use futures_util::StreamExt;
         use tokio::io::AsyncWriteExt;
 
-        let resp = self.send(crate::Request::get(&item.url)).await?.error_for_status()?;
+        let resp = self.send_download(&item.url).await?.error_for_status()?;
         let mut file = tokio::fs::File::create(part).await.map_err(|e| io_err(part, e))?;
         let mut hasher = Hasher::new(item);
         let mut len = 0u64;
@@ -119,6 +144,7 @@ impl Net {
             hasher.update(&chunk);
             len += chunk.len() as u64;
             file.write_all(&chunk).await.map_err(|e| io_err(part, e))?;
+            got(len);
         }
         file.flush().await.map_err(|e| io_err(part, e))?;
         drop(file);
@@ -314,6 +340,22 @@ mod tests {
         let item = DownloadItem { sha512: None, url, path, sha1: Some(sha1_hex(b"ayni")), size: Some(4) };
         Net::new().unwrap().download_all(vec![item], 4, |_, _| {}).await.unwrap();
         assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn progress_moves_while_a_file_downloads() {
+        let body: &'static [u8] = Box::leak(vec![7u8; 4 * 1024 * 1024].into_boxed_slice());
+        let (url, _) = serve(body).await;
+        let dir = tempfile::tempdir().unwrap();
+        let item = |n: &str| DownloadItem { sha512: None, url: url.clone(), path: dir.path().join(n), sha1: None, size: Some(body.len() as u64) };
+        let seen = std::sync::Mutex::new(Vec::new());
+        Net::new().unwrap().download_all(vec![item("a"), item("b")], 2, |d, t| seen.lock().unwrap().push((d, t))).await.unwrap();
+        let seen = seen.into_inner().unwrap();
+        let total = 2 * body.len() as u64;
+        assert!(seen.len() > 2, "dosya bitmeden de ilerler: {seen:?}");
+        assert!(seen.len() <= 202, "yüzde başına bir kereden sık çağrılmaz: {}", seen.len());
+        assert!(seen.iter().all(|(d, t)| *t == total && *d <= total), "{seen:?}");
+        assert_eq!(seen.iter().map(|s| s.0).max(), Some(total));
     }
 
     #[tokio::test]

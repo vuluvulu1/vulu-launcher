@@ -4,6 +4,7 @@
 //! eklediğine dokunulmaz (aynı proje paketle gelirse paketinki yerini alır). Paket dosyaları (config…) üzerine yazılır.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use futures_util::TryStreamExt;
 use vulu_net::{CancellationToken, DownloadItem, Net};
@@ -14,13 +15,83 @@ use crate::packs::{self, PackMod, SharedPack};
 use crate::{pack_options, Error, Result};
 
 const DISABLED: &str = ".disabled";
-const CONCURRENCY: usize = 6;
+/// Bağlantı başına hız sınırlı olduğundan (bkz. `Net::send_download`) toplam hız eşzamanlı dosya sayısıyla artar.
+const CONCURRENCY: usize = 12;
 const CURSEFORGE: &str = "curseforge";
 
-/// İlerleme ve günlük. `log` tek satırlık durum metni alır.
+/// İlerleme ve günlük. `log` tek satırlık durum metni ve (aşamanın oranı biliniyorsa) yüzdesini alır.
 pub struct Job<'a> {
     pub cancel: &'a CancellationToken,
-    pub log: &'a (dyn Fn(&str) + Sync),
+    pub log: &'a (dyn Fn(&str, Option<u8>) + Sync),
+}
+
+impl Job<'_> {
+    pub fn say(&self, text: &str) {
+        (self.log)(text, None);
+    }
+
+    /// Tek dosyanın indirme ilerlemesi: metin aynı kalır, yüzde ilerler.
+    pub(crate) fn bar(&self, text: String) -> impl Fn(u64, u64) + Send + Sync {
+        (self.log)(&text, None);
+        move |n, total| {
+            if total > 0 {
+                (self.log)(&text, Some((n * 100 / total).min(100) as u8));
+            }
+        }
+    }
+}
+
+/// Toplu indirmenin ilerlemesi: "Modlar · 12/140 · 85/210 MB" ve yüzde. Yüzde değişince ya da dosya bitince bildirir.
+pub(crate) struct Meter<'a> {
+    job: &'a Job<'a>,
+    label: &'static str,
+    files: usize,
+    total: u64,
+    done: AtomicUsize,
+    bytes: AtomicU64,
+    shown: AtomicU64,
+}
+
+impl<'a> Meter<'a> {
+    pub(crate) fn new(job: &'a Job<'a>, label: &'static str, sizes: impl Iterator<Item = u64>) -> Self {
+        let (files, total) = sizes.fold((0, 0), |(n, sum), s| (n + 1, sum + s));
+        Self { job, label, files, total, done: AtomicUsize::new(0), bytes: AtomicU64::new(0), shown: AtomicU64::new(u64::MAX) }
+    }
+
+    /// Bir dosyanın inen baytı `n` oldu; `mine` o dosyanın son bildirdiği (yeniden denemede başa döner).
+    pub(crate) fn got(&self, mine: &AtomicU64, n: u64) {
+        let d = n.wrapping_sub(mine.swap(n, Ordering::Relaxed));
+        self.bytes.fetch_add(d, Ordering::Relaxed);
+        self.show(false);
+    }
+
+    pub(crate) fn file_done(&self) {
+        self.done.fetch_add(1, Ordering::Relaxed);
+        self.show(true);
+    }
+
+    fn show(&self, always: bool) {
+        const MB: u64 = 1024 * 1024;
+        let (done, bytes) = (self.done.load(Ordering::Relaxed), self.bytes.load(Ordering::Relaxed));
+        let pct = if self.total > 0 { bytes * 100 / self.total } else { done as u64 * 100 / self.files.max(1) as u64 }.min(100);
+        if self.shown.swap(pct, Ordering::Relaxed) == pct && !always {
+            return;
+        }
+        let mut text = format!("{} · {done}/{}", self.label, self.files);
+        if self.total >= MB {
+            text.push_str(&format!(" · {}/{} MB", bytes / MB, self.total.div_ceil(MB)));
+        }
+        (self.job.log)(&text, Some(pct as u8));
+    }
+}
+
+/// Bırakılınca silinen geçici dosya.
+struct Temp(PathBuf);
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// Paketi yeni instance olarak kurar. Hata olursa yarım instance silinir.
@@ -33,7 +104,7 @@ pub async fn install(net: &Net, store: &InstanceStore, key: &str, job: &Job<'_>)
     // İşaret apply'dan önce konur; çökerse açılışta klasör süpürülür. Başarıda en son kalkar.
     let result = match store.mark_installing(&meta.folder) {
         Ok(()) => {
-            (job.log)(&format!("{} kuruluyor...", pack.name));
+            job.say(&format!("{} kuruluyor...", pack.name));
             match apply(net, store, &pack, &mut meta, job).await {
                 Ok(()) => store.finish_install(&meta.folder),
                 Err(e) => Err(e),
@@ -52,7 +123,7 @@ pub async fn install(net: &Net, store: &InstanceStore, key: &str, job: &Job<'_>)
 pub async fn update(net: &Net, store: &InstanceStore, key: &str, job: &Job<'_>) -> Result<InstanceMeta> {
     let pack = resolve(net, key).await?;
     let mut meta = store.find_by_pack(&pack.id).ok_or_else(|| Error::Invalid(format!("{} kurulu değil.", pack.name)))?;
-    (job.log)(&format!("{} güncelleniyor (rev {} → {})...", pack.name, meta.shared_pack_revision, pack.revision));
+    job.say(&format!("{} güncelleniyor (rev {} → {})...", pack.name, meta.shared_pack_revision, pack.revision));
     apply(net, store, &pack, &mut meta, job).await?;
     Ok(meta)
 }
@@ -141,14 +212,18 @@ pub async fn apply(net: &Net, store: &InstanceStore, pack: &SharedPack, meta: &m
     let api_base = net.server().map(|s| s.api_base()).unwrap_or_default();
     // Hazırlık klasörü: inenler önce burada toplanır, hata olursa burada kalır; yeniden denenince kaldığı yerden sürer.
     let stage = stage_dir(store, pack);
-    let zip = async {
-        download_staged(net, &api_base, &stage, &downloads, job).await?;
-        (job.log)("Paket dosyaları indiriliyor...");
-        fetch_overrides(net, &packs::overrides_url(&api_base, &pack.id), store, job.cancel).await
-    }
-    .await;
-    let zip = match zip {
-        Ok(z) => z,
+    // Paket dosyaları modlarla birlikte iner; modlar önce biterse durum satırı onu gösterir
+    let overrides_url = packs::overrides_url(&api_base, &pack.id);
+    let got = tokio::try_join!(
+        async {
+            download_staged(net, &api_base, &stage, &downloads, job).await?;
+            job.say("Paket dosyaları indiriliyor...");
+            Ok(())
+        },
+        fetch_overrides(net, &overrides_url, store, job.cancel),
+    );
+    let zip = match got {
+        Ok(((), z)) => z,
         Err(e) => {
             remove_empty_dirs(&stage);
             let _ = std::fs::remove_dir(store.path_of(".vulu-tmp"));
@@ -157,6 +232,7 @@ pub async fn apply(net: &Net, store: &InstanceStore, pack: &SharedPack, meta: &m
     };
 
     // Her şey indi: ancak şimdi instance'a dokunulur
+    job.say("Dosyalar yerleştiriliyor...");
     for f in &stale {
         delete_content_file(&dir, f);
     }
@@ -186,7 +262,7 @@ pub async fn apply(net: &Net, store: &InstanceStore, pack: &SharedPack, meta: &m
         });
     }
 
-    let (st, zp, d) = (stage.clone(), zip.clone(), dir.clone());
+    let (st, zp, d) = (stage.clone(), zip.0.clone(), dir.clone());
     let placed = tokio::task::spawn_blocking(move || {
         for f in &stale_own {
             delete_content_file(&d, f);
@@ -196,7 +272,7 @@ pub async fn apply(net: &Net, store: &InstanceStore, pack: &SharedPack, meta: &m
     })
     .await
     .expect("yerleştirme görevi");
-    let _ = std::fs::remove_file(&zip);
+    drop(zip);
     let _ = std::fs::remove_dir_all(&stage);
     let _ = std::fs::remove_dir(store.path_of(".vulu-tmp"));
     placed?;
@@ -250,7 +326,7 @@ async fn download_staged(net: &Net, api_base: &str, stage: &Path, mods: &[PackMo
     loop {
         match download_round(net, api_base, stage, mods, job).await {
             Err(Error::Net(e)) if e.is_transient() && round < ROUNDS => {
-                (job.log)("Bağlantı koptu, kaldığı yerden sürdürülecek...");
+                job.say("Bağlantı koptu, kaldığı yerden sürdürülecek...");
                 tokio::select! {
                     _ = job.cancel.cancelled() => return Err(vulu_net::Error::Cancelled.into()),
                     _ = tokio::time::sleep(std::time::Duration::from_secs(4 * u64::from(round))) => {}
@@ -263,17 +339,22 @@ async fn download_staged(net: &Net, api_base: &str, stage: &Path, mods: &[PackMo
 }
 
 async fn download_round(net: &Net, api_base: &str, stage: &Path, mods: &[PackMod], job: &Job<'_>) -> Result<()> {
-    let total = mods.len();
-    let done = std::sync::atomic::AtomicUsize::new(0);
+    if mods.is_empty() {
+        return Ok(());
+    }
+    let meter = Meter::new(job, "Modlar", mods.iter().map(|m| m.size));
     // Sahipli kopyalar: başvuru taşıyan akış tokio::spawn içinde "FnOnce is not general enough" hatası veriyor
-    futures_util::stream::iter(mods.to_vec().into_iter().map(Ok::<PackMod, Error>))
+    let mut mods = mods.to_vec();
+    // büyükler önce: sona kalan tek büyük dosya bütün kurulumu bekletmesin
+    mods.sort_by_key(|m| std::cmp::Reverse(m.size));
+    futures_util::stream::iter(mods.into_iter().map(Ok::<PackMod, Error>))
         .map_ok(|m| {
             let path = resolve_inside(stage, &m.file).expect("yukarıda doğrulandı");
-            let done = &done;
+            let meter = &meter;
             async move {
-                download_mod(net, api_base, &m, path, job.cancel, job.log).await?;
-                let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                (job.log)(&format!("Modlar indiriliyor... {n}/{total}"));
+                let mine = AtomicU64::new(0);
+                download_mod(net, api_base, &m, path, job, |n| meter.got(&mine, n)).await?;
+                meter.file_done();
                 Ok::<_, Error>(())
             }
         })
@@ -289,9 +370,10 @@ pub(crate) async fn download_mod(
     api_base: &str,
     m: &PackMod,
     path: PathBuf,
-    cancel: &CancellationToken,
-    log: &(dyn Fn(&str) + Sync),
+    job: &Job<'_>,
+    got: impl Fn(u64) + Send + Sync,
 ) -> Result<()> {
+    let cancel = job.cancel;
     let item = |url: String| DownloadItem {
         url,
         path: path.clone(),
@@ -303,13 +385,13 @@ pub(crate) async fn download_mod(
     if m.mirrored
         && let Some(blob) = packs::blob_url(api_base, m.sha1.as_deref())
     {
-        match net.download_all_cancel(vec![item(blob)], 1, vulu_net::Existing::Hash, cancel, |_, _| {}).await {
+        match net.download_all_cancel(vec![item(blob)], 1, vulu_net::Existing::Hash, cancel, |n, _| got(n)).await {
             Ok(()) => return Ok(()),
             Err(vulu_net::Error::Cancelled) => return Err(vulu_net::Error::Cancelled.into()),
-            Err(e) => log(&format!("{name}: vulu sunucusundan inmedi ({e}), asıl kaynağından deneniyor.")),
+            Err(e) => job.say(&format!("{name}: vulu sunucusundan inmedi ({e}), asıl kaynağından deneniyor.")),
         }
     }
-    net.download_all_cancel(vec![item(m.url.clone())], 1, vulu_net::Existing::Hash, cancel, |_, _| {}).await?;
+    net.download_all_cancel(vec![item(m.url.clone())], 1, vulu_net::Existing::Hash, cancel, |n, _| got(n)).await?;
     Ok(())
 }
 
@@ -365,7 +447,7 @@ pub(crate) fn delete_content_file(dir: &Path, relative: &str) {
 }
 
 /// Paket dosyalarının zip'ini geçici klasöre indirir (açmaz); bozuk zip burada yakalanır.
-async fn fetch_overrides(net: &Net, url: &str, store: &InstanceStore, cancel: &CancellationToken) -> Result<PathBuf> {
+async fn fetch_overrides(net: &Net, url: &str, store: &InstanceStore, cancel: &CancellationToken) -> Result<Temp> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp_dir = store.path_of(".vulu-tmp");
     std::fs::create_dir_all(&tmp_dir).map_err(|e| Error::io(&tmp_dir, e))?;
@@ -375,19 +457,11 @@ async fn fetch_overrides(net: &Net, url: &str, store: &InstanceStore, cancel: &C
         N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let item = DownloadItem { url: url.to_string(), path: zip_path.clone(), sha1: None, size: None, sha512: None };
-    let check = |p: &Path| -> Result<()> {
-        let f = std::fs::File::open(p).map_err(|e| Error::io(p, e))?;
-        zip_guard(&mut zip::ZipArchive::new(std::io::BufReader::new(f))?, ZIP_MAX_BYTES)
-    };
-    let result = match net.download_all_cancel(vec![item], 1, vulu_net::Existing::Hash, cancel, |_, _| {}).await {
-        Ok(()) => check(&zip_path),
-        Err(e) => Err(e.into()),
-    };
-    if let Err(e) = result {
-        let _ = std::fs::remove_file(&zip_path);
-        return Err(e);
-    }
-    Ok(zip_path)
+    let zip = Temp(zip_path);
+    net.download_all_cancel(vec![item], 1, vulu_net::Existing::Hash, cancel, |_, _| {}).await?;
+    let f = std::fs::File::open(&zip.0).map_err(|e| Error::io(&zip.0, e))?;
+    zip_guard(&mut zip::ZipArchive::new(std::io::BufReader::new(f))?, ZIP_MAX_BYTES)?;
+    Ok(zip)
 }
 
 /// Overrides zip'ini açar: ZipGuard, kök dışı yollar atlanır, `instance.json` yazılmaz, `vulu-pack.json` → options.txt.
@@ -507,7 +581,7 @@ mod tests {
     }
 
     fn job(cancel: &CancellationToken) -> Job<'_> {
-        Job { cancel, log: &|_| {} }
+        Job { cancel, log: &|_, _| {} }
     }
 
     fn base_pack(mods: Vec<PackMod>) -> SharedPack {
@@ -624,7 +698,7 @@ mod tests {
         let port = pack_server(base_pack(vec![manual.clone(), unmirrored]), HashMap::new(), zip(&[])).await;
         let cancel = CancellationToken::new();
         let logs = std::sync::Mutex::new(Vec::<String>::new());
-        let log = |s: &str| logs.lock().unwrap().push(s.to_string());
+        let log = |s: &str, _: Option<u8>| logs.lock().unwrap().push(s.to_string());
         let res = install(&net(port), &store, "Deneme Paketi", &Job { cancel: &cancel, log: &log }).await;
         assert!(res.is_err());
         assert!(logs.lock().unwrap().iter().any(|l| l.contains("asıl kaynağından deneniyor")), "{:?}", logs.lock().unwrap());

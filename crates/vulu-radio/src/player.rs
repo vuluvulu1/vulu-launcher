@@ -18,10 +18,12 @@ use symphonia::core::meta::MetadataOptions;
 use vulu_net::{Net, Request};
 
 /// Çalınacak kaynak.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Source {
     Url(String),
     File(PathBuf),
+    /// İnmekte olan şarkı: indikçe çalınır.
+    Growing(crate::songs::Growing),
 }
 
 /// Çalar olayları; sayı, `play`'e verilen çalış numarası (eski çalışın olayı yok sayılabilsin).
@@ -375,6 +377,10 @@ fn decode(src: Source, rt: &tokio::runtime::Handle, net: &Net, sink: &Sink, star
         Source::File(p) => {
             let f = std::fs::File::open(p).map_err(|e| format!("Şarkı açılamadı: {e}"))?;
             (MediaSourceStream::new(Box::new(f), Default::default()), hint_for("", &p.to_string_lossy()))
+        }
+        Source::Growing(g) => {
+            let reader = g.clone().reader(rt.clone())?;
+            (MediaSourceStream::new(Box::new(ReadOnlySource::new(reader)), Default::default()), Hint::new())
         }
         Source::Url(u) => {
             let (ct, reader) = open_url(rt, net, u)?;

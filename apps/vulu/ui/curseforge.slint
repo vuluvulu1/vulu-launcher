@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip, Field, Icon, Thumb } from "widgets.slint";
+import { JobStrip, PrimaryButton, GhostButton, Chip, Field, Icon, Thumb } from "widgets.slint";
 
 export struct CfRow {
     name: string,
@@ -55,6 +55,7 @@ export component CfBody inherits VerticalLayout {
     in property <CfView> v;
     in property <bool> job-active;
     in property <string> job-text;
+    in property <int> job-pct: -1;
     in property <string> job-error;
     callback search(string, string);
     callback set-loader(int);
@@ -178,11 +179,7 @@ export component CfBody inherits VerticalLayout {
         PrimaryButton { width: 120px; icon: "download"; text: @tr("Kur"); enabled: root.v.can-install; clicked => { root.install(); } }
     }
 
-    if root.job-active: HorizontalLayout {
-        spacing: 8px; height: 30px;
-        Text { text: root.job-text; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; }
-        GhostButton { text: @tr("İptal"); tint: Theme.danger-soft; clicked => { root.cancel-job(); } }
-    }
+    if root.job-active: JobStrip { text: root.job-text; pct: root.job-pct; cancel => { root.cancel-job(); } }
     if !root.job-active && root.job-error != "": Text { text: root.job-error; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
 }
 
@@ -191,6 +188,7 @@ export component CfVersionsBody inherits VerticalLayout {
     in property <CfVerView> v;
     in property <bool> job-active;
     in property <string> job-text;
+    in property <int> job-pct: -1;
     in property <string> job-error;
     callback choose(int);
     callback cancel-job();
@@ -218,10 +216,6 @@ export component CfVersionsBody inherits VerticalLayout {
             }
         }
     }
-    if root.job-active: HorizontalLayout {
-        spacing: 8px; height: 30px;
-        Text { text: root.job-text; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; }
-        GhostButton { text: @tr("İptal"); tint: Theme.danger-soft; clicked => { root.cancel-job(); } }
-    }
+    if root.job-active: JobStrip { text: root.job-text; pct: root.job-pct; cancel => { root.cancel-job(); } }
     if !root.job-active && root.job-error != "": Text { text: root.job-error; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
 }

@@ -7,8 +7,8 @@ msgstr ""
 msgid "Ayarlar"
 msgstr "Settings"
 
-msgid "Ayarlardaki"
-msgstr "From settings"
+msgid "Genel ayar ({} GB)"
+msgstr "Global setting ({} GB)"
 
 msgid "Bağlanıyor…"
 msgstr "Connecting…"
@@ -18,9 +18,6 @@ msgstr "Wait…"
 
 msgid "Bu bölüm yakında geliyor."
 msgstr "This section is coming soon."
-
-msgid "Bu paketin yeni bir sürümü var. Şimdi güncellemek ister misin?"
-msgstr "A new version of this pack is available. Update now?"
 
 msgid "Değiştir"
 msgstr "Change"
@@ -310,11 +307,11 @@ msgstr "Also get beta versions"
 msgid "Şimdi denetle"
 msgstr "Check now"
 
-msgid "Bu dünyanın yedeği yok."
-msgstr "This world has no backups."
+msgid "Bu dünyanın yedeği yok"
+msgstr "This world has no backups"
 
-msgid "Bu instance'ta henüz dünya yok."
-msgstr "This instance has no worlds yet."
+msgid "Henüz dünya yok"
+msgstr "No worlds yet"
 
 msgid "Evet, geri yükle"
 msgstr "Yes, restore"
@@ -451,8 +448,8 @@ msgstr "Older"
 msgid "Gönder"
 msgstr "Send"
 
-msgid "Henüz arkadaşın yok."
-msgstr "You have no friends yet."
+msgid "Henüz arkadaşın yok"
+msgstr "You have no friends yet"
 
 msgid "Katıl"
 msgstr "Join"
@@ -604,8 +601,8 @@ msgstr "Version"
 msgid "Yedek klasörü"
 msgstr "Backup folder"
 
-msgid "Yeni sürüm var"
-msgstr "New version available"
+msgid "Neler değişti?"
+msgstr "What changed?"
 
 msgid "Açılıyor…"
 msgstr "Unlocking…"
@@ -651,3 +648,72 @@ msgstr "Connects to vuluvulu.com.tr for sign-in, packs and updates."
 
 msgid "Gizlilik politikası"
 msgstr "Privacy policy"
+
+msgid "Kurulum tamamlanamadı"
+msgstr "Installation failed"
+
+msgid "Kurulumu iptal et"
+msgstr "Cancel installation"
+
+msgid "OYUN"
+msgstr "GAME"
+
+msgid "LAUNCHER"
+msgstr "LAUNCHER"
+
+msgid "BAŞKALARI NE GÖRSÜN"
+msgstr "WHAT OTHERS SEE"
+
+msgid "Oyunu tam ekran aç"
+msgstr "Open the game in full screen"
+
+msgid "Kapatınca tepside kal"
+msgstr "Stay in the tray when closed"
+
+msgid "Paket geçişinde efekt"
+msgstr "Effect when switching packs"
+
+msgid "Sürüm {}"
+msgstr "Version {}"
+
+msgid "Toplulukta"
+msgstr "In the community"
+
+msgid "Ne oynadığım"
+msgstr "What I'm playing"
+
+msgid "Discord'da ne oynadığım görünsün"
+msgstr "Show what I'm playing on Discord"
+
+msgid "İşi iptal et"
+msgstr "Cancel this task"
+
+msgid "Bellek"
+msgstr "Memory"
+
+msgid "Oyunda bir dünya oluşturunca burada görünür, yedeğini buradan alırsın."
+msgstr "Worlds you create in the game show up here, and you can back them up here."
+
+msgid "Yedekle'ye basınca dünyanın şu anki hâli saklanır."
+msgstr "Press Back up to save the world as it is now."
+
+msgid "Henüz mod yok"
+msgstr "No mods yet"
+
+msgid "Henüz kaynak paketi yok"
+msgstr "No resource packs yet"
+
+msgid "Henüz shader yok"
+msgstr "No shaders yet"
+
+msgid "Bu bir vulu paketi: içeriği paketle birlikte gelir, buradan değiştirilmez."
+msgstr "This is a vulu pack: its content comes with the pack and can't be changed here."
+
+msgid "CurseForge'dan arayıp kur ya da bilgisayarındaki dosyayı ekle."
+msgstr "Search CurseForge to install, or add a file from your computer."
+
+msgid "Bu pakette mod yükleyici yok, bu yüzden mod çalışmaz."
+msgstr "This pack has no mod loader, so mods won't work."
+
+msgid "Arkadaşlarını sitede ekle, burada görünürler ve yazışabilirsiniz."
+msgstr "Add friends on the website; they show up here and you can chat."

@@ -197,7 +197,7 @@ pub async fn pack_install(ctx: &Ctx, key: &str, update: bool) -> Result<()> {
             c.cancel();
         }
     });
-    let log = |s: &str| eprintln!("{s}");
+    let log = |s: &str, _: Option<u8>| eprintln!("{s}");
     let job = Job { cancel: &cancel, log: &log };
     let store = ctx.store();
     let meta = if update {
@@ -269,7 +269,7 @@ pub async fn launch_instance(ctx: &Ctx, o: LaunchOpts) -> Result<()> {
         events: crate::print_events(),
     };
     let running = vulu_play::launch(&play, &o.folder).await?;
-    let info = running.wait_opts(&vulu_play::RunOpts { smoke: o.smoke, expect: vec![] }).await?;
+    let info = running.wait_opts(&vulu_play::RunOpts { smoke: o.smoke, ..Default::default() }).await?;
     if info.crashed && !o.smoke {
         bail!("oyun hata koduyla kapandı: {:?}", info.code);
     }

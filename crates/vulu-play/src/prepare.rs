@@ -28,6 +28,7 @@ pub async fn prepare(
     let env = Env::current();
     let started = Instant::now();
     let log = |s: String| events(Event::Log(s));
+    let progress = |done, total| events(Event::Progress { done, total });
     // Java önce: Forge/NeoForge kurucusu da onunla çalışır. Bileşen MC sürümünden gelir (yükleyiciler değiştirmez).
     events(Event::Stage(Stage::Java));
     let java = match java {
@@ -37,7 +38,7 @@ pub async fn prepare(
             let component =
                 base.java_version.as_ref().map_or(vulu_launch::java::LEGACY_COMPONENT.to_string(), |j| j.component.clone());
             let t = Instant::now();
-            let j = vulu_launch::java::ensure(net, core, &component, &env, existing).await?;
+            let j = vulu_launch::java::ensure(net, core, &component, &env, existing, progress).await?;
             log(format!("java: {component} → {} ({} ms)", j.display(), t.elapsed().as_millis()));
             j
         }
@@ -45,15 +46,20 @@ pub async fn prepare(
     let version_id = match loader {
         None => mc.to_string(),
         Some(spec) => {
-            events(Event::Stage(Stage::Loader));
             let (name, ver) = spec.split_once(':').map_or((spec, None), |(n, v)| (n, Some(v.to_string())));
             let loader = vulu_launch::loader::Loader::parse(name).with_context(|| format!("bilinmeyen yükleyici: {name}"))?;
             let ver = match ver.filter(|v| !v.is_empty()) {
                 Some(v) => v,
                 None => vulu_launch::loader::latest_stable(net, loader, mc).await?,
             };
+            // Forge/NeoForge kurucusu oyun dosyalarını ister (ilk seferde yüzlerce MB): "yükleyici" adı altında sessizce inmesin
+            if vulu_launch::loader::needs_base(core, loader, mc, &ver) {
+                events(Event::Stage(Stage::Files));
+                install::ensure(net, core, mc, &env, Existing::Size, progress).await.with_context(|| format!("{mc} kurulamadı"))?;
+            }
+            events(Event::Stage(Stage::Loader));
             let t = Instant::now();
-            let id = vulu_launch::loader::install(net, core, loader, mc, &ver, &java, &env, existing)
+            let id = vulu_launch::loader::install(net, core, loader, mc, &ver, &java, &env, existing, &progress)
                 .await
                 .with_context(|| format!("{name} {ver} kurulamadı"))?;
             log(format!("yükleyici: {id} ({} ms)", t.elapsed().as_millis()));
@@ -61,11 +67,7 @@ pub async fn prepare(
         }
     };
     events(Event::Stage(Stage::Files));
-    let prepared = install::ensure(net, core, &version_id, &env, existing, |done, total| {
-        events(Event::Progress { done, total });
-    })
-    .await
-    .with_context(|| format!("{version_id} kurulamadı"))?;
+    let prepared = install::ensure(net, core, &version_id, &env, existing, progress).await.with_context(|| format!("{version_id} kurulamadı"))?;
     log(format!("hazır: {} ({} ms)", prepared.version.id, started.elapsed().as_millis()));
     Ok(Ready { prepared, java })
 }

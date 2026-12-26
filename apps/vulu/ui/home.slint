@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Icon, IconButton, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot } from "widgets.slint";
+import { Icon, IconButton, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot, Bar } from "widgets.slint";
 
 export struct InstanceRow {
     name: string,
@@ -35,7 +35,6 @@ component PackCard inherits Rectangle {
     in property <InstanceRow> item;
     in property <bool> current;
     callback clicked();
-    callback hovered();
     height: 52px;
     border-radius: Theme.radius;
     background: root.current ? #ffffff1f : touch.has-hover ? #ffffff0f : transparent;
@@ -59,7 +58,6 @@ component PackCard inherits Rectangle {
     touch := TouchArea {
         clicked => { root.clicked(); }
         mouse-cursor: pointer;
-        changed has-hover => { if self.has-hover { root.hovered(); } }
     }
 }
 
@@ -68,7 +66,6 @@ component PackCard inherits Rectangle {
 export component PlayButton inherits Rectangle {
     in property <int> kind;
     in property <string> text;
-    in property <float> progress: -1;
     callback clicked();
     property <bool> active: root.kind == 0 || root.kind == 3;
     property <bool> hot: root.active && touch.has-hover;
@@ -86,15 +83,7 @@ export component PlayButton inherits Rectangle {
     accessible-description: root.kind == 0 ? "" : label.text;
     accessible-enabled: root.active;
     accessible-action-default => { if (root.active) { root.clicked(); } }
-    // iş sürerken ilerleme çizgisi (oranı belirsizse kayan parça)
-    if root.kind == 1: Rectangle {
-        property <float> t: Math.mod(animation-tick() / 1600ms, 1);
-        y: parent.height - 3px; height: 3px;
-        x: root.progress >= 0 ? 0px : (parent.width + self.width) * self.t - self.width;
-        width: root.progress >= 0 ? parent.width * root.progress : parent.width * 0.35;
-        background: Theme.accent;
-        animate width { duration: 200ms; }
-    }
+
     HorizontalLayout {
         alignment: center; spacing: 10px;
         if root.kind == 0: Icon { name: "play"; tint: Theme.accent-ink; size: 16px; y: (parent.height - self.height) / 2; }
@@ -110,6 +99,39 @@ export component PlayButton inherits Rectangle {
         }
     }
     touch := TouchArea { enabled: root.active; clicked => { root.clicked(); } mouse-cursor: root.active ? pointer : default; }
+}
+
+/// Sol sütunun altındaki süren iş: hangi paket, ne yapılıyor, yüzdesi ve iptali.
+component SideJob inherits Rectangle {
+    in property <bool> active;
+    in property <bool> clickable: true;
+    in property <string> title;
+    in property <string> text;
+    in property <int> pct: -1;
+    in property <string> close-label;
+    callback clicked();
+    callback close();
+    height: 70px; border-radius: Theme.radius; background: #ffffff12;
+    accessible-role: button; accessible-label: root.title; accessible-description: root.text;
+    accessible-action-default => { if (root.clickable) { root.clicked(); } }
+    TouchArea { enabled: root.clickable; clicked => { root.clicked(); } mouse-cursor: root.clickable ? pointer : default; }
+    VerticalLayout {
+        padding: 9px; padding-right: 8px; spacing: 5px;
+        HorizontalLayout {
+            height: 18px; spacing: 6px;
+            Text {
+                text: root.title; color: root.active ? Theme.ink-bright : Theme.danger-soft; font-size: 12px; font-weight: 600;
+                vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0;
+            }
+            if root.active && root.pct >= 0: Text { text: "%" + root.pct; color: Theme.ink; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+            IconButton { width: 18px; height: 18px; icon: "close"; tint: Theme.dim; label: root.close-label; clicked => { root.close(); } }
+        }
+        Text {
+            text: root.text; vertical-stretch: 1; color: Theme.ink-soft; font-size: 11px;
+            overflow: elide; wrap: root.active ? no-wrap : word-wrap;
+        }
+        if root.active: Bar { pct: root.pct; }
+    }
 }
 
 /// Resmin üstündeki ikincil düğme: yarı saydam koyu zemin.
@@ -143,10 +165,25 @@ export component HomeScreen inherits Rectangle {
     in property <string> play-text;
     in property <string> play-status;
     in property <float> play-progress: -1;
+    /// süren paket kurulumu: sol sütunun altında her zaman görünür
+    in property <bool> install-active;
+    in property <string> install-title;
+    in property <string> install-text;
+    in property <int> install-pct: -1;
+    in property <string> install-error;
+    callback cancel-install();
+    callback dismiss-install-error();
+    property <length> install-h: root.install-active || root.install-error != "" ? 78px : 0px;
+    /// kurulu bir paketteki iş (mod, yedek, doğrulama): kurulum şeridinin altında
+    in property <bool> job-active;
+    in property <string> job-title;
+    in property <string> job-text;
+    in property <int> job-pct: -1;
+    callback cancel-job();
+    property <length> job-h: root.job-active ? 78px : 0px;
     callback play();
+    callback cancel-play();
     callback select(int);
-    /// fare bir paket kartının üstüne geldi (vulu paketinde ekran kartı önceden hazırlanır)
-    callback pack-hover(int);
     callback open-modal(int);
     in property <string> radio-now;
     in property <int> dm-unread;
@@ -190,14 +227,13 @@ export component HomeScreen inherits Rectangle {
         Text { x: 18px; y: 12px; height: 30px; text: "vulu"; font-family: Theme.serif; font-size: 21px; font-weight: 600; color: Theme.ink-bright; vertical-alignment: center; }
         Heading { x: 18px; y: 50px; height: 14px; text: @tr("PAKETLER"); }
         Flickable {
-            x: 10px; y: 72px; width: parent.width - 20px; height: parent.height - self.y - 58px;
+            x: 10px; y: 72px; width: parent.width - 20px; height: parent.height - self.y - 58px - root.install-h - root.job-h;
             content-height: list.preferred-height;
             list := VerticalLayout {
                 spacing: 2px;
                 for r[i] in root.instances: PackCard {
                     item: r; current: i == root.selected;
                     clicked => { root.select(i); }
-                    hovered => { root.pack-hover(i); }
                 }
                 add := Rectangle {
                     height: 36px; border-radius: Theme.radius;
@@ -213,6 +249,21 @@ export component HomeScreen inherits Rectangle {
                     at := TouchArea { clicked => { root.open-modal(1); } mouse-cursor: pointer; }
                 }
             }
+        }
+        if root.install-h > 0: SideJob {
+            x: 10px; y: parent.height - 52px - root.install-h - root.job-h; width: parent.width - 20px;
+            active: root.install-active; pct: root.install-pct;
+            title: root.install-active ? root.install-title : @tr("Kurulum tamamlanamadı");
+            text: root.install-active ? root.install-text : root.install-error;
+            close-label: root.install-active ? @tr("Kurulumu iptal et") : @tr("Kapat");
+            clicked => { root.open-modal(1); }
+            close => { if (root.install-active) { root.cancel-install(); } else { root.dismiss-install-error(); } }
+        }
+        if root.job-active: SideJob {
+            x: 10px; y: parent.height - 52px - root.job-h; width: parent.width - 20px;
+            active: true; pct: root.job-pct; title: root.job-title; text: root.job-text != "" ? root.job-text : @tr("Hazırlanıyor");
+            clickable: false; close-label: @tr("İşi iptal et");
+            close => { root.cancel-job(); }
         }
         // hesap ve ayarlar
         Rectangle {
@@ -285,16 +336,26 @@ export component HomeScreen inherits Rectangle {
                 HorizontalLayout {
                     alignment: start; spacing: 10px; height: 54px;
                     PlayButton {
-                        kind: root.play-kind; text: root.play-text; progress: root.play-progress;
+                        kind: root.play-kind; text: root.play-text;
                         clicked => { root.play(); }
                     }
                     GlassButton { icon: "gear"; text: @tr("Paket ayarları"); clicked => { root.open-modal(11); } }
+                    // yalnız oyun penceresi açılana kadar
+                    if root.play-kind == 1: GlassButton { icon: "close"; text: @tr("Durdur"); clicked => { root.cancel-play(); } }
                 }
                 // sabit yükseklik: ileti gelip gidince düğme oynamasın
-                Text {
+                Rectangle {
                     height: 42px;
-                    text: root.play-status; color: root.play-kind == 3 ? #ff9a84 : #d8d8da; font-size: 12.5px;
-                    vertical-alignment: center; wrap: word-wrap; overflow: elide;
+                    Text {
+                        x: 0; y: 0; width: parent.width; height: root.play-kind == 1 ? 32px : parent.height;
+                        text: root.play-status; color: root.play-kind == 3 ? #ff9a84 : #d8d8da; font-size: 12.5px;
+                        vertical-alignment: center; wrap: word-wrap; overflow: elide;
+                    }
+                    // hazırlık çubuğu: Oyna düğmesinin genişliğinde (oranı belirsizse kayan parça)
+                    if root.play-kind == 1: Bar {
+                        x: 0; y: 34px; width: 230px;
+                        pct: root.play-progress >= 0 ? round(root.play-progress * 100) : -1;
+                    }
                 }
             }
         }

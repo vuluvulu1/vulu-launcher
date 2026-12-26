@@ -144,6 +144,12 @@ fn quit_if_restart_due() {
     }
 }
 
+/// Ana pencere (yeniden) göründü.
+fn window_shown(ui: &MainWindow) {
+    chrome::round_corners(ui.window());
+    HOME.with(|h| ui::sync_fx(ui, &h.borrow()));
+}
+
 /// Ana pencere göründükten sonra sağlık işaretine kadar beklenecek süre (en çok 20 sn).
 const HEALTH_AFTER_SHOW: Duration = Duration::from_secs(10);
 
@@ -188,7 +194,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             discord::send(discord::DMsg::Hidden(false));
             let _ = w.upgrade_in_event_loop(move |ui| {
                 let _ = ui.show();
-                chrome::round_corners(ui.window());
+                window_shown(&ui);
                 ui.window().request_redraw();
                 // kısayoldan gelen iş: çalışan kopyada yapılır
                 ACTION_SINK.with(|s| {
@@ -495,21 +501,29 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         });
     }
     {
-        ui.on_pack_hover(move |i| {
-            let (shared, setting_on) = HOME.with(|h| {
-                let h = h.borrow();
-                (h.instances.get(i.max(0) as usize).is_some_and(|c| c.shared_pack), h.settings.pack_fx)
-            });
-            fx::trigger::on_hover(shared, setting_on);
-        });
-    }
-    {
         let act = act.clone();
         ui.on_install(move |id| act(&|h| h.on_install(&id)));
     }
     {
         let act = act.clone();
         ui.on_cancel_job(move || act(&|h| h.on_cancel_job()));
+    }
+    {
+        let act = act.clone();
+        ui.on_cancel_install(move || act(&|h| h.on_cancel_install()));
+    }
+    {
+        let act = act.clone();
+        ui.on_cancel_play(move || act(&|h| h.on_cancel_play()));
+    }
+    {
+        let act = act.clone();
+        ui.on_dismiss_install_error(move || {
+            act(&|h| {
+                h.on_dismiss_install_error();
+                None
+            })
+        });
     }
     {
         let act = act.clone();
@@ -1036,7 +1050,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                             discord::send(discord::DMsg::Hidden(false));
                             let _ = w.upgrade_in_event_loop(|ui| {
                                 let _ = ui.show();
-                                chrome::round_corners(ui.window());
+                                window_shown(&ui);
                             });
                         });
                         let on_quit: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(|| {
@@ -1052,6 +1066,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 let _ = slint::quit_event_loop();
             } else {
                 tracing::info!("pencere tepsiye gizlendi");
+                fx::trigger::keep_ready(false);
                 // tepside Discord'da görünmesin (oyun açıksa "oynuyor" kalır)
                 discord::send(discord::DMsg::Hidden(true));
             }
@@ -1080,7 +1095,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 if let Some(ui) = uw.upgrade() {
                     ui.set_entered(false);
                     let _ = ui.show();
-                    chrome::round_corners(ui.window());
+                    window_shown(&ui);
                     // pencere göründü: birkaç sn ayakta kalırsa yeni sürüm sağlıklı sayılır
                     if health.is_some() {
                         HEALTH_PENDING.with(|p| p.set(true));
@@ -1107,7 +1122,9 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         });
     }
     // pencere gizlenince (tepsi) döngü sürer; çıkış yalnız quit_event_loop ile
-    slint::run_event_loop_until_quit()?;
+    let looped = slint::run_event_loop_until_quit();
+    fx::trigger::shutdown();
+    looped?;
     // 10 sn dolmadan temiz çıkış: pencere göründüyse yeni sürüm sağlıklıdır (yoksa çalışan sürüm geri alınırdı)
     let restart_set = RESTART.with(|r| r.borrow().is_some());
     if let (true, Some(exe)) = (

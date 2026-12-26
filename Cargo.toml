@@ -60,3 +60,14 @@ panic = "abort"
 [profile.release-small]
 inherits = "release"
 opt-level = "s"
+
+# Elle deneme: yayın hızında ama çabuk derlenir (`cargo build --profile deneme`)
+[profile.deneme]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
+strip = false
+# VULU_DEV_* denemeleri bu yapıda da çalışsın
+[profile.deneme.package.vulu]
+debug-assertions = true

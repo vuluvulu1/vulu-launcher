@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip, Link, Field, Icon, RowCard, Caption, Thumb, IconButton } from "widgets.slint";
+import { Empty, PrimaryButton, GhostButton, Chip, Link, Field, Icon, RowCard, Caption, Thumb, IconButton } from "widgets.slint";
 
 export struct PersonRow {
     name: string,
@@ -255,7 +255,10 @@ export component CommunityBody inherits VerticalLayout {
     if !root.dm.open && root.v.msg != "": Text { text: root.v.msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
     if !root.dm.open && root.v.loading: Text { text: @tr("Yükleniyor…"); color: Theme.muted; font-size: 13px; }
     if !root.dm.open && root.v.tab == 0: PersonList { vertical-stretch: 1; rows: root.v.people; empty: root.v.loading ? "" : @tr("Şu an kimse çevrimiçi değil."); open(n) => { root.dm-open(n); } }
-    if !root.dm.open && root.v.tab == 1: PersonList { vertical-stretch: 1; rows: root.v.friends; empty: root.v.loading ? "" : @tr("Henüz arkadaşın yok."); open(n) => { root.dm-open(n); } }
+    if !root.dm.open && root.v.tab == 1 && !root.v.loading && root.v.msg == "" && root.v.friends.length == 0: Empty {
+        icon: "people"; title: @tr("Henüz arkadaşın yok"); text: @tr("Arkadaşlarını sitede ekle, burada görünürler ve yazışabilirsiniz.");
+    }
+    if !root.dm.open && root.v.tab == 1 && root.v.friends.length > 0: PersonList { vertical-stretch: 1; rows: root.v.friends; open(n) => { root.dm-open(n); } }
     if !root.dm.open && root.v.tab == 1 && root.v.incoming != "": Text { text: root.v.incoming; color: Theme.muted; font-size: 12px; }
 }
 

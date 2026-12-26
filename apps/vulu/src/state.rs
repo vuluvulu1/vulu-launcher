@@ -24,6 +24,8 @@ pub struct InstanceView {
     /// "142 mod · 3 dünya · son oyun dün" (boş olabilir)
     pub facts: String,
     pub update_available: bool,
+    /// Güncelleme neyi değiştirecek (güncelleme yoksa boş).
+    pub changes: vulu_core::packs::PackChanges,
     /// Elle indirilip yerine konması gereken dosyalar.
     pub pending_manual: Vec<ManualRow>,
     /// 0 = ayarlardaki.
@@ -307,6 +309,7 @@ impl InstanceView {
             meta_line: parts.join(" · "),
             facts: String::new(),
             update_available: pack.is_some_and(|p| update_available(meta, p)),
+            changes: pack.filter(|p| update_available(meta, p)).map(|p| vulu_core::packs::changes(meta, p)).unwrap_or_default(),
             pending_manual: meta
                 .pending_manual
                 .iter()
@@ -329,8 +332,19 @@ pub fn mod_count(dir: &std::path::Path) -> usize {
         .map_or(0, |rd| rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("jar"))).count())
 }
 
-/// Paketin diskteki özeti: mod ve dünya sayısı, son oynanma (oyun günlüğünün tarihi).
-pub fn facts(dir: &std::path::Path, now: std::time::SystemTime) -> String {
+/// Oynama süresi: "35 dk", "3 sa 20 dk", on saatten sonra yalnız saat. Bir dakikadan azı gösterilmez.
+fn play_time(secs: u64) -> Option<String> {
+    let (h, m) = (secs / 3600, secs / 60 % 60);
+    Some(match (h, m) {
+        (0, 0) => return None,
+        (0, m) => t(Msg::FactTimeMin).replace("{}", &m.to_string()),
+        (1..10, 1..) => t(Msg::FactTimeHourMin).replace("{h}", &h.to_string()).replace("{m}", &m.to_string()),
+        _ => t(Msg::FactTimeHour).replace("{}", &h.to_string()),
+    })
+}
+
+/// Paketin özeti: mod ve dünya sayısı, toplam oynama süresi (`played` saniye), son oynanma (oyun günlüğünün tarihi).
+pub fn facts(dir: &std::path::Path, now: std::time::SystemTime, played: u64) -> String {
     let mods = mod_count(dir);
     let worlds = std::fs::read_dir(dir.join("saves")).map_or(0, |rd| rd.flatten().filter(|e| e.path().join("level.dat").is_file()).count());
     let mut out = Vec::new();
@@ -340,6 +354,7 @@ pub fn facts(dir: &std::path::Path, now: std::time::SystemTime) -> String {
     if worlds > 0 {
         out.push(t(Msg::FactWorlds).replace("{}", &worlds.to_string()));
     }
+    out.extend(play_time(played));
     if let Some(days) = std::fs::metadata(dir.join("logs/latest.log"))
         .and_then(|m| m.modified())
         .ok()
@@ -377,6 +392,16 @@ pub enum PlayButton {
     Error(String),
     /// Ağ yok ve bu hesabın sahiplik kaydı yok.
     OfflineBlocked,
+}
+
+/// Süren açılış: ne zamandır, genelde ne kadar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Boot {
+    pub folder: String,
+    pub usual: Option<u32>,
+    pub since: std::time::Instant,
+    /// Pencere açıldı: süresi (kaydedilmeyi bekler).
+    pub done: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -525,17 +550,21 @@ pub struct Profile {
 }
 
 /// Süren kurulum/güncelleme işi.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Job {
     pub pack: String,
+    /// Kurulan paketin adı (kurulum işinde).
+    pub title: String,
     pub text: String,
+    /// Aşamanın yüzdesi (bilinmiyorsa yok).
+    pub pct: Option<u8>,
     /// Dünya yedekleme / geri yükleme işi (kurulum değil).
     pub backup: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobUpdate {
-    Progress { text: String },
+    Progress { text: String, pct: Option<u8> },
     Done { folder: String },
     Cancelled,
     Failed(String),
@@ -587,9 +616,15 @@ pub enum Update {
     LoggedIn { user: String, online: bool, can_offline: bool },
     Instances(Vec<InstanceView>),
     Packs(Vec<PackRow>),
+    PacksFailed(String),
+    /// Oyun süreci başlıyor; `usual`: bu instance'ın genelde kaç saniyede açıldığı.
+    Boot { folder: String, usual: Option<u32> },
     Play(Event),
     PlayFailed(String),
+    /// Kurulu bir instance üzerindeki iş (içerik, yedek, doğrulama, sürüm değiştirme).
     Job(JobUpdate),
+    /// Yeni paket kurulumu; başka instance'taki işlerle aynı anda yürür.
+    Install(JobUpdate),
     Announcement(Option<Announce>),
     Profile(Profile),
     /// Hesap katmanındaki işin sonucu (şifre, skin).
@@ -687,12 +722,19 @@ pub struct Home {
     pub console_open: bool,
     pub job: Option<Job>,
     pub job_error: Option<String>,
+    /// Yeni paket kurulumu (`job` ile aynı anda sürebilir).
+    pub install: Option<Job>,
+    pub install_error: Option<String>,
     pub login_error: Option<String>,
     /// Kurulum bitti kutlaması (arayüz bir kez oynatıp sıfırlar).
     pub celebrate: bool,
+    /// Oyun süreci başlıyor (pencere daha açılmadı).
+    pub boot: Option<Boot>,
     /// ui-state.json'daki seçim (ilk liste gelene kadar).
     pub saved: Option<String>,
     pub packs: Vec<PackRow>,
+    /// Paket listesi alınamadı (kurulum hatasından ayrı).
+    pub packs_error: String,
     pub settings: SettingsForm,
     pub announcement: Option<Announce>,
     /// ui-state.json'daki son görülen duyuru.
@@ -771,10 +813,14 @@ impl Default for Home {
             console_open: false,
             job: None,
             job_error: None,
+            install: None,
+            install_error: None,
             login_error: None,
             celebrate: false,
+            boot: None,
             saved: None,
             packs: vec![],
+            packs_error: String::new(),
             settings: SettingsForm::default(),
             announcement: None,
             seen_announcement: None,
@@ -840,7 +886,7 @@ impl Home {
 
     /// Oyun açık ya da paket işi sürüyor: launcher yeniden başlatılamaz / güncelleme başlamaz.
     pub fn busy_for_update(&self) -> bool {
-        self.game_active() || self.job.is_some()
+        self.game_active() || self.job.is_some() || self.install.is_some()
     }
 
     /// Dünya yedekleme/geri yükleme işi sürüyor: oyun başlayıp dünyaya yazmasın.
@@ -947,12 +993,36 @@ impl Home {
     }
 
     pub fn on_install(&mut self, pack: &str) -> Option<Cmd> {
-        if self.job.is_some() || self.update_applying() {
+        if !self.can_install() {
             return None;
         }
-        self.job = Some(Job { pack: pack.into(), text: String::new(), backup: false });
-        self.job_error = None;
+        let title = self.packs.iter().find(|p| p.id == pack).map(|p| p.name.clone()).unwrap_or_default();
+        self.start_install(pack.into(), title);
         Some(Cmd::InstallPack(pack.into()))
+    }
+
+    /// Yeni paket kurulumu başlayabilir mi (aynı anda tek kurulum).
+    fn can_install(&self) -> bool {
+        self.install.is_none() && !self.update_applying()
+    }
+
+    fn start_install(&mut self, pack: String, title: String) {
+        self.install = Some(Job { pack, title, ..Default::default() });
+        self.install_error = None;
+    }
+
+    pub fn on_cancel_install(&mut self) -> Option<Cmd> {
+        self.install.as_ref().map(|_| Cmd::CancelInstall)
+    }
+
+    /// Açılışı durdur: yalnız pencere açılana kadar (açık oyun kapatılmaz, dünya bozulmasın).
+    pub fn on_cancel_play(&self) -> Option<Cmd> {
+        matches!(self.play, PlayButton::Busy { .. }).then_some(Cmd::CancelPlay)
+    }
+
+    /// Ana ekrandaki kurulum hatasını kapatır.
+    pub fn on_dismiss_install_error(&mut self) {
+        self.install_error = None;
     }
 
     /// Seçili instance'ı siler (onay katmanda alınır). Oyun açıkken olmaz.
@@ -1011,9 +1081,16 @@ impl Home {
     }
 
     fn start_backup_job(&mut self, text: String) {
-        self.job = Some(Job { pack: String::new(), text, backup: true });
+        let folder = self.current().map(|c| c.folder.clone()).unwrap_or_default();
+        self.job = Some(Job { text, backup: true, ..self.job_for(String::new(), &folder) });
         self.backup_msg = None;
         self.backup_confirm = None;
+    }
+
+    /// Kurulu bir paketteki iş; başlığı paketin adı (sol sütunda görünür).
+    fn job_for(&self, pack: String, folder: &str) -> Job {
+        let title = self.instances.iter().find(|i| i.folder == folder).map(|i| i.name.clone()).unwrap_or_default();
+        Job { pack, title, ..Default::default() }
     }
 
     /// "Yedekle": seçili instance'taki dünyayı elle yedekler.
@@ -1347,14 +1424,10 @@ impl Home {
         }
     }
 
-    /// Yeni modpack kurulumu/içe aktarma başlayabilir mi (tek iş).
-    fn cf_job_free(&self) -> bool {
-        self.job.is_none() && !self.update_applying()
-    }
 
     /// Seçili sürüm kurulabilir mi (indirme adresi var mı).
     pub fn cf_can_install(&self) -> bool {
-        self.cf_job_free() && self.cf.detail.as_ref().and_then(|d| d.files.get(d.sel)).is_some_and(|f| !f.manual_only)
+        self.can_install() && self.cf.detail.as_ref().and_then(|d| d.files.get(d.sel)).is_some_and(|f| !f.manual_only)
     }
 
     pub fn on_cf_install(&mut self) -> Option<Cmd> {
@@ -1362,24 +1435,22 @@ impl Home {
             return None;
         }
         let d = self.cf.detail.as_ref()?;
-        let (id, file) = (d.id, d.files.get(d.sel)?.id);
-        self.job = Some(Job { pack: format!("cf:{id}"), text: String::new(), backup: false });
-        self.job_error = None;
+        let (id, file, title) = (d.id, d.files.get(d.sel)?.id, d.name.clone());
+        self.start_install(format!("cf:{id}"), title);
         Some(Cmd::CfInstall { id, file: Some(file) })
     }
 
     pub fn on_cf_import_zip(&mut self) -> Option<Cmd> {
-        if !self.cf_job_free() {
+        if !self.can_install() {
             return None;
         }
-        self.job = Some(Job { pack: "cf:zip".into(), text: String::new(), backup: false });
-        self.job_error = None;
+        self.start_install("cf:zip".into(), "Modpack".into());
         Some(Cmd::CfImportZip)
     }
 
     /// Sürüm değiştirilebilir mi: başka iş ve oyun yokken, CurseForge instance'ında.
     pub fn cf_can_switch(&self) -> bool {
-        self.cf_job_free() && !self.game_active() && self.current().is_some_and(|c| c.cf_modpack)
+        self.job.is_none() && !self.update_applying() && !self.game_active() && self.current().is_some_and(|c| c.cf_modpack)
     }
 
     pub fn on_cf_switch(&mut self, i: usize) -> Option<Cmd> {
@@ -1388,7 +1459,7 @@ impl Home {
         }
         let file = self.cf.versions.get(i).filter(|f| !f.manual_only)?.id;
         let folder = self.current()?.folder.clone();
-        self.job = Some(Job { pack: format!("cf-switch:{folder}"), text: String::new(), backup: false });
+        self.job = Some(self.job_for(format!("cf-switch:{folder}"), &folder));
         self.job_error = None;
         Some(Cmd::CfSwitch { folder, file })
     }
@@ -1474,6 +1545,9 @@ impl Home {
 
     /// `apply`'ın doğurduğu sıradaki komut (bekleyen güncelleme ya da yükleyici sürümleri).
     pub fn take_followup(&mut self) -> Option<Cmd> {
+        if let Some(Boot { folder, done: Some(secs), .. }) = self.boot.take_if(|b| b.done.is_some()) {
+            return Some(Cmd::SaveBoot { folder, secs });
+        }
         self.create.followup.take().or_else(|| self.radio.followup.take()).or_else(|| self.take_deferred_update())
     }
 
@@ -1559,7 +1633,7 @@ impl Home {
         if !self.content_can_change() {
             return None;
         }
-        self.job = Some(Job { pack: "content:add".into(), text: String::new(), backup: false });
+        self.job = Some(self.job_for("content:add".into(), &self.content.folder));
         self.job_error = None;
         self.content.msg = None;
         Some(Cmd::AddLocalContent { folder: self.content.folder.clone(), kind: self.content_kind() })
@@ -1635,7 +1709,7 @@ impl Home {
         }
         let id = self.content.cf.rows.get(i)?.id;
         let folder = self.content.folder.clone();
-        self.job = Some(Job { pack: format!("content:{folder}"), text: String::new(), backup: false });
+        self.job = Some(self.job_for(format!("content:{folder}"), &folder));
         self.job_error = None;
         self.content.msg = None;
         Some(Cmd::CfInstallContent { folder, id, file: None })
@@ -1680,7 +1754,7 @@ impl Home {
 
     fn start_update_job(&mut self, items: Vec<(u32, u32)>) -> Option<Cmd> {
         let folder = self.content.folder.clone();
-        self.job = Some(Job { pack: format!("content:{folder}"), text: String::new(), backup: false });
+        self.job = Some(self.job_for(format!("content:{folder}"), &folder));
         self.job_error = None;
         self.content.msg = None;
         Some(Cmd::UpdateMods { folder, items })
@@ -1704,7 +1778,7 @@ impl Home {
             return None;
         }
         let folder = self.current()?.folder.clone();
-        self.job = Some(Job { pack: format!("verify:{folder}"), text: String::new(), backup: false });
+        self.job = Some(self.job_for(format!("verify:{folder}"), &folder));
         self.job_error = None;
         self.verify_msg = None;
         Some(Cmd::VerifyInstance(folder))
@@ -1808,7 +1882,12 @@ impl Home {
                     self.play = self.idle_button();
                 }
             }
-            Update::Packs(p) => self.packs = p,
+            Update::Packs(p) => {
+                self.packs = p;
+                self.packs_error.clear();
+            }
+            Update::PacksFailed(e) => self.packs_error = e,
+            Update::Boot { folder, usual } => self.boot = Some(Boot { folder, usual, since: std::time::Instant::now(), done: None }),
             Update::Announcement(a) => self.announcement = a,
             Update::Profile(p) => {
                 self.profile = Some(p);
@@ -2022,31 +2101,40 @@ impl Home {
             }
             Update::Play(e) => self.on_event(e),
             Update::PlayFailed(msg) => self.play = PlayButton::Error(msg),
-            Update::Job(j) => match j {
-                JobUpdate::Progress { text } => {
-                    if let Some(job) = &mut self.job {
-                        job.text = text;
-                    }
+            Update::Job(j) => self.apply_job(false, j),
+            Update::Install(j) => self.apply_job(true, j),
+        }
+    }
+
+    fn apply_job(&mut self, install: bool, j: JobUpdate) {
+        let (job, error) = if install { (&mut self.install, &mut self.install_error) } else { (&mut self.job, &mut self.job_error) };
+        match j {
+            JobUpdate::Progress { text, pct } => {
+                if let Some(job) = job {
+                    (job.text, job.pct) = (text, pct);
                 }
-                JobUpdate::Done { folder } => {
-                    let curseforge = self.job.as_ref().is_some_and(|j| j.pack.starts_with("cf"));
-                    self.job = None;
-                    if let Some(i) = self.instances.iter().position(|v| v.folder == folder) {
-                        self.selected = i;
-                    }
-                    self.celebrate = true;
-                    // CurseForge'un indirmeye izin vermediği dosyalar varsa liste hemen açılır
-                    if curseforge && self.current().is_some_and(|c| !c.pending_manual.is_empty()) {
-                        self.modal = Modal::Manual;
-                    }
+            }
+            JobUpdate::Done { folder } => {
+                let curseforge = job.take().is_some_and(|j| j.pack.starts_with("cf"));
+                self.celebrate = true;
+                // kurulum sürerken açılan başka katman (ör. başka paketin içeriği) yarıda bırakılmaz
+                if install && !matches!(self.modal, Modal::None | Modal::AddPack) {
+                    return;
                 }
-                JobUpdate::Cancelled | JobUpdate::Finished => self.job = None,
-                JobUpdate::Refused(msg) => self.job_error = Some(msg),
-                JobUpdate::Failed(msg) => {
-                    self.job = None;
-                    self.job_error = Some(msg);
+                if let Some(i) = self.instances.iter().position(|v| v.folder == folder) {
+                    self.selected = i;
                 }
-            },
+                // CurseForge'un indirmeye izin vermediği dosyalar varsa liste hemen açılır
+                if curseforge && self.current().is_some_and(|c| !c.pending_manual.is_empty()) {
+                    self.modal = Modal::Manual;
+                }
+            }
+            JobUpdate::Cancelled | JobUpdate::Finished => *job = None,
+            JobUpdate::Refused(msg) => *error = Some(msg),
+            JobUpdate::Failed(msg) => {
+                *job = None;
+                *error = Some(msg);
+            }
         }
     }
 
@@ -2055,8 +2143,9 @@ impl Home {
             Event::Stage(stage) => self.play = PlayButton::Busy { stage, pct: None },
             Event::Progress { done, total } => {
                 if let PlayButton::Busy { stage, .. } = self.play {
-                    let pct = (done.saturating_mul(100) / total.max(1)).min(100) as u8;
-                    self.play = PlayButton::Busy { stage, pct: Some(pct) };
+                    // toplam 0: iş sürüyor ama oranı bilinmiyor
+                    let pct = done.saturating_mul(100).checked_div(total).map(|p| p.min(100) as u8);
+                    self.play = PlayButton::Busy { stage, pct };
                 }
             }
             Event::Log(l) | Event::GameLine(l) => {
@@ -2064,7 +2153,12 @@ impl Home {
                     self.console.push(l);
                 }
             }
-            Event::Started => self.play = PlayButton::InGame,
+            Event::Started => {
+                self.play = PlayButton::InGame;
+                if let Some(b) = &mut self.boot {
+                    b.done = Some(b.since.elapsed().as_secs() as u32);
+                }
+            }
             Event::Crash(c) => {
                 self.care = CareState {
                     mode: CareMode::Crash,
@@ -2108,14 +2202,17 @@ mod tests {
         crate::messages::set_lang(crate::messages::Lang::Tr);
         let d = tempfile::tempdir().unwrap();
         let now = std::time::SystemTime::now();
-        assert_eq!(facts(d.path(), now), "", "boş pakette satır yok");
+        assert_eq!(facts(d.path(), now, 59), "", "boş pakette satır yok");
         for f in ["mods/a.jar", "mods/b.JAR", "mods/c.jar.disabled", "saves/W/level.dat", "saves/bos/x", "logs/latest.log"] {
             let p = d.path().join(f);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, b"x").unwrap();
         }
-        assert_eq!(facts(d.path(), now + std::time::Duration::from_secs(60)), "2 mod  ·  1 dünya  ·  bugün oynandı");
-        assert!(facts(d.path(), now + std::time::Duration::from_secs(5 * 86_400 + 60)).ends_with("5 gün önce oynandı"));
+        assert_eq!(facts(d.path(), now + std::time::Duration::from_secs(60), 0), "2 mod  ·  1 dünya  ·  bugün oynandı");
+        assert!(facts(d.path(), now + std::time::Duration::from_secs(5 * 86_400 + 60), 0).ends_with("5 gün önce oynandı"));
+        assert_eq!(facts(d.path(), now + std::time::Duration::from_secs(60), 12_000), "2 mod  ·  1 dünya  ·  3 sa 20 dk oynadın  ·  bugün oynandı");
+        let times: Vec<_> = [60, 3599, 3600, 7259, 35_999, 36_000, 360_000].map(|s| play_time(s).unwrap()).into();
+        assert_eq!(times, ["1 dk oynadın", "59 dk oynadın", "1 saat oynadın", "2 saat oynadın", "9 sa 59 dk oynadın", "10 saat oynadın", "100 saat oynadın"]);
     }
 
     fn inst(folder: &str) -> InstanceView {
@@ -2147,11 +2244,18 @@ mod tests {
     fn progress_and_stage_shape_the_busy_button() {
         let mut h = home(&["a"]);
         h.on_play();
+        assert!(matches!(h.on_cancel_play(), Some(Cmd::CancelPlay)), "hazırlanırken durdurulabilir");
         h.apply(Update::Play(Event::Stage(Stage::Files)));
         h.apply(Update::Play(Event::Progress { done: 42, total: 100 }));
         assert_eq!(h.play, PlayButton::Busy { stage: Stage::Files, pct: Some(42) });
         h.apply(Update::Play(Event::Stage(Stage::Starting)));
         assert_eq!(h.play, PlayButton::Busy { stage: Stage::Starting, pct: None });
+        h.apply(Update::Boot { folder: "a".into(), usual: Some(40) });
+        assert!(h.take_followup().is_none(), "pencere açılmadan kaydedilmez");
+        h.apply(Update::Play(Event::Started));
+        assert!(h.on_cancel_play().is_none(), "açık oyun buradan kapatılmaz");
+        assert!(matches!(h.take_followup(), Some(Cmd::SaveBoot { ref folder, .. }) if folder == "a"));
+        assert!(h.take_followup().is_none() && h.boot.is_none());
     }
 
     #[test]
@@ -2159,11 +2263,27 @@ mod tests {
         let mut h = home(&[]);
         assert!(matches!(h.on_install("p1"), Some(Cmd::InstallPack(ref id)) if id == "p1"));
         assert!(h.on_install("p2").is_none(), "aynı anda tek kurulum");
-        h.apply(Update::Job(JobUpdate::Progress { text: "indiriliyor".into() }));
-        assert!(matches!(h.on_cancel_job(), Some(Cmd::CancelJob)));
-        h.apply(Update::Job(JobUpdate::Cancelled));
-        assert_eq!(h.job, None);
+        h.apply(Update::Install(JobUpdate::Progress { text: "indiriliyor".into(), pct: Some(40) }));
+        assert_eq!(h.install.as_ref().map(|j| (j.text.as_str(), j.pct)), Some(("indiriliyor", Some(40))));
+        assert!(matches!(h.on_cancel_install(), Some(Cmd::CancelInstall)));
+        h.apply(Update::Install(JobUpdate::Cancelled));
+        assert_eq!(h.install, None);
         assert!(h.on_install("p1").is_some());
+    }
+
+    #[test]
+    fn content_can_be_added_while_a_pack_installs() {
+        let mut h = home(&["a"]);
+        h.on_modal(Modal::Content);
+        h.on_install("p1");
+        assert!(h.content_can_change());
+        assert!(matches!(h.on_content_add_local(), Some(Cmd::AddLocalContent { .. })));
+        // biten iş ötekine dokunmaz
+        h.apply(Update::Job(JobUpdate::Finished));
+        assert!(h.job.is_none() && h.install.is_some());
+        h.apply(Update::Instances(vec![inst("a"), inst("yeni")]));
+        h.apply(Update::Install(JobUpdate::Done { folder: "yeni".into() }));
+        assert_eq!(h.current().unwrap().folder, "a", "açık içerik katmanının paketi değişmez");
     }
 
     #[test]
@@ -2171,8 +2291,8 @@ mod tests {
         let mut h = home(&["a"]);
         h.on_install("p1");
         h.apply(Update::Instances(vec![inst("a"), inst("yeni")]));
-        h.apply(Update::Job(JobUpdate::Done { folder: "yeni".into() }));
-        assert_eq!(h.job, None);
+        h.apply(Update::Install(JobUpdate::Done { folder: "yeni".into() }));
+        assert_eq!(h.install, None);
         assert_eq!(h.current().unwrap().folder, "yeni");
         assert!(h.celebrate);
     }
@@ -2491,7 +2611,7 @@ mod tests {
         h.on_install("p1");
         assert!(h.on_apply_update().is_none(), "paket kurulurken güncelleme başlamaz");
         assert!(h.update.as_ref().unwrap().waiting);
-        h.apply(Update::Job(JobUpdate::Cancelled));
+        h.apply(Update::Install(JobUpdate::Cancelled));
         assert!(matches!(h.take_deferred_update(), Some(Cmd::ApplyUpdate)));
     }
 
@@ -2614,7 +2734,7 @@ mod tests {
         assert!(h.job.as_ref().is_some_and(|j| j.backup));
         assert!(!h.backups_enabled(), "iş sürerken");
         assert!(h.on_backup("Dunya").is_none(), "aynı anda tek iş");
-        assert!(h.on_install("p1").is_none());
+        assert!(h.on_install("p1").is_some(), "yeni paket kurulumu yedekle aynı anda yürür");
         h.apply(Update::Job(JobUpdate::Finished));
         assert!(h.job.is_none() && h.backups_enabled());
     }
@@ -2720,25 +2840,24 @@ mod tests {
     fn cf_install_and_switch_are_gated() {
         let mut h = cf_home();
         open_detail(&mut h, 5);
-        // iş sürerken kurulum/değiştirme yok
-        h.apply(Update::Job(JobUpdate::Progress { text: String::new() }));
-        h.job = Some(Job { pack: "x".into(), text: String::new(), backup: false });
-        assert!(h.on_cf_install().is_none());
+        // iş sürerken değiştirme yok
+        h.apply(Update::Job(JobUpdate::Progress { text: String::new(), pct: None }));
+        h.job = Some(Job { pack: "x".into(), ..Default::default() });
         assert!(h.on_cf_switch(0).is_none());
         h.job = None;
         // kurulum: ilk dosya seçili, iş şeridi açılır
         let cmd = h.on_cf_install();
         assert_eq!(cmd, Some(Cmd::CfInstall { id: 5, file: Some(11) }));
-        assert!(h.job.is_some());
+        assert!(h.install.is_some());
         assert!(h.on_cf_install().is_none(), "ikinci kurulum olmaz");
-        h.apply(Update::Job(JobUpdate::Cancelled));
+        h.apply(Update::Install(JobUpdate::Cancelled));
         // elle indirilecek dosya (indirme adresi yok) kurulamaz
         h.on_cf_select_file(1);
         assert!(h.on_cf_install().is_none());
         // zip içe aktarma da iş sürerken olmaz
         assert_eq!(h.on_cf_import_zip(), Some(Cmd::CfImportZip));
         assert!(h.on_cf_import_zip().is_none());
-        h.apply(Update::Job(JobUpdate::Cancelled));
+        h.apply(Update::Install(JobUpdate::Cancelled));
 
         // sürüm değiştirme: yalnız CurseForge instance'ı, oyun kapalıyken
         h.apply(Update::CfVersions { folder: "cf".into(), result: Ok(vec![cf_file(21, false), cf_file(22, true)]) });
@@ -2836,7 +2955,7 @@ mod tests {
         let mut fresh = inst("yeni");
         fresh.pending_manual = vec![ManualRow { title: "x".into(), url: "u".into(), file: "mods/x.jar".into() }];
         h.apply(Update::Instances(vec![cf_instance("cf"), inst("duz"), fresh]));
-        h.apply(Update::Job(JobUpdate::Done { folder: "yeni".into() }));
+        h.apply(Update::Install(JobUpdate::Done { folder: "yeni".into() }));
         assert_eq!(h.current().unwrap().folder, "yeni");
         assert_eq!(h.modal, Modal::Manual);
         // vulu Packs kurulumunda katman kendiliğinden açılmaz (OYNA zaten sorar)
@@ -2845,7 +2964,7 @@ mod tests {
         let mut fresh = inst("b");
         fresh.pending_manual = vec![ManualRow::default()];
         h2.apply(Update::Instances(vec![inst("a"), fresh]));
-        h2.apply(Update::Job(JobUpdate::Done { folder: "b".into() }));
+        h2.apply(Update::Install(JobUpdate::Done { folder: "b".into() }));
         assert_eq!(h2.modal, Modal::None);
     }
 
@@ -2976,7 +3095,7 @@ mod tests {
         assert!(!h.content_can_change());
         h.play = PlayButton::Play;
         // iş sürerken
-        h.job = Some(Job { pack: "x".into(), text: String::new(), backup: false });
+        h.job = Some(Job { pack: "x".into(), ..Default::default() });
         assert!(h.on_content_toggle(0).is_none() && h.on_content_add_local().is_none() && h.on_content_cf_install(0).is_none());
         h.job = None;
         assert_eq!(h.on_content_toggle(0), Some(toggle));

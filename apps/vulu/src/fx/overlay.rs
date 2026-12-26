@@ -6,8 +6,8 @@
 //! - Bütün durum arayüz iş parçacığında, thread-local `STATE`te. `start` ile `stop` arası "oynuyor" sayılır
 //!   (pencere henüz açılmamış olsa da).
 //! - İlk kare gizli pencereye çizilir, **sonra** pencere gösterilir: boş/siyah kare görünmez.
-//! - Efekt bitince (`stop`) pencere, yüzey ve kare dokuları bırakılır; `Rc<Gpu>` tutulmaz ki 30 sn sonra
-//!   `release_if_idle` cihazı bırakabilsin.
+//! - Efekt bitince (`stop`) pencere, yüzey ve kare dokuları bırakılır; `Rc<Gpu>` tutulmaz ki
+//!   `gpu::release` cihazı bırakabilsin.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -29,8 +29,6 @@ const CORRIDOR_SECS: f32 = 3.9;
 /// Odak ne ana pencerede ne efekt penceresinde kalırsa bu kadar beklenip efekt bitirilir
 /// (odak iki pencere arasında geçerken arada bir an hiçbiri odaklı değildir).
 const FOCUS_GRACE: Duration = Duration::from_millis(50);
-/// Efekt bittikten sonra cihazın bırakılması denenir (ısınma/bırakma 30 sn; biraz pay).
-const RELEASE_AFTER: Duration = Duration::from_millis(30_100);
 
 /// Oynayan efektin durumu (arayüz iş parçacığında, `STATE`te).
 pub struct Overlay {
@@ -135,7 +133,7 @@ pub fn set_new(new: SharedPixelBuffer<Rgba8Pixel>) {
 }
 
 /// Efekti hemen bitirir (idempotent): pencereyi ve yüzeyi bırakır, gerekiyorsa odağı ana pencereye verir, `on_end`
-/// çağrılır ve 30 sn sonra cihazın bırakılması denenir.
+/// çağrılır.
 pub fn stop() {
     // önce durum dışarı alınır: `on_end` içinden yeniden `is_playing`/`start` çağrılabilir
     let Some(mut st) = STATE.with(|s| s.borrow_mut().take()) else {
@@ -160,22 +158,11 @@ pub fn stop() {
     if let Some(f) = st.on_end.take() {
         f();
     }
-    schedule_release();
 }
 
 /// `start` ile `stop` arası true.
 pub fn is_playing() -> bool {
     STATE.with(|s| s.borrow().is_some())
-}
-
-#[cfg(not(test))]
-fn schedule_release() {
-    slint::Timer::single_shot(RELEASE_AFTER, || gpu::release_if_idle(Instant::now()));
-}
-
-#[cfg(test)]
-fn schedule_release() {
-    let _ = RELEASE_AFTER;
 }
 
 /// Testte pencere ve ekran kartı olmadan "oynuyor" durumu kurar.
@@ -281,12 +268,30 @@ fn create(
         .with_inner_size(size);
     let attrs = platform_attributes(attrs, main);
     let window = Arc::new(el.create_window(attrs).map_err(|e| FxError::Surface(format!("pencere: {e}")))?);
+    no_system_animation(&window);
     let surface = g
         .instance()
         .create_surface(window.clone())
         .map_err(|e| FxError::Surface(format!("yüzey oluşturulamadı: {e}")))?;
     Ok((window, surface))
 }
+
+/// Windows pencere açılıp kapanırken kendi büyüme/sönme animasyonunu oynatır; efekt bitince ikinci bir geçiş gibi görünür.
+#[cfg(windows)]
+fn no_system_animation(w: &Window) {
+    use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
+    let Ok(h) = w.window_handle() else { return };
+    let RawWindowHandle::Win32(h) = h.as_raw() else { return };
+    let on: i32 = 1;
+    // SAFETY: geçerli pencere tutamacı ve 4 baytlık BOOL; hata yok sayılır
+    unsafe {
+        DwmSetWindowAttribute(h.hwnd.get() as _, DWMWA_TRANSITIONS_FORCEDISABLED as u32, (&on as *const i32).cast(), 4);
+    }
+}
+
+#[cfg(not(windows))]
+fn no_system_animation(_w: &Window) {}
 
 /// Windows: görev çubuğunda yok, ana pencerenin sahipliğinde (ana pencere öne gelince onunla gelir, hep üstünde kalır).
 #[cfg(windows)]

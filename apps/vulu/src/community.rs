@@ -109,7 +109,7 @@ impl Home {
         c.chat_msg = None;
         c.servers_error = None;
         if !(self.screen == Screen::Home && self.online) {
-            self.community.servers_error = Some(t(Msg::CommunityOffline).into());
+            self.community.servers_error = Some(t(Msg::ServersOffline).into());
             return None;
         }
         self.community.status.clear();

@@ -23,6 +23,8 @@ pub use run::{RunOpts, Running, crash_event};
 /// Hazırlık aşaması (arayüzdeki metin).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
+    /// Paket güncellemesi ya da eksik dosyaların onarımı.
+    Pack,
     Java,
     Loader,
     Files,

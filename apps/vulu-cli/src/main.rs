@@ -178,7 +178,7 @@ async fn dev(o: &Opts, paths: &Paths, cmd: &str, version: &str) -> Result<()> {
         return Ok(());
     }
     let running = vulu_play::Running::spawn(&built, session.name, events)?;
-    let info = running.wait_opts(&vulu_play::RunOpts { smoke: o.smoke, expect: vec![] }).await?;
+    let info = running.wait_opts(&vulu_play::RunOpts { smoke: o.smoke, ..Default::default() }).await?;
     if info.crashed && !o.smoke {
         bail!("oyun hata koduyla kapandı: {:?}", info.code);
     }

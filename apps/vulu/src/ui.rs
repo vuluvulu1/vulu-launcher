@@ -3,13 +3,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use slint::{ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 use vulu_play::Stage;
 
 use crate::messages::{Msg, t};
 use crate::state::{Home, Modal, PlayButton, Screen};
 use crate::state::CfFileRow as StFile;
-use crate::{CareRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InstanceRow, MainWindow, ManualRow, PackRow, WorldRow};
+use crate::{CareRow, ChangeRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InstanceRow, MainWindow, ManualRow, PackRow, WorldRow};
 use crate::state::CfState;
 use vulu_core::backups::Kind;
 
@@ -19,6 +19,7 @@ pub fn play_view(p: &PlayButton) -> (i32, String, String, f32) {
         PlayButton::Play => (0, t(Msg::Play).into(), String::new(), -1.0),
         PlayButton::Busy { stage, pct } => {
             let base = t(match stage {
+                Stage::Pack => Msg::StagePack,
                 Stage::Java => Msg::StageJava,
                 Stage::Loader => Msg::StageLoader,
                 Stage::Files => Msg::StageFiles,
@@ -35,6 +36,67 @@ pub fn play_view(p: &PlayButton) -> (i32, String, String, f32) {
         PlayButton::Error(msg) => (3, t(Msg::Retry).into(), msg.clone(), -1.0),
         PlayButton::OfflineBlocked => (4, t(Msg::Play).into(), t(Msg::OfflineBlocked).into(), -1.0),
     }
+}
+
+/// Açılışın geçen süresi: "Oyun açılıyor · 12 sn / genelde 40 sn" ve ilerleme (süre bilinmiyorsa -1).
+pub fn boot_view(secs: u32, usual: Option<u32>) -> (String, f32) {
+    let base = t(Msg::StageStarting);
+    match usual {
+        Some(u) => (
+            t(Msg::BootUsual).replace("{b}", base).replace("{s}", &secs.to_string()).replace("{u}", &u.to_string()),
+            (secs as f32 / u.max(1) as f32).min(0.95),
+        ),
+        None => (t(Msg::BootFor).replace("{b}", base).replace("{s}", &secs.to_string()), -1.0),
+    }
+}
+
+/// Açılış sürerken süre yazısını saniyede bir yeniler; açılış yokken zamanlayıcı durur.
+fn sync_boot(ui: &MainWindow, h: &Home) {
+    thread_local! {
+        static TICK: slint::Timer = slint::Timer::default();
+    }
+    let boot = h.boot.as_ref().filter(|_| matches!(h.play, PlayButton::Busy { stage: Stage::Starting, .. }));
+    let Some(b) = boot else {
+        TICK.with(|t| t.stop());
+        return;
+    };
+    let (status, progress) = boot_view(b.since.elapsed().as_secs() as u32, b.usual);
+    ui.set_play_status(status.into());
+    ui.set_play_progress(progress);
+    TICK.with(|t| {
+        if !t.running() {
+            let w = ui.as_weak();
+            t.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
+                if let Some(ui) = w.upgrade() {
+                    crate::HOME.with(|h| sync_boot(&ui, &h.borrow()));
+                }
+            });
+        }
+    });
+}
+
+/// Paket güncellemesinin içeriği: (yayınlayanın notları, özet, satırlar).
+pub fn changes_view(c: &vulu_core::packs::PackChanges) -> (String, String, Vec<ChangeRow>) {
+    let row = |kind: i32, title: &str, detail: String| ChangeRow { kind, title: title.into(), detail: detail.into() };
+    let arrow = |a: &str, b: &str| if a == b || a.is_empty() || b.is_empty() { String::new() } else { format!("{a} → {b}") };
+    let mut rows = Vec::new();
+    rows.extend(c.game.iter().map(|(n, a, b)| row(3, if n.is_empty() { t(Msg::ChangeLoader) } else { n }, arrow(a, b))));
+    rows.extend(c.added.iter().map(|m| row(0, m, String::new())));
+    rows.extend(c.updated.iter().map(|(m, a, b)| row(1, m, arrow(a, b))));
+    rows.extend(c.removed.iter().map(|m| row(2, m, String::new())));
+    let parts: Vec<String> = [(Msg::ChangeAdded, c.added.len()), (Msg::ChangeUpdated, c.updated.len()), (Msg::ChangeRemoved, c.removed.len())]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(m, n)| t(m).replace("{}", &n.to_string()))
+        .collect();
+    let summary = if !parts.is_empty() {
+        parts.join(" · ")
+    } else if !c.game.is_empty() {
+        t(Msg::ChangeGameOnly).into()
+    } else {
+        t(Msg::ChangeFilesOnly).into()
+    };
+    (c.notes.join("\n"), summary, rows)
 }
 
 /// Güncelleme şeridi: (tür, metin, ilerleme 0–1).
@@ -153,12 +215,11 @@ pub fn content_view(h: &Home) -> ContentView {
             confirm: c.confirm.as_deref() == Some(r.file.as_str()),
         }})
         .collect();
+    let empty = rows.is_empty() && c.error.is_none() && !c.loading;
     let status = if let Some(e) = &c.error {
         e.clone()
     } else if c.loading {
         t(Msg::CfLoading).into()
-    } else if rows.is_empty() {
-        t(Msg::ContentEmpty).into()
     } else {
         String::new()
     };
@@ -167,6 +228,7 @@ pub fn content_view(h: &Home) -> ContentView {
         rows: ModelRc::from(Rc::new(VecModel::from(rows))),
         tab: c.tab as i32,
         status: status.into(),
+        empty,
         error: c.error.is_some(),
         msg: msg.into(),
         msg_ok,
@@ -275,8 +337,20 @@ pub fn sync_backdrop(ui: &MainWindow, h: &Home) {
     crate::backdrop::sync(ui, scene, art, instances);
 }
 
+/// Paket geçişi efektinin ekran kartı: pencere açık, vulu paketi var ve oyun açık değilken hazır tutulur.
+pub fn sync_fx(ui: &MainWindow, h: &Home) {
+    let want = ui.window().is_visible()
+        && h.screen == Screen::Home
+        && h.settings.pack_fx
+        && h.play != PlayButton::InGame
+        && h.instances.len() > 1
+        && h.instances.iter().any(|i| i.shared_pack);
+    crate::fx::trigger::keep_ready(want);
+}
+
 /// Durumu pencereye yazar.
 pub fn render(ui: &MainWindow, h: &Home) {
+    sync_fx(ui, h);
     // Geliştirme: VULU_DEV_SCREEN=<0|1|2> → o ekran gösterilir (oturumu kapatmadan görsel denetim)
     static DEV_SCREEN: std::sync::OnceLock<Option<i32>> = std::sync::OnceLock::new();
     let dev = *DEV_SCREEN.get_or_init(|| if cfg!(debug_assertions) { std::env::var("VULU_DEV_SCREEN").ok().and_then(|v| v.parse().ok()) } else { None });
@@ -316,7 +390,17 @@ pub fn render(ui: &MainWindow, h: &Home) {
         .collect();
     ui.set_packs(ModelRc::from(Rc::new(VecModel::from(packs))));
     ui.set_job_active(h.job.is_some());
-    ui.set_job_pack(h.job.as_ref().map(|j| j.pack.clone()).unwrap_or_default().into());
+    ui.set_job_title(h.job.as_ref().map(|j| j.title.clone()).unwrap_or_default().into());
+    let pct = |j: Option<&crate::state::Job>| j.and_then(|j| j.pct).map_or(-1, i32::from);
+    ui.set_job_pct(pct(h.job.as_ref()));
+    let install = h.install.as_ref();
+    ui.set_install_active(install.is_some());
+    ui.set_install_pack(install.map(|j| j.pack.clone()).unwrap_or_default().into());
+    ui.set_install_title(install.map(|j| j.title.clone()).unwrap_or_default().into());
+    ui.set_install_text(install.map(|j| j.text.clone()).unwrap_or_default().into());
+    ui.set_install_pct(pct(install));
+    ui.set_packs_error(h.packs_error.as_str().into());
+    ui.set_install_error(h.install_error.clone().unwrap_or_default().into());
     ui.set_job_text(h.job.as_ref().map(|j| j.text.clone()).unwrap_or_default().into());
     ui.set_job_error(h.job_error.clone().unwrap_or_default().into());
     let cur = h.current();
@@ -329,6 +413,10 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_inst_modpack_version(cur.map(|c| c.modpack_version.clone()).unwrap_or_default().into());
     ui.set_inst_update(cur.is_some_and(|c| c.update_available) && h.online);
     ui.set_inst_ram(cur.map_or(0, |c| c.ram_gb as i32));
+    let (note, summary, rows) = cur.map(|c| changes_view(&c.changes)).unwrap_or_default();
+    ui.set_change_note(note.into());
+    ui.set_change_summary(summary.into());
+    ui.set_change_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
     let manual: Vec<ManualRow> = cur
         .map(|c| {
             c.pending_manual
@@ -382,6 +470,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_bk_enabled(h.backups_enabled());
     let bk_job = h.job.as_ref().filter(|j| j.backup);
     ui.set_bk_busy(bk_job.is_some());
+    ui.set_bk_job_pct(pct(bk_job));
     ui.set_bk_job_text(bk_job.map(|j| j.text.clone()).unwrap_or_default().into());
     ui.set_bk_confirm_kind(h.backup_confirm.as_ref().map_or(0, |c| if c.restore { 1 } else { 2 }));
     ui.set_bk_confirm_file(h.backup_confirm.as_ref().map(|c| c.file.clone()).unwrap_or_default().into());
@@ -446,6 +535,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_play_text(text.into());
     ui.set_play_status(status.into());
     ui.set_play_progress(progress);
+    sync_boot(ui, h);
     NAME_REV.with(|r| {
         if r.get() != h.create.name_rev {
             r.set(h.create.name_rev);
@@ -500,6 +590,19 @@ mod tests {
         );
         assert_eq!(play_view(&PlayButton::Busy { stage: Stage::Java, pct: None }).2, "Java hazırlanıyor");
         assert_eq!(play_view(&PlayButton::InGame).1, "Oyunda");
+        let c = vulu_core::packs::PackChanges {
+            notes: vec!["yeni harita".into()],
+            added: vec!["Sodium".into()],
+            updated: vec![("Iris".into(), "1.0".into(), "1.1".into()), ("Lithium".into(), "2".into(), "2".into())],
+            ..Default::default()
+        };
+        let (note, summary, rows) = changes_view(&c);
+        assert_eq!((note.as_str(), summary.as_str()), ("yeni harita", "1 yeni · 2 güncellendi"));
+        assert_eq!(rows.iter().map(|r| (r.kind, r.detail.as_str())).collect::<Vec<_>>(), [(0, ""), (1, "1.0 → 1.1"), (1, "")]);
+        assert_eq!(changes_view(&Default::default()).1, t(Msg::ChangeFilesOnly));
+        assert_eq!(boot_view(12, None), ("Oyun açılıyor · 12 sn".into(), -1.0));
+        assert_eq!(boot_view(10, Some(40)), ("Oyun açılıyor · 10 sn / genelde 40 sn".into(), 0.25));
+        assert_eq!(boot_view(90, Some(40)).1, 0.95, "tahmini aşınca dolmuş görünmez");
         let e = play_view(&PlayButton::Error("Java indirilemedi".into()));
         assert_eq!((e.0, e.1.as_str(), e.2.as_str()), (3, "Tekrar dene", "Java indirilemedi"));
         assert_eq!(play_view(&PlayButton::OfflineBlocked).0, 4);
@@ -559,6 +662,57 @@ mod tests {
         let (y, h) = (field.absolute_position().y, field.size().height);
         // kart 470 px, pencerede ortalı: alt kenarı ~505; alan altta (iç boşluk 20 px)
         assert!(y + h > 470.0, "yazı alanı yukarıda kaldı: y={y}");
+    }
+
+    /// İlk basış da işler: klavye odağı için üstte duran katmanlar (ana pencere, kaydırıcı) tıklamayı yutmamalı.
+    #[test]
+    fn volume_slider_reacts_to_the_first_press() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let ui = window();
+        ui.set_screen(2);
+        ui.set_entered(true);
+        ui.set_radio_level(80.0);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1000));
+        let got = Rc::new(RefCell::new(Vec::new()));
+        let g = got.clone();
+        ui.on_radio_volume(move |v| g.borrow_mut().push(v));
+        let s = el(&ui, "Ses düzeyi");
+        let (p, size) = (s.absolute_position(), s.size());
+        let at = |x: f32| slint::LogicalPosition::new(p.x + size.width * x, p.y + size.height / 2.0);
+        ui.window().dispatch_event(WindowEvent::PointerPressed { position: at(0.25), button: PointerEventButton::Left });
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position: at(0.5) });
+        ui.window().dispatch_event(WindowEvent::PointerReleased { position: at(0.5), button: PointerEventButton::Left });
+        let got = got.borrow();
+        assert!(got.len() >= 2 && (got[0] - 25.0).abs() < 1.0 && (got[got.len() - 1] - 50.0).abs() < 1.0, "{got:?}");
+    }
+
+    #[test]
+    fn install_strip_shows_progress_and_cancels() {
+        let ui = window();
+        let mut h = crate::state::Home::default();
+        h.screen = Screen::Home;
+        h.install = Some(crate::state::Job { title: "vulu Resmî".into(), text: "Modlar indiriliyor · 3/10".into(), pct: Some(30), ..Default::default() });
+        render(&ui, &h);
+        assert_eq!(el(&ui, "vulu Resmî").accessible_description().unwrap(), "Modlar indiriliyor · 3/10");
+        let n = Rc::new(RefCell::new(0));
+        let n2 = n.clone();
+        ui.on_cancel_install(move || *n2.borrow_mut() += 1);
+        el(&ui, "Kurulumu iptal et").invoke_accessible_default_action();
+        assert_eq!(*n.borrow(), 1);
+        // aynı anda başka pakete mod iniyor: ikisi de görünür, ayrı ayrı iptal edilir
+        h.job = Some(crate::state::Job { title: "i".into(), text: "Sodium".into(), pct: Some(5), ..Default::default() });
+        render(&ui, &h);
+        assert_eq!(el(&ui, "i").accessible_description().unwrap(), "Sodium");
+        let c = Rc::new(RefCell::new(0));
+        let c2 = c.clone();
+        ui.on_cancel_job(move || *c2.borrow_mut() += 1);
+        el(&ui, "İşi iptal et").invoke_accessible_default_action();
+        assert_eq!((*n.borrow(), *c.borrow()), (1, 1));
+        h.job = None;
+        h.install = None;
+        h.install_error = Some("bağlantı yok".into());
+        render(&ui, &h);
+        assert_eq!(el(&ui, "Kurulum tamamlanamadı").accessible_description().unwrap(), "bağlantı yok");
     }
 
     #[test]
