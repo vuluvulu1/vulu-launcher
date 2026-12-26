@@ -65,6 +65,19 @@ Dal: `deneysel-ozellikler`.
 - `52f8a9e` launcher'dan arkadaş ekleme
 - `4a9b21c` Windows bildirimi (Ayarlar'dan kapatılır)
 
+Dal: `deneysel-paket-ayarlari` (önceki dalın üstünde; eski launcher'la karşılaştırmadan seçilenler).
+
+- `7ef96fc` pakete simge, arka plan ve logo
+- `b690fb7` paketin adını ve sürümlerini sonradan değiştirme
+- `4da8704` pakete özel Java, Java argümanları, pencere boyutu, tam ekran
+- `3e58a5e` bellek uyarısı
+- `e56bc18` çökme kartından modu kapatma
+- `2417030` içerikte arama, birden çok modu seçme
+- `184e34c` paketleri sürükleyerek sıralama
+- `4e75dea` oyun açılınca küçültme (Ayarlar'da, kapalı gelir)
+- `8376985` depolama: kaplanan yer ve temizlik
+- `615e861` sürükleme testi ve küçük yerleşim düzeltmeleri
+
 ## Kaynaklar
 
 - [NN/g: Progress indicators](https://nngroup.com/articles/progress-indicators)
