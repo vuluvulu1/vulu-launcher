@@ -17,6 +17,7 @@ mod menu_art;
 mod messages;
 mod modes;
 mod notify;
+mod boxes;
 mod pack_info;
 mod setup;
 mod single;
@@ -322,6 +323,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             h.notice = Some(n);
         }
         h.seen_announcement = st.seen_announcement;
+        h.boxes.kinds = boxes::parse(st.home_boxes.as_deref());
         h.radio.genre = st.radio_genre.clone().unwrap_or_default();
         h.radio.saved_station = st.radio_station.clone();
         h.radio.volume = Settings::load_or_default(&paths.settings()).music_volume();
@@ -407,6 +409,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 let dm = h.borrow_mut().dm_sync();
                 if let (Some(c), Some(tx)) = (dm, tx.get()) {
                     let _ = tx.send(c);
+                }
+                // ana ekrandaki kutuların verisi eskidiyse yenisi istenir
+                if let Some(tx) = tx.get() {
+                    h.borrow_mut().boxes_sync().into_iter().for_each(|c| drop(tx.send(c)));
                 }
                 // launcher önde değilken: Windows bildirimi (birden çoksa sonuncusu)
                 let note = std::mem::take(&mut h.borrow_mut().notes).pop();
@@ -494,6 +500,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 if let Some(c) = h.borrow_mut().dm_sync() {
                     let _ = tx.send(c);
                 }
+                h.borrow_mut().boxes_sync().into_iter().for_each(|c| drop(tx.send(c)));
                 if let Some(ui) = weak.upgrade() {
                     ui::render(&ui, &h.borrow());
                 }
@@ -544,6 +551,49 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 None => apply(),
             }
         });
+    }
+    // ana ekrandaki kutular
+    {
+        let quick = |a: &dyn Fn(&dyn Fn(&mut Home) -> Option<Cmd>), f: &dyn Fn(&mut Home)| {
+            a(&|h| {
+                f(h);
+                None
+            })
+        };
+        let a = act.clone();
+        ui.on_boxes_edit(move |on| quick(&a, &|h| h.on_boxes_edit(on)));
+        let a = act.clone();
+        ui.on_boxes_pick(move |on| quick(&a, &|h| h.boxes.pick = on));
+        let a = act.clone();
+        ui.on_boxes_search(move || quick(&a, &|h| h.on_box_search()));
+        let a = act.clone();
+        ui.on_boxes_filter(move |q| quick(&a, &|h| h.boxes.filter = q.to_string()));
+        let a = act.clone();
+        ui.on_box_toggle(move |i| a(&|h| h.on_box_toggle(i.max(0) as usize)));
+        let a = act.clone();
+        ui.on_box_open(move |i| a(&|h| h.on_box_open(i.max(0) as usize)));
+        let a = act.clone();
+        ui.on_box_drop(move || a(&|h| h.on_box_drop()));
+        // sürüklerken ve pencere boyutu değişince yalnız kutular yeniden dizilir
+        let place = {
+            let w = ui.as_weak();
+            move |f: &dyn Fn(&mut Home, f32)| {
+                let Some(ui) = w.upgrade() else { return };
+                let room = ui.get_boxes_room();
+                HOME.with(|h| {
+                    // boyut iletisi bir çizimin içinden de gelebilir
+                    if let Ok(mut h) = h.try_borrow_mut() {
+                        f(&mut h, room);
+                        ui::sync_boxes(&ui, &h, room);
+                    }
+                });
+            }
+        };
+        let p = place.clone();
+        ui.on_box_grab(move |y| p(&|h, room| h.on_box_grab(y, room)));
+        let p = place.clone();
+        ui.on_box_drag(move |y| p(&|h, room| h.on_box_drag(y, room)));
+        ui.on_boxes_resized(move || place(&|_, _| {}));
     }
     // özel üst bar, büyütme, tam ekran, kenardan boyutlandırma ve son boyut (kapatma tepsi kuralından geçer)
     chrome::setup(&ui, paths.data.join("pencere.json"));

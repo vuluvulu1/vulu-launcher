@@ -833,6 +833,9 @@ pub enum Update {
     CareModOff { files: Vec<String>, result: Result<String, String> },
     /// Bilgi sekmesinin verisi.
     Info(crate::pack_info::PackInfo),
+    /// Ana ekrandaki kutuların verisi; klasör boyutu ölçülünce ayrıca gelir.
+    Boxes(crate::boxes::Data),
+    BoxDisk { folder: String, size: u64 },
     /// Kaplanan yer ölçüldü.
     Storage(vulu_core::storage::Usage),
     /// Temizlik bitti: açılan yer (bayt) ya da neden yapılamadığı.
@@ -945,6 +948,8 @@ pub struct Home {
     pub verify_msg: Option<(bool, String)>,
     /// Bilgi sekmesi (hangi paketin olduğu içinde yazar).
     pub info: crate::pack_info::PackInfo,
+    /// Ana ekranın sağındaki kutular.
+    pub boxes: crate::boxes::Boxes,
     pub community: crate::community::CommunityState,
     pub dm: crate::dms::DmState,
     pub radio: crate::radio::RadioState,
@@ -1028,6 +1033,7 @@ impl Default for Home {
             notice: None,
             worlds: vec![],
             world_sel: 0,
+            boxes: crate::boxes::Boxes { kinds: crate::boxes::Kind::DEFAULT.to_vec(), ..Default::default() },
             backup_confirm: None,
             backup_msg: None,
             cf: CfState::default(),
@@ -2216,6 +2222,21 @@ impl Home {
     }
 
     pub fn apply(&mut self, u: Update) {
+        // paketin dosyalarını değiştirmiş olabilecek her sonuç ana ekrandaki kutuları tazeler
+        if matches!(
+            u,
+            Update::Instances(_)
+                | Update::ContentMsg { .. }
+                | Update::ModsChanged { .. }
+                | Update::ContentInstalled { .. }
+                | Update::CareModOff { .. }
+                | Update::CareDone { .. }
+                | Update::BackupMsg { .. }
+                | Update::VerifyDone(_)
+                | Update::Job(JobUpdate::Done { .. } | JobUpdate::Finished | JobUpdate::Cancelled | JobUpdate::Failed(_))
+        ) {
+            self.boxes.stale += 1;
+        }
         match u {
             Update::Art { .. } | Update::Icons(_) => {}
             Update::Community(c) => self.apply_community(c),
@@ -2496,6 +2517,8 @@ impl Home {
             }
             Update::Storage(u) => self.storage.usage = Some(u),
             Update::Info(i) => self.info = i,
+            Update::Boxes(d) => self.apply_boxes(d),
+            Update::BoxDisk { folder, size } => self.apply_box_disk(&folder, size),
             Update::StorageCleaned(r) => {
                 self.storage.cleaning = false;
                 self.storage.msg = Some(match r {

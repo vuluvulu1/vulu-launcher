@@ -65,6 +65,12 @@ pub enum Cmd {
     CleanStorage,
     /// Paketlerin yeni sırası (klasörler).
     SaveOrder(Vec<String>),
+    /// Ana ekrandaki kutuların seçimi ve sırası.
+    SaveBoxes(Vec<String>),
+    /// Açık kutuların verisini oku.
+    LoadBoxes { folder: String, kinds: Vec<crate::boxes::Kind> },
+    /// Paketin içindeki dosya ya da klasörü aç; yoksa paketin klasörünü.
+    OpenInside { folder: String, sub: &'static str },
     /// Pakete özel oyun ayarları.
     SetPackGame { folder: String, game: vulu_core::instances::PackGame },
     /// Dosya seçiciyle yalnız bu pakette kullanılacak Java.
@@ -542,7 +548,7 @@ async fn dispatch(w: &Arc<Worker>, cmd: Cmd) {
     {
         let w = w.clone();
         // açık sohbet hemen bildirilir: ardından gelen yükleme okundu işaretini buna göre koyar
-        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SetPackGame { .. } | Cmd::SaveOrder(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::CancelPlay | Cmd::DmFocus(_)) {
+        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SetPackGame { .. } | Cmd::SaveOrder(_) | Cmd::SaveBoxes(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::CancelPlay | Cmd::DmFocus(_)) {
             w.handle(cmd).await;
         } else {
             tokio::spawn(async move { w.handle(cmd).await });
@@ -936,6 +942,27 @@ impl Worker {
                     self.send(Update::Info(i));
                 }
             }
+            Cmd::LoadBoxes { folder, kinds } => {
+                let store = self.store();
+                let Some(meta) = store.try_load(&folder) else { return };
+                let (paths, dir) = (self.paths.clone(), store.path_of(&folder));
+                let measure = kinds.contains(&crate::boxes::Kind::Tech);
+                let read = move || crate::boxes::collect(&meta, &Settings::load_or_default(&paths.settings()), &paths, &kinds);
+                if let Ok(d) = tokio::task::spawn_blocking(read).await {
+                    self.send(Update::Boxes(d));
+                }
+                if measure && let Ok(size) = tokio::task::spawn_blocking(move || vulu_core::storage::size(&dir)).await {
+                    self.send(Update::BoxDisk { folder, size });
+                }
+            }
+            Cmd::SaveBoxes(kinds) => {
+                let _f = self.files.lock().unwrap();
+                let mut st = self.ui_state();
+                st.home_boxes = Some(kinds);
+                if let Err(e) = st.save(&self.paths.ui_state()) {
+                    tracing::warn!("ui-state yazılamadı: {e}");
+                }
+            }
             Cmd::CleanStorage => {
                 let r = self.clean_storage().await;
                 self.measure_storage().await;
@@ -959,6 +986,7 @@ impl Worker {
                     Err(e) => tracing::error!("silinemedi ({folder}): {e}"),
                     Ok(()) => {
                         vulu_core::playtime::remove(&self.paths.playtime(), &folder);
+                        vulu_core::last_run::remove(&self.paths.last_run(), &folder);
                         crate::look::clear_all(&self.paths.data, &folder);
                         if let Some(n) = name.filter(|_| !cfg!(test)) {
                             Self::remove_shortcuts(&n, &folder);
@@ -994,6 +1022,12 @@ impl Worker {
             Cmd::ClearLook { folder, kind } => {
                 crate::look::clear(&self.paths.data, &folder, kind);
                 self.send_look(&folder);
+            }
+            Cmd::OpenInside { folder, sub } => {
+                let dir = self.store().path_of(&folder);
+                let target = Some(dir.join(sub)).filter(|p| p.exists()).unwrap_or(dir);
+                // Gezgin yolu yalnız ters eğik çizgiyle tanır
+                open_url(&target.components().collect::<std::path::PathBuf>().display().to_string());
             }
             Cmd::OpenFolder(folder) => open_url(&self.store().path_of(&folder).display().to_string()),
             Cmd::OpenUrl(url) => open_url(&url),
@@ -2395,7 +2429,15 @@ impl Worker {
                 self.set_playing(&folder, Some(self.playing_body(&folder, join.as_ref().and_then(Join::server))));
                 let opts = vulu_play::RunOpts { cancel: cancel.clone(), ..Default::default() };
                 let (file, every) = (self.paths.playtime(), vulu_core::playtime::EVERY);
+                let began = std::time::SystemTime::now();
                 let r = vulu_core::playtime::track(&file, &folder, every, running.wait_opts(&opts)).await;
+                // açılırken durdurulan oyun çalıştırma sayılmaz
+                if let Ok(info) = &r
+                    && !cancel.is_cancelled()
+                {
+                    let (path, dir, f, info) = (self.paths.last_run(), self.store().path_of(&folder), folder.clone(), *info);
+                    let _ = tokio::task::spawn_blocking(move || vulu_core::last_run::record(&path, &f, &dir, began, info.code, info.crashed)).await;
+                }
                 self.set_playing(&folder, None);
                 if let Err(e) = r {
                     self.send(Update::PlayFailed(format!("{e:#}")));

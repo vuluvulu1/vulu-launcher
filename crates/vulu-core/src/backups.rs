@@ -120,6 +120,11 @@ pub(crate) fn stamp_at(t: SystemTime) -> String {
     stamp_in(t, &chrono::Local)
 }
 
+/// Yerel saatle "yyyy-MM-dd HH:mm".
+pub fn local_time(t: SystemTime) -> String {
+    pretty(&stamp_at(t))
+}
+
 /// "yyyyMMdd-HHmmss" → "yyyy-MM-dd HH:mm".
 fn pretty(stamp: &str) -> String {
     format!("{}-{}-{} {}:{}", &stamp[0..4], &stamp[4..6], &stamp[6..8], &stamp[9..11], &stamp[11..13])

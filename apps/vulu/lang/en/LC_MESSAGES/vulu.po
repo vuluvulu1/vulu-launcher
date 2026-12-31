@@ -873,3 +873,108 @@ msgstr "Unused files"
 
 msgid "Temizle"
 msgstr "Clean up"
+
+msgid "TEKNİK"
+msgstr "TECHNICAL"
+
+msgid "MODLAR"
+msgstr "MODS"
+
+msgid "DÜNYALAR"
+msgstr "WORLDS"
+
+msgid "SON ÇALIŞTIRMA"
+msgstr "LAST RUN"
+
+msgid "SUNUCULAR"
+msgstr "SERVERS"
+
+msgid "OYNAMA SÜRESİ"
+msgstr "PLAY TIME"
+
+msgid "EKRAN GÖRÜNTÜLERİ"
+msgstr "SCREENSHOTS"
+
+msgid "KUTULAR"
+msgstr "BOXES"
+
+msgid "Teknik"
+msgstr "Technical"
+
+msgid "Son çalıştırma"
+msgstr "Last run"
+
+msgid "Oynama süresi"
+msgstr "Play time"
+
+msgid "Ekran görüntüleri"
+msgstr "Screenshots"
+
+msgid "Sürüm, yükleyici, Java, bellek, disk"
+msgstr "Version, loader, Java, memory, disk"
+
+msgid "Aranabilir liste ve sürümleri"
+msgstr "Searchable list with versions"
+
+msgid "Boyut ve son yedek"
+msgstr "Size and last backup"
+
+msgid "Nasıl kapandı, uyarı ve hata sayısı"
+msgstr "How it ended, warnings and errors"
+
+msgid "Oyuncu sayısı ve gecikme"
+msgstr "Player count and latency"
+
+msgid "Toplam, oturum, son oynama"
+msgstr "Total, sessions, last played"
+
+msgid "En yeni üç görüntü"
+msgstr "The three newest"
+
+msgid "Aramayı kapat"
+msgstr "Close search"
+
+msgid "Modlarda ara"
+msgstr "Search mods"
+
+msgid "Henüz dünya yok."
+msgstr "No worlds yet."
+
+msgid "Sonraki oyundan sonra dolar."
+msgstr "Fills in after your next game."
+
+msgid "Sunucu bilgisi yok."
+msgstr "No server info."
+
+msgid "Henüz oynanmadı."
+msgstr "Not played yet."
+
+msgid "Henüz ekran görüntüsü yok."
+msgstr "No screenshots yet."
+
+msgid "Eşleşen mod yok."
+msgstr "No matching mods."
+
+msgid "Bu pakette mod yok."
+msgstr "No mods in this pack."
+
+msgid "kapalı"
+msgstr "off"
+
+msgid "Kaldır: {}"
+msgstr "Remove: {}"
+
+msgid "Kutu yok. Aşağıdan seçebilirsin."
+msgstr "No boxes. Choose some below."
+
+msgid "Sırala"
+msgstr "Arrange"
+
+msgid "Kutu seç"
+msgstr "Choose boxes"
+
+msgid "Bitti"
+msgstr "Done"
+
+msgid "Ana ekranı düzenle"
+msgstr "Edit home screen"

@@ -8,6 +8,7 @@ pub mod curseforge;
 pub mod fsutil;
 pub mod game_marker;
 pub mod instances;
+pub mod last_run;
 pub mod manual;
 pub mod memory;
 pub mod migrate;

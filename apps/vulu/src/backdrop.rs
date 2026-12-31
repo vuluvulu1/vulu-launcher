@@ -101,7 +101,7 @@ pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf)
 }
 
 /// Sınırlı çözücü: bozuk ya da dev bir dosya belleği şişirmesin.
-fn open(path: &Path) -> Option<RgbImage> {
+pub(crate) fn open(path: &Path) -> Option<RgbImage> {
     let mut r = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let mut l = image::Limits::default();
     l.max_image_width = Some(8192);

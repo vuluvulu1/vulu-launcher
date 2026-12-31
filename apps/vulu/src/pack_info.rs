@@ -67,8 +67,8 @@ fn count(dir: &Path, exts: &[&str]) -> (usize, usize) {
     (on, off)
 }
 
-/// Diskten okur (klasör boyutu için bütün dosyalar gezilir): arka plan iş parçacığında çağrılır.
-pub fn collect(meta: &InstanceMeta, s: &Settings, paths: &Paths, dir: &Path) -> PackInfo {
+/// Sürümler, Java ve kaynak. Bellek satırını `ui::add_memory` ekler.
+pub fn setup(meta: &InstanceMeta, s: &Settings, paths: &Paths) -> Vec<Row> {
     let row = |m: Msg, v: String| (t(m).to_string(), v);
     let mut setup = vec![("Minecraft".to_string(), meta.mc_version.clone())];
     let loader = match meta.loader.as_str() {
@@ -90,6 +90,13 @@ pub fn collect(meta: &InstanceMeta, s: &Settings, paths: &Paths, dir: &Path) -> 
     if let Some(v) = meta.modpack_version.clone().filter(|v| !v.is_empty()) {
         setup.push(row(Msg::InfoPackVersion, v));
     }
+    setup
+}
+
+/// Diskten okur (klasör boyutu için bütün dosyalar gezilir): arka plan iş parçacığında çağrılır.
+pub fn collect(meta: &InstanceMeta, s: &Settings, paths: &Paths, dir: &Path) -> PackInfo {
+    let row = |m: Msg, v: String| (t(m).to_string(), v);
+    let setup = setup(meta, s, paths);
 
     // eski Forge modları `mods/<sürüm>/` içinde de arar
     let (a, b) = (count(&dir.join("mods"), &[".jar"]), count(&dir.join("mods").join(&meta.mc_version), &[".jar"]));

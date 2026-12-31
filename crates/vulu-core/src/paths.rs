@@ -76,6 +76,9 @@ impl Paths {
     pub fn playtime(&self) -> PathBuf {
         self.data.join("playtime.json")
     }
+    pub fn last_run(&self) -> PathBuf {
+        self.data.join("last-run.json")
+    }
     pub fn logs(&self) -> PathBuf {
         self.data.join("logs")
     }

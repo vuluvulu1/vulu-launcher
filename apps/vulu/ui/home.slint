@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon, IconButton, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot, Bar } from "widgets.slint";
+import { HomeBoxes, BoxesView } from "boxes.slint";
 
 export struct InstanceRow {
     name: string,
@@ -138,17 +139,19 @@ component SideJob inherits Rectangle {
 component GlassButton inherits Rectangle {
     in property <string> icon;
     in property <string> text;
+    /// yalnız simge (dar yerde)
+    in property <bool> compact;
     callback clicked();
-    height: 54px; width: gl.preferred-width + 58px;
+    height: 54px; width: root.compact ? 54px : gl.preferred-width + 58px;
     border-radius: Theme.radius-lg;
     background: gt.pressed ? #ffffff38 : gt.has-hover ? #ffffff2b : #ffffff1a;
     animate background { duration: Theme.quick; }
     accessible-role: button; accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
     HorizontalLayout {
-        alignment: center; spacing: 9px;
+        alignment: center; spacing: root.compact ? 0px : 9px;
         Icon { name: root.icon; tint: Theme.ink-bright; size: 16px; y: (parent.height - self.height) / 2; }
-        gl := Text { text: root.text; color: Theme.ink-bright; font-size: 14px; font-weight: 500; vertical-alignment: center; }
+        gl := Text { visible: !root.compact; width: root.compact ? 0px : self.preferred-width; text: root.text; color: Theme.ink-bright; font-size: 14px; font-weight: 500; vertical-alignment: center; }
     }
     gt := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
@@ -216,6 +219,26 @@ export component HomeScreen inherits Rectangle {
             root.enter = 1;
         }
     }
+    /// sağdaki kutular
+    in property <BoxesView> boxes;
+    out property <length> boxes-room: column.room;
+    callback boxes-resized();
+    callback boxes-edit(bool);
+    callback boxes-pick(bool);
+    callback boxes-search();
+    callback boxes-filter(string);
+    callback box-toggle(int);
+    callback box-grab(length);
+    callback box-drag(length);
+    callback box-drop();
+    callback box-open(int);
+    property <bool> boxes-shown: root.count > 0 && (root.boxes.any || root.boxes.edit);
+    property <bool> narrow: root.width < 960px;
+    property <length> boxes-w: root.narrow ? 240px : 272px;
+    property <length> boxes-margin: root.narrow ? 16px : 20px;
+    // kutular açıkken paketin adı ve düğmeleri soldaki yere sığar
+    property <length> pack-w: min(root.width - root.side-w - 36px - (root.boxes-shown ? root.boxes-w + root.boxes-margin + 16px : 36px), 640px);
+    property <length> play-w: root.pack-w < 380px ? 210px : 230px;
     property <int> count: root.instances.length;
     property <InstanceRow> cur: root.count > 0 ? root.instances[root.selected] : { name: "", meta: "", update: false };
     property <length> side-w: 220px;
@@ -360,7 +383,7 @@ export component HomeScreen inherits Rectangle {
             width: parent.width; height: parent.height;
             opacity: root.enter;
             if root.count > 0: VerticalLayout {
-                x: 36px; width: min(parent.width - 72px, 640px);
+                x: 36px; width: root.pack-w;
                 y: 60px + (1 - root.enter) * 10px; height: parent.height - 60px - root.bar-h - 26px;
                 alignment: end; spacing: 0px;
                 if root.cur.has-logo: HorizontalLayout {
@@ -392,12 +415,13 @@ export component HomeScreen inherits Rectangle {
                 HorizontalLayout {
                     alignment: start; spacing: 10px; height: 54px;
                     PlayButton {
+                        width: root.play-w;
                         kind: root.play-kind; text: root.play-text;
                         clicked => { root.play(); }
                     }
-                    GlassButton { icon: "gear"; text: @tr("Paket ayarları"); clicked => { root.open-modal(11); } }
+                    GlassButton { compact: root.pack-w < 400px; icon: "gear"; text: @tr("Paket ayarları"); clicked => { root.open-modal(11); } }
                     // yalnız oyun penceresi açılana kadar
-                    if root.play-kind == 1: GlassButton { icon: "close"; text: @tr("Durdur"); clicked => { root.cancel-play(); } }
+                    if root.play-kind == 1: GlassButton { compact: root.pack-w < 540px; icon: "close"; text: @tr("Durdur"); clicked => { root.cancel-play(); } }
                 }
                 // sabit yükseklik: ileti gelip gidince düğme oynamasın
                 Rectangle {
@@ -409,10 +433,30 @@ export component HomeScreen inherits Rectangle {
                     }
                     // hazırlık çubuğu: Oyna düğmesinin genişliğinde (oranı belirsizse kayan parça)
                     if root.play-kind == 1: Bar {
-                        x: 0; y: 34px; width: 230px;
+                        x: 0; y: 34px; width: root.play-w;
                         pct: root.play-progress >= 0 ? round(root.play-progress * 100) : -1;
                     }
                 }
+            }
+        }
+
+        column := HomeBoxes {
+            x: parent.width - self.width - root.boxes-margin; y: 58px;
+            width: root.boxes-w; height: parent.height - self.y - root.bar-h - 14px;
+            visible: root.boxes-shown;
+            v: root.boxes;
+            resized => { root.boxes-resized(); }
+            edit(on) => { root.boxes-edit(on); }
+            pick(on) => { root.boxes-pick(on); }
+            toggle(i) => { root.box-toggle(i); }
+            grab(y) => { root.box-grab(y); }
+            drag(y) => { root.box-drag(y); }
+            drop => { root.box-drop(); }
+            search => { root.boxes-search(); }
+            filter(q) => { root.boxes-filter(q); }
+            open(i) => {
+                if (i == 1) { root.open-modal(11); } else if (i == 2) { root.open-modal(9); } else if (i == 4) { root.open-modal(14); }
+                else if (i == 5) { root.open-modal(2); } else { root.box-open(i); }
             }
         }
 
@@ -433,6 +477,10 @@ export component HomeScreen inherits Rectangle {
                 y: 1px; icon: "people"; text: @tr("Topluluk"); dot: root.dm-unread > 0 || root.friend-requests > 0;
                 accessible-description: root.dm-unread > 0 ? @tr("{} okunmamış mesaj", root.dm-unread) : root.friend-requests > 0 ? @tr("{} arkadaşlık isteği", root.friend-requests) : "";
                 clicked => { root.open-modal(13); }
+            }
+            if root.count > 0: IconButton {
+                icon: "boxes"; label: @tr("Ana ekranı düzenle"); tint: root.boxes.edit ? Theme.accent : Theme.ink;
+                clicked => { root.boxes-edit(!root.boxes.edit); }
             }
             IconButton { icon: "bell"; label: @tr("Duyuru"); dot: root.has-unseen; clicked => { root.open-modal(5); } }
         }

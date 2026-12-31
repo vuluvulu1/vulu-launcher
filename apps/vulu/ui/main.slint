@@ -14,6 +14,7 @@ import { BackupsBody, WorldRow, BackupRow } from "backups.slint";
 import { SettingsBody } from "settings.slint";
 import { PackSettingsBody, PackGameView } from "pack_settings.slint";
 import { PackInfoBody, InfoRow } from "pack_info.slint";
+import { BoxesView, BoxPlace, ModRow, PairRow } from "boxes.slint";
 import { AccountBody } from "account.slint";
 import { AnnounceBody } from "announce.slint";
 import { ConsoleBody } from "console.slint";
@@ -23,7 +24,7 @@ import { CommunityBody, ServersBody, CommunityView, ServersView, PersonRow, Serv
 import { RadioBody, RadioView, RadioRow } from "radio.slint";
 import { SetupWindow } from "setup.slint";
 import { UninstallWindow } from "uninstall.slint";
-export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow, PackGameView, InfoRow }
+export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow, PackGameView, InfoRow, BoxesView, BoxPlace, ModRow, PairRow }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -86,6 +87,18 @@ export component MainWindow inherits Window {
     in property <CfView> cf;
     in property <CfVerView> cf-ver;
     in property <bool> inst-cf;
+    in property <BoxesView> boxes;
+    out property <length> boxes-room: home.boxes-room;
+    callback boxes-resized();
+    callback boxes-edit(bool);
+    callback boxes-pick(bool);
+    callback boxes-search();
+    callback boxes-filter(string);
+    callback box-toggle(int);
+    callback box-grab(length);
+    callback box-drag(length);
+    callback box-drop();
+    callback box-open(int);
     in property <[InfoRow]> info-setup;
     in property <[InfoRow]> info-contents;
     in property <string> info-path;
@@ -408,6 +421,17 @@ export component MainWindow inherits Window {
         radio-toggle => { root.radio-toggle(); }
         set-volume(x) => { root.radio-volume(x); }
         skin: root.skin; has-skin: root.has-skin;
+        boxes: root.boxes;
+        boxes-resized => { root.boxes-resized(); }
+        boxes-edit(on) => { root.boxes-edit(on); }
+        boxes-pick(on) => { root.boxes-pick(on); }
+        boxes-search => { root.boxes-search(); }
+        boxes-filter(q) => { root.boxes-filter(q); }
+        box-toggle(i) => { root.box-toggle(i); }
+        box-grab(y) => { root.box-grab(y); }
+        box-drag(y) => { root.box-drag(y); }
+        box-drop => { root.box-drop(); }
+        box-open(i) => { root.box-open(i); }
     }
 
     // yeni mesaj notu: sağ altta, radyo şeridinin üstünde; tıklayınca sohbet açılır, birkaç saniyede kaybolur

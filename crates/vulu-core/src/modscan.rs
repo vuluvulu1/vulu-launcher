@@ -93,6 +93,55 @@ pub fn scan(instance_dir: &Path, loader: &str) -> Scan {
     Scan { mods, missing }
 }
 
+/// Jar'ın kendi tanımındaki adı ve sürümü. 1.12 ve öncesinin `mcmod.info` dosyası da okunur.
+pub fn describe(jar: &Path) -> (Option<String>, Option<String>) {
+    let Some(mut zip) = std::fs::File::open(jar).ok().and_then(|f| ZipArchive::new(f).ok()) else { return (None, None) };
+    // derlemede doldurulmamış yer tutucu ("${version}", "@VERSION@") sürüm değildir
+    let clean = |v: Option<String>| v.map(|v| v.trim().to_string()).filter(|v| !v.is_empty() && !v.contains("${") && !v.starts_with('@'));
+    let json = |t: &str| serde_json::from_str::<serde_json::Value>(t).ok();
+    let s = |v: &serde_json::Value| v.as_str().map(str::to_string);
+    if let Some(v) = text(&mut zip, "fabric.mod.json").and_then(|t| json(&t)) {
+        return (clean(s(&v["name"])), clean(s(&v["version"])));
+    }
+    if let Some(v) = text(&mut zip, "quilt.mod.json").and_then(|t| json(&t)) {
+        let q = &v["quilt_loader"];
+        return (clean(s(&q["metadata"]["name"])), clean(s(&q["version"])));
+    }
+    if let Some(t) = text(&mut zip, "META-INF/neoforge.mods.toml").or_else(|| text(&mut zip, "META-INF/mods.toml")) {
+        let (name, mut version) = toml_mod(&t);
+        if version.as_deref().is_some_and(|v| v.contains("jarVersion")) {
+            version = text(&mut zip, "META-INF/MANIFEST.MF")
+                .and_then(|m| m.lines().find_map(|l| l.strip_prefix("Implementation-Version:").map(str::to_string)));
+        }
+        return (clean(name), clean(version));
+    }
+    if let Some(v) = text(&mut zip, "mcmod.info").and_then(|t| json(&t)) {
+        let m = if v.is_array() { &v[0] } else { &v["modList"][0] };
+        return (clean(s(&m["name"])), clean(s(&m["version"])));
+    }
+    (None, None)
+}
+
+/// `[[mods]]` bölümündeki ilk modun adı ve sürümü.
+fn toml_mod(toml: &str) -> (Option<String>, Option<String>) {
+    let (mut name, mut version, mut inside) = (None, None, false);
+    for line in toml.lines().map(|l| strip_comment(l).trim()) {
+        if line.starts_with('[') {
+            if inside {
+                break;
+            }
+            inside = line.replace(' ', "") == "[[mods]]";
+        } else if inside && let Some((k, v)) = line.split_once('=') {
+            match k.trim() {
+                "displayName" => name = Some(unquote(v)),
+                "version" => version = Some(unquote(v)),
+                _ => {}
+            }
+        }
+    }
+    (name, version)
+}
+
 /// Instance'ta kurulu olmayan zorunlu bağımlılıklar.
 pub fn missing_dependencies(instance_dir: &Path, loader: &str) -> Vec<Missing> {
     if loader == "vanilla" {
@@ -477,6 +526,33 @@ mod tests {
 
     fn missing_ids(dir: &Path, loader: &str) -> Vec<String> {
         missing_dependencies(dir, loader).into_iter().map(|m| m.id).collect()
+    }
+
+    #[test]
+    fn describe_reads_name_and_version_of_every_format() {
+        use std::io::Write as _;
+        type Case<'a> = (&'a [(&'a str, &'a str)], Option<&'a str>, Option<&'a str>);
+        let d = tempfile::tempdir().unwrap();
+        let toml = "license=\"x\"\n[[mods]]\nmodId=\"jei\"\nversion=\"${file.jarVersion}\" # açıklama\ndisplayName=\"JEI\"\n[[dependencies.jei]]\nversion=\"9\"\n";
+        let cases: &[Case] = &[
+            (&[("fabric.mod.json", r#"{"id":"a","name":"Sodium","version":"0.6.13"}"#)], Some("Sodium"), Some("0.6.13")),
+            (&[("quilt.mod.json", r#"{"quilt_loader":{"version":"1.2","metadata":{"name":"Q"}}}"#)], Some("Q"), Some("1.2")),
+            (&[("META-INF/mods.toml", toml), ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nImplementation-Version: 15.2.0\r\n")], Some("JEI"), Some("15.2.0")),
+            (&[("mcmod.info", r#"[{"modid":"nei","name":"NotEnoughItems","version":"1.0.5.120"}]"#)], Some("NotEnoughItems"), Some("1.0.5.120")),
+            (&[("mcmod.info", r#"{"modListVersion":2,"modList":[{"name":"W","version":"${version}"}]}"#)], Some("W"), None),
+            (&[("a.class", "")], None, None),
+        ];
+        for (i, (files, name, version)) in cases.iter().enumerate() {
+            let p = d.path().join(format!("{i}.jar"));
+            let mut w = zip::ZipWriter::new(std::fs::File::create(&p).unwrap());
+            for (n, t) in *files {
+                w.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+                w.write_all(t.as_bytes()).unwrap();
+            }
+            w.finish().unwrap();
+            assert_eq!(describe(&p), (name.map(String::from), version.map(String::from)), "{i}");
+        }
+        assert_eq!(describe(&d.path().join("yok.jar")), (None, None));
     }
 
     #[test]

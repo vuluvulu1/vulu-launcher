@@ -39,6 +39,11 @@ fn change(path: &Path, f: impl FnOnce(&mut All)) {
     let _ = save_json(path, &all);
 }
 
+/// Paketin kaydı: toplam süre ve oturum sayısı.
+pub fn entry(path: &Path, folder: &str) -> Entry {
+    load_or_backup::<All>(path).remove(&key(folder)).unwrap_or_default()
+}
+
 /// Paket klasörü → toplam saniye.
 pub fn load(path: &Path) -> BTreeMap<String, u64> {
     let all: All = load_or_backup(path);
@@ -94,6 +99,7 @@ mod tests {
         std::fs::write(&p, r#"{"pack:vanilla":{"Seconds":9,"Sessions":1,"LastPlayed":null},"instance:a":{"Seconds":100,"Sessions":2,"LastPlayed":"2026-12-01T10:00:00Z"}}"#).unwrap();
         add(&p, "a", 20, true);
         add(&p, "b", 5, false);
+        assert_eq!((entry(&p, "a").sessions, entry(&p, "yok")), (3, Entry::default()));
         assert_eq!(load(&p), BTreeMap::from([("a".to_string(), 120), ("b".to_string(), 5)]));
         remove(&p, "a");
         let text = std::fs::read_to_string(&p).unwrap();

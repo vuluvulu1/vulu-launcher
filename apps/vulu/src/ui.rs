@@ -3,13 +3,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{Model, ComponentHandle, ModelRc, VecModel};
 use vulu_play::Stage;
 
 use crate::messages::{Msg, t};
 use crate::state::{Home, Modal, PlayButton, Screen};
 use crate::state::CfFileRow as StFile;
-use crate::{CareRow, ChangeRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InfoRow, InstanceRow, MainWindow, ManualRow, PackGameView, PackRow, WorldRow};
+use crate::{BoxPlace, BoxesView, ModRow, PairRow, CareRow, ChangeRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InfoRow, InstanceRow, MainWindow, ManualRow, PackGameView, PackRow, WorldRow};
 use crate::state::CfState;
 use vulu_core::backups::Kind;
 
@@ -323,6 +323,87 @@ pub fn cf_ver_view(h: &Home) -> CfVerView {
     CfVerView { files: file_rows(&c.versions), status: status.into(), error: c.versions_error.is_some(), enabled: h.cf_can_switch() }
 }
 
+/// Teknik bilgilere bellek satırını ekler (panelde değişebildiği için o anki seçimden).
+pub(crate) fn add_memory(rows: &mut Vec<crate::pack_info::Row>, h: &Home) {
+    let ram = h.current().map_or(0, |c| c.ram_gb);
+    let general = if h.settings.ram_gb > 0 { h.settings.ram_gb } else { 4 };
+    let memory = if ram > 0 { format!("{ram} GB") } else { t(Msg::InfoMemoryGeneral).replace("{}", &general.to_string()) };
+    rows.insert(3.min(rows.len()), (t(Msg::InfoMemory).into(), memory));
+}
+
+/// Kutuların satırları ve yerleri. `room`: sütunun görünen boyu.
+pub fn sync_boxes(ui: &MainWindow, h: &Home, room: f32) {
+    let info = |v: Vec<crate::pack_info::Row>| model(v.into_iter().map(|(l, v)| InfoRow { label: l.into(), value: v.into() }));
+    let pairs = |v: &[crate::boxes::Pair]| model(v.iter().map(|p| PairRow { name: p.name.as_str().into(), value: p.value.as_str().into(), detail: p.detail.as_str().into() }));
+    let b = &h.boxes;
+    let tech = h.box_tech();
+    let mods = h.box_mods();
+    let mut v = BoxesView {
+        any: !b.kinds.is_empty(),
+        edit: b.edit,
+        pick: b.pick,
+        search: b.search,
+        dragging: b.drag.map_or(-1, |d| d.kind as i32),
+        copy: match h.current() {
+            Some(c) if !tech.is_empty() => info_text(&c.name, tech.iter()).into(),
+            _ => "".into(),
+        },
+        mod_count: if b.data.folder.is_empty() || mods.is_empty() && b.filter.is_empty() { "".into() } else { b.data.mods.len().to_string().into() },
+        world_count: if h.box_worlds().is_empty() { "".into() } else { b.data.world_count.to_string().into() },
+        mods: model(mods.iter().map(|m| ModRow { name: m.name.as_str().into(), version: m.version.as_str().into(), on: m.on })),
+        tech: info(tech),
+        run: info(h.box_run()),
+        time: info(h.box_time()),
+        worlds: pairs(h.box_worlds()),
+        servers: pairs(&h.box_servers()),
+        shots: model(h.box_shots().iter().map(|s| slint::Image::from_rgb8(s.clone()))),
+        ..Default::default()
+    };
+    let (places, total) = h.box_places(room);
+    v.total = total;
+    v.places = model(places.iter().enumerate().map(|(i, p)| {
+        let y = b.drag.filter(|d| d.kind as usize == i).map_or(p.y, |d| d.y);
+        BoxPlace { on: p.on, y, h: p.h }
+    }));
+    // aynı içerik yeniden yazılmaz: mod listesinin kaydığı yer ve animasyonlar korunur
+    BOXES.with(|last| {
+        let mut last = last.borrow_mut();
+        if let Some(old) = last.as_ref() {
+            keep(&mut v.mods, &old.mods);
+            keep(&mut v.tech, &old.tech);
+            keep(&mut v.run, &old.run);
+            keep(&mut v.time, &old.time);
+            keep(&mut v.worlds, &old.worlds);
+            keep(&mut v.servers, &old.servers);
+            keep(&mut v.shots, &old.shots);
+            // yerler satır satır yazılır: kutu yeniden kurulmaz, kayarak yer değiştirir
+            for (i, p) in v.places.iter().enumerate() {
+                if old.places.row_data(i).as_ref() != Some(&p) {
+                    old.places.set_row_data(i, p);
+                }
+            }
+            v.places = old.places.clone();
+        }
+        *last = Some(v.clone());
+    });
+    ui.set_boxes(v);
+}
+
+/// İçerik değişmediyse eski model kalır.
+fn keep<T: PartialEq>(new: &mut ModelRc<T>, old: &ModelRc<T>) {
+    if new.iter().eq(old.iter()) {
+        *new = old.clone();
+    }
+}
+
+fn model<T: Clone + 'static>(rows: impl Iterator<Item = T>) -> ModelRc<T> {
+    ModelRc::from(Rc::new(VecModel::from(rows.collect::<Vec<_>>())))
+}
+
+thread_local! {
+    static BOXES: std::cell::RefCell<Option<BoxesView>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Panoya giden bilgiler (destek isterken yapıştırmak için). Klasör yolu yok: Windows kullanıcı adını taşır.
 fn info_text<'a>(name: &str, rows: impl Iterator<Item = &'a crate::pack_info::Row>) -> String {
     let mut out = format!("{name}\nvulu {}\n", vulu_core::VERSION);
@@ -392,6 +473,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_instances(ModelRc::from(Rc::new(VecModel::from(rows))));
     ui.set_selected(h.selected as i32);
     sync_backdrop(ui, h);
+    sync_boxes(ui, h, ui.get_boxes_room());
     let packs: Vec<PackRow> = h
         .packs
         .iter()
@@ -460,8 +542,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     let (mut setup, mut contents, mut path, mut copy) = (vec![], vec![], String::new(), String::new());
     if let Some((c, i)) = info {
         (setup, contents, path) = (i.setup, i.content, i.path);
-        let memory = if ram > 0 { format!("{ram} GB") } else { t(Msg::InfoMemoryGeneral).replace("{}", &general.to_string()) };
-        setup.insert(3.min(setup.len()), (t(Msg::InfoMemory).into(), memory));
+        add_memory(&mut setup, h);
         copy = info_text(&c.name, setup.iter().chain(&contents));
     }
     let rows = |v: Vec<crate::pack_info::Row>| {
@@ -925,5 +1006,78 @@ mod tests {
         assert!(none("Aç") && none("Sil"));
         ui.set_content(view(false, false));
         assert!(none("Aç") && none("Sil") && none("CurseForge'dan ekle") && none("Bilgisayardan ekle"));
+    }
+
+    #[test]
+    fn home_boxes_edit_drag_and_choose() {
+        use crate::boxes::{Data, Kind, ModLine};
+        use slint::platform::{PointerEventButton as B, WindowEvent as E};
+        let ui = window();
+        ui.set_screen(2);
+        ui.set_entered(true);
+        ui.window().set_size(slint::LogicalSize::new(1040.0, 640.0));
+        let mut home = Home { instances: vec![crate::state::InstanceView { folder: "p".into(), name: "Paket".into(), ..Default::default() }], ..Default::default() };
+        home.screen = crate::state::Screen::Home;
+        home.boxes.data = Data {
+            folder: "p".into(),
+            setup: vec![("Minecraft".into(), "1.21.1".into())],
+            mods: (0..300).map(|i| ModLine { name: format!("Mod {i:03}"), version: "2.0".into(), on: true }).collect(),
+            ..Default::default()
+        };
+        let h = Rc::new(RefCell::new(home));
+        render(&ui, &h.borrow());
+        let find = |l: &str| ElementHandle::find_by_accessible_label(&ui, l).next();
+        assert!(find("Minecraft: 1.21.1").is_some());
+        assert!(find("Mod 000").is_some() && find("Mod 299").is_none(), "yalnız görünen satırlar kurulur");
+        assert_eq!(ui.get_boxes_room(), 640.0 - 58.0 - 50.0 - 14.0);
+
+        let (w, h2) = (ui.as_weak(), h.clone());
+        ui.on_boxes_edit(move |on| {
+            h2.borrow_mut().on_boxes_edit(on);
+            render(&w.unwrap(), &h2.borrow());
+        });
+        el(&ui, "Ana ekranı düzenle").invoke_accessible_default_action();
+        assert!(find("Kaldır: Teknik").is_some());
+
+        // Teknik kutusunu Modlar'ın altına sürükle
+        let place = |f: fn(&mut Home, f32, f32)| {
+            let (w, h) = (ui.as_weak(), h.clone());
+            move |y: f32| {
+                let ui = w.unwrap();
+                let room = ui.get_boxes_room();
+                f(&mut h.borrow_mut(), y, room);
+                sync_boxes(&ui, &h.borrow(), room);
+            }
+        };
+        ui.on_box_grab(place(|h, y, r| h.on_box_grab(y, r)));
+        ui.on_box_drag(place(|h, y, r| h.on_box_drag(y, r)));
+        let (w, h2) = (ui.as_weak(), h.clone());
+        ui.on_box_drop(move || {
+            h2.borrow_mut().on_box_drop();
+            render(&w.unwrap(), &h2.borrow());
+        });
+        let at = |y: f32| slint::LogicalPosition::new(860.0, y);
+        ui.window().dispatch_event(E::PointerMoved { position: at(70.0) });
+        ui.window().dispatch_event(E::PointerPressed { position: at(70.0), button: B::Left });
+        ui.window().dispatch_event(E::PointerMoved { position: at(300.0) });
+        assert_eq!(h.borrow().boxes.drag.map(|d| d.kind), Some(Kind::Tech));
+        ui.window().dispatch_event(E::PointerMoved { position: at(520.0) });
+        ui.window().dispatch_event(E::PointerReleased { position: at(520.0), button: B::Left });
+        assert_eq!(h.borrow().boxes.kinds, [Kind::Mods, Kind::Tech]);
+        assert!(h.borrow().boxes.drag.is_none());
+
+        // seçim listesi
+        h.borrow_mut().boxes.pick = true;
+        render(&ui, &h.borrow());
+        let (w, h2) = (ui.as_weak(), h.clone());
+        ui.on_box_toggle(move |i| {
+            h2.borrow_mut().on_box_toggle(i as usize);
+            render(&w.unwrap(), &h2.borrow());
+        });
+        let row = el(&ui, "Dünyalar");
+        assert_eq!(row.accessible_checked(), Some(false));
+        row.invoke_accessible_default_action();
+        assert_eq!(el(&ui, "Dünyalar").accessible_checked(), Some(true));
+        assert_eq!(h.borrow().boxes.kinds, [Kind::Mods, Kind::Tech, Kind::Worlds]);
     }
 }

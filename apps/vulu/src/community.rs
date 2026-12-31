@@ -505,7 +505,7 @@ pub fn community_view(h: &Home) -> CommunityView {
     }
 }
 
-fn status_text(st: Option<&Result<ServerStatus, String>>) -> (String, bool) {
+pub(crate) fn status_text(st: Option<&Result<ServerStatus, String>>) -> (String, bool) {
     match st {
         None => ("…".into(), false),
         Some(Ok(s)) => (format!("{}/{} · {} ms", s.players, s.max_players, s.ping_ms), true),

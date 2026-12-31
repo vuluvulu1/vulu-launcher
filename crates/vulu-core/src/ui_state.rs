@@ -31,6 +31,9 @@ pub struct UiState {
     /// Instance klasörü → oyun penceresinin genelde kaç saniyede açıldığı.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub boot_secs: BTreeMap<String, u32>,
+    /// Ana ekranın sağındaki kutular, sırasıyla (`boxes::Kind::id`); seçilmediyse yok.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_boxes: Option<Vec<String>>,
 }
 
 impl UiState {
