@@ -65,7 +65,6 @@ export component CfBody inherits VerticalLayout {
     callback back();
     callback select-file(int);
     callback install();
-    callback import-zip();
     callback cancel-job();
     /// İçerik modu: instance'a göre süzülür, her satırda Kur; modpack ayrıntısı, yükleyici ve zip yok.
     in property <bool> content-mode;
@@ -138,7 +137,6 @@ export component CfBody inherits VerticalLayout {
         GhostButton { icon: "left"; text: @tr("Önceki"); enabled: root.v.has-prev && !root.job-active; clicked => { root.page(-1); } }
         GhostButton { icon: "right"; text: @tr("Sonraki"); enabled: root.v.has-next && !root.job-active; clicked => { root.page(1); } }
         Rectangle { }
-        if !root.content-mode: GhostButton { icon: "folder"; text: @tr("Zip içe aktar…"); enabled: !root.job-active; clicked => { root.import-zip(); } }
     }
 
     if root.v.detail-open: HorizontalLayout {

@@ -364,8 +364,17 @@ msgstr "Newest"
 msgid "Yükleyici"
 msgstr "Loader"
 
-msgid "Zip içe aktar…"
-msgstr "Import zip…"
+msgid "İçe aktar"
+msgstr "Import"
+
+msgid "zip, Prism, MultiMC"
+msgstr "zip, Prism, MultiMC"
+
+msgid "CurseForge, Prism Launcher, MultiMC ya da Technic paketinin zip dosyasını seç."
+msgstr "Choose the zip file of a CurseForge, Prism Launcher, MultiMC or Technic pack."
+
+msgid "Prism ya da MultiMC'de kurulu bir paketi doğrudan almak için paketin klasöründeki instance.cfg dosyasını seç. Dünyaların ve ayarların da gelir, oradaki paket yerinde kalır."
+msgstr "To bring over a pack installed in Prism or MultiMC, choose the instance.cfg file in its folder. Your worlds and settings come too; the original stays where it is."
 
 msgid "alpha"
 msgstr "alpha"
