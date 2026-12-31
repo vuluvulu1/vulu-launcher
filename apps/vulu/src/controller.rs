@@ -3362,6 +3362,27 @@ mod tests {
         assert!(swapped(), "yerine koyma başarılı olunca UpdateApplied'dan önce bayrak kalkar");
     }
 
+    #[tokio::test]
+    async fn prism_folder_import_brings_icon_and_warns_about_custom_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("prism/Paket");
+        std::fs::create_dir_all(src.join(".minecraft")).unwrap();
+        std::fs::write(src.join(".minecraft/options.txt"), "lang:tr_tr\n").unwrap();
+        std::fs::write(src.join("instance.cfg"), "name=Paket\niconKey=benim\n").unwrap();
+        let parts = r#"{"components":[{"uid":"net.minecraft","version":"1.7.10"},{"uid":"custom.jarmod.1","cachedName":"OptiFine"}]}"#;
+        std::fs::write(src.join("mmc-pack.json"), parts).unwrap();
+        image::RgbImage::from_pixel(32, 32, image::Rgb([9, 8, 7])).save(src.join("benim.png")).unwrap();
+        let (w, got) = worker_with(dir.path(), None);
+        let cancel = w.take_install_job().unwrap();
+        assert!(w.import_foreign(&src.join("instance.cfg"), &cancel).await);
+        let ups = updates(&got);
+        let folder = ups.iter().find_map(|u| if let Update::Install(JobUpdate::Done { folder }) = u { Some(folder.clone()) } else { None }).expect("kuruldu");
+        assert!(crate::look::own(&w.paths.data, &folder, crate::art::Kind::Icon).is_some());
+        assert_eq!(std::fs::read_to_string(w.store().path_of(&folder).join("options.txt")).unwrap(), "lang:tr_tr\n");
+        assert!(ups.iter().any(|u| matches!(u, Update::Notice(n) if n.contains("OptiFine"))));
+        assert!(w.take_install_job().is_some(), "iş yuvası bırakıldı");
+    }
+
     // --- CurseForge ---
 
     use crate::state::CfKey;
