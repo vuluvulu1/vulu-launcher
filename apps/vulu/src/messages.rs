@@ -147,6 +147,8 @@ pub enum Msg {
     CfOffline,
     CfGameRunning,
     PickModpack,
+    /// Paketin kurulamayan özel parçaları.
+    ImportParts,
     CfSearching,
     CfNoResults,
     /// "{} sonuç · sayfa {}/{}"
@@ -356,6 +358,7 @@ pub const ALL: &[Msg] = &[
     Msg::CfOffline,
     Msg::CfGameRunning,
     Msg::PickModpack,
+    Msg::ImportParts,
     Msg::CfSearching,
     Msg::CfNoResults,
     Msg::CfCount,
@@ -727,7 +730,11 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
         Msg::RadioGenreTurkPop => ("Türkçe pop", "Turkish pop"),
         Msg::RadioGenreElectronic => ("Elektronik", "Electronic"),
         Msg::ShareOffline => ("Çevrimdışıyken günlük paylaşılamaz.", "Logs can't be shared while offline."),
-        Msg::PickModpack => ("CurseForge modpack zip'i seç", "Choose a CurseForge modpack zip"),
+        Msg::PickModpack => ("Paket seç (CurseForge, Prism, MultiMC, Technic)", "Choose a pack (CurseForge, Prism, MultiMC, Technic)"),
+        Msg::ImportParts => (
+            "Paket alındı ama şu özel parçaları launcher kuramıyor, oyun açılmayabilir: {}",
+            "Pack imported, but the launcher cannot install these custom parts and the game may not start: {}",
+        ),
         Msg::IssueNotAbsolute => ("Tam bir klasör yolu yaz (ör. /home/ali/vulu)", "Enter a full folder path (e.g. /home/ali/vulu)"),
     };
     match lang {

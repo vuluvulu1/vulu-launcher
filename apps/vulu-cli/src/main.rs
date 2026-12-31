@@ -16,6 +16,7 @@ const USAGE: &str = "kullanım:
   vulu-cli pack list | install <ad|id> | update <ad|id>
   vulu-cli pack publish <klasör> [--dry-run] [--note N] [--out ZIP] [--force]
                                       (admin) bağlı paketi günceller; --dry-run hiçbir şey yüklemez
+  vulu-cli import <zip|instance.cfg>  Prism, MultiMC ya da Technic paketini içe aktarır
   vulu-cli instances                  kurulu instance'lar
   vulu-cli legacy [--data DIR]        eski launcher verisini yalnız okuyup listeler
   vulu-cli launch --instance <klasör> [--smoke] [--verify] [--world W]
@@ -104,6 +105,7 @@ async fn main() -> Result<()> {
             let opts = commands::PublishOpts { folder: folder.to_string(), dry_run: o.dry_run, note: o.note.clone(), out: o.out.clone(), force: o.force };
             commands::pack_publish(&Ctx::new(paths)?, opts).await
         }
+        ["import", path] => commands::import(&paths, std::path::Path::new(path)),
         ["instances"] => commands::instances(&paths),
         ["legacy"] => {
             let legacy = match &o.data {

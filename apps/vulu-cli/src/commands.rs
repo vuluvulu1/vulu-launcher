@@ -212,6 +212,18 @@ pub async fn pack_install(ctx: &Ctx, key: &str, update: bool) -> Result<()> {
     Ok(())
 }
 
+pub fn import(paths: &Paths, path: &std::path::Path) -> Result<()> {
+    let cancel = CancellationToken::new();
+    let log = |s: &str, pct: Option<u8>| if pct.is_none() { eprintln!("{s}") };
+    let store = InstanceStore::new(&paths.instances());
+    let Some(i) = vulu_core::prism::import(&store, path, &Job { cancel: &cancel, log: &log })? else { bail!("Prism, MultiMC ya da Technic paketi değil") };
+    println!("{}: {} {} {}", i.meta.folder, i.meta.mc_version, i.meta.loader, i.meta.loader_version.as_deref().unwrap_or(""));
+    for u in &i.unsupported {
+        println!("  desteklenmiyor: {u}");
+    }
+    Ok(())
+}
+
 pub fn instances(paths: &Paths) -> Result<()> {
     let list = InstanceStore::new(&paths.instances()).list();
     if list.is_empty() {

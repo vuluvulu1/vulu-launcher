@@ -1567,15 +1567,48 @@ impl Worker {
     }
 
     async fn cf_import_zip(&self) {
-        let Some(path) = pick_file(t(Msg::PickModpack), "zip", &["zip"]).await else {
+        let Some(path) = pick_file(t(Msg::PickModpack), "zip, instance.cfg", &["zip", "cfg"]).await else {
             // seçici kapatıldı: arayüzün açtığı iş kapanır
             self.send(Update::Install(JobUpdate::Cancelled));
             return;
         };
         let Some(cancel) = self.take_install_job() else { return };
+        if self.import_foreign(&path, &cancel).await {
+            return;
+        }
         let log = self.job_log(Update::Install);
         let r = cf_modpack::import_zip(&self.net, &self.store(), &path, &Job { cancel: &cancel, log: &*log }).await;
         self.finish_install(r, &cancel).await;
+    }
+
+    /// Prism, MultiMC ya da Technic paketi: kurar ve işi bitirir. Dosya başka biçimdeyse `false`.
+    async fn import_foreign(&self, path: &std::path::Path, cancel: &CancellationToken) -> bool {
+        let (store, p, c, log) = (self.store(), path.to_path_buf(), cancel.clone(), self.job_log(Update::Install));
+        let r = tokio::task::spawn_blocking(move || vulu_core::prism::import(&store, &p, &Job { cancel: &c, log: &*log })).await.expect("içe aktarma görevi");
+        let done = match r {
+            Ok(None) => return false,
+            Ok(Some(i)) => i,
+            Err(e) => {
+                self.finish_job(&self.install_job, Update::Install, Err(e), cancel).await;
+                return true;
+            }
+        };
+        let folder = done.meta.folder.clone();
+        if let Some(icon) = done.icon
+            && let Err(e) = crate::look::set_bytes(&self.paths.data, &folder, crate::art::Kind::Icon, &icon)
+        {
+            tracing::warn!("paketin simgesi alınamadı: {e}");
+        }
+        // Kendi ayarlarıyla gelen paketin dili, sesi, tuşları değişmez
+        if self.store().path_of(&folder).join("options.txt").exists() {
+            self.finish_job(&self.install_job, Update::Install, Ok(folder), cancel).await;
+        } else {
+            self.finish_install(Ok(done.meta), cancel).await;
+        }
+        if !done.unsupported.is_empty() {
+            self.send(Update::Notice(t(Msg::ImportParts).replace("{}", &done.unsupported.join(", "))));
+        }
+        true
     }
 
     /// Bir instance'ta uzun iş başlatır: oyun o instance'ta açıksa `game_msg` ile `Failed`, başka iş sürüyorsa `Refused`.

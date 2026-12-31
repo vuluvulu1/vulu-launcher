@@ -68,7 +68,12 @@ pub fn set(data: &Path, folder: &str, kind: Kind, from: &Path) -> Result<(), Str
     if size > MAX_BYTES {
         return Err(t(Msg::LookTooBig).into());
     }
-    let img = art::decode(&std::fs::read(from).map_err(|_| bad())?).map_err(|_| bad())?;
+    set_bytes(data, folder, kind, &std::fs::read(from).map_err(|_| bad())?)
+}
+
+/// `set`, resim dosyasının içeriğiyle (içe aktarılan paketin simgesi).
+pub fn set_bytes(data: &Path, folder: &str, kind: Kind, bytes: &[u8]) -> Result<(), String> {
+    let img = art::decode(bytes).map_err(|_| t(Msg::LookUnreadable).to_string())?;
     if kind == Kind::Cover && (img.width() < 320 || img.height() < 180) {
         return Err(t(Msg::LookTooSmall).into());
     }
