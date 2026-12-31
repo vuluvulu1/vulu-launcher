@@ -244,6 +244,7 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
     let (session, agent_jvm) = session_for(outcome, p.account)?;
     (p.events)(Event::Log(note));
 
+    ready.prepared.place_resources(&dir).map_err(|e| PlayError::Other(e.into()))?;
     let user_jvm: Vec<String> = settings.jvm_args.as_deref().unwrap_or("").split_whitespace().map(str::to_string).collect();
     let ctx = LaunchContext {
         core: p.paths.core(),

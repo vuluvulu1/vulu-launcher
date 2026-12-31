@@ -34,8 +34,8 @@ component PanelTab inherits Rectangle {
     t := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
-/// Paket paneli: kapak şeridinde simge, ad ve RAM; altında sekmeler (İçerik, Yedekler, Doğrula, Sürüm). Sekme, açık
-/// katmanın numarasıdır (11 içerik, 9 yedekler, 2 doğrula, 10 sürüm): Rust tarafı katman açılınca verisini yükler.
+/// Paket paneli: kapak şeridinde simge, ad ve RAM; altında sekmeler (İçerik, Dünyalar, Ayarlar, Bilgi, Sürüm). Sekme, açık
+/// katmanın numarasıdır (11 içerik, 9 yedekler, 16 ayarlar, 2 bilgi, 10 sürüm): Rust tarafı katman açılınca verisini yükler.
 /// Altta klasör, kısayol ve (onaylı) silme.
 export component PackPanel inherits Rectangle {
     in property <bool> open;
@@ -132,7 +132,7 @@ export component PackPanel inherits Rectangle {
                 if !root.confirm: PanelTab { text: @tr("İçerik"); on: root.tab == 11; clicked => { root.select-tab(11); } }
                 if !root.confirm: PanelTab { text: @tr("Dünyalar"); on: root.tab == 9; clicked => { root.select-tab(9); } }
                 if !root.confirm: PanelTab { text: @tr("Ayarlar"); on: root.tab == 16; clicked => { root.select-tab(16); } }
-                if !root.confirm: PanelTab { text: @tr("Doğrula"); on: root.tab == 2; clicked => { root.select-tab(2); } }
+                if !root.confirm: PanelTab { text: @tr("Bilgi"); on: root.tab == 2; clicked => { root.select-tab(2); } }
                 if !root.confirm && root.cf: PanelTab { text: @tr("Sürüm"); on: root.tab == 10; clicked => { root.select-tab(10); } }
                 if root.confirm: Text {
                     text: @tr("Klasörüyle birlikte silinsin mi? Bu geri alınamaz."); color: Theme.danger-soft; font-size: 12.5px;
@@ -168,66 +168,39 @@ export component PackPanel inherits Rectangle {
     }
 }
 
-/// Doğrula sekmesi: dosyaları denetler ve onarır; iş satırı ve sonuç.
-export component VerifyBody inherits VerticalLayout {
-    in property <bool> busy;
-    in property <bool> job-active;
-    in property <string> job-text;
-    in property <int> job-pct: -1;
-    in property <string> verify-msg;
-    in property <bool> verify-ok;
-    in property <string> modpack-version;
-    callback verify();
-    callback cancel-job();
-    spacing: 12px;
-    alignment: start;
-    Rectangle {
-        height: 84px; border-radius: 10px; background: Theme.card; border-width: 1px; border-color: Theme.line;
-        HorizontalLayout {
-            padding: 16px; spacing: 14px;
-            Rectangle {
-                width: 46px; height: 46px; y: (parent.height - self.height) / 2; border-radius: 10px; background: Theme.accent-soft;
-                Icon { name: "shield"; tint: Theme.accent-edge; size: 22px; }
-            }
-            VerticalLayout {
-                alignment: center; spacing: 3px; horizontal-stretch: 1;
-                Text { text: @tr("Dosyaları doğrula"); color: Theme.ink-bright; font-size: 14px; font-weight: 600; }
-                Text { text: @tr("Eksik ya da bozuk dosyaları bulur ve yeniden indirir. Dünyalara ve ayarlara dokunmaz."); color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-            }
-            PrimaryButton { y: (parent.height - self.height) / 2; width: 120px; icon: "shield"; text: @tr("Doğrula"); enabled: !root.busy; clicked => { root.verify(); } }
-        }
-    }
-    if root.job-active: JobStrip { text: root.job-text; pct: root.job-pct; cancel => { root.cancel-job(); } }
-    if root.verify-msg != "": Text { text: root.verify-msg; color: root.verify-ok ? Theme.ok : Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
-    if root.modpack-version != "": Text { text: @tr("Modpack sürümü: {}", root.modpack-version); color: Theme.muted; font-size: 12px; }
-}
-
 /// Elle indirilecek dosyalar: her biri için tarayıcıda aç, sonra hepsini denetle.
 export component ManualBody inherits VerticalLayout {
     in property <[ManualRow]> files;
+    in property <bool> running;
+    callback next();
     callback open-url(string);
     callback open-folder();
     callback recheck();
     spacing: 8px;
     Text {
-        text: @tr("CurseForge bu dosyaların launcher'dan indirilmesine izin vermiyor. Her birini tarayıcıda indir; launcher İndirilenler klasöründen alıp yerine koyar.");
+        text: @tr("Yapımcıları bu dosyaların launcher'dan indirilmesine izin vermiyor. Sırayla indir deyince sayfaları tarayıcında tek tek açılır; inen dosya yerine konunca sıradakine geçilir.");
         color: Theme.muted; font-size: 12px; wrap: word-wrap;
     }
-    Flickable {
-        content-height: rows.preferred-height;
-        rows := VerticalLayout {
-            spacing: 4px;
-            for f in root.files: RowCard {
-                height: 54px; hoverable: false;
-                HorizontalLayout {
-                    padding-left: 12px; padding-right: 8px; spacing: 8px;
-                    VerticalLayout {
-                        alignment: center; spacing: 1px;
-                        Text { text: f.title; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
-                        Text { text: f.file; color: Theme.muted; font-size: 11px; overflow: elide; }
-                        if f.status != "": Text { text: f.status; color: Theme.accent; font-size: 11px; overflow: elide; }
+    // kısa liste yukarıdan başlasın: yerini liste değil kutu kaplar
+    Rectangle {
+        vertical-stretch: 1;
+        Flickable {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            content-height: rows.preferred-height;
+            rows := VerticalLayout {
+                spacing: 4px;
+                for f in root.files: RowCard {
+                    height: 54px; hoverable: false;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 8px; spacing: 8px;
+                        VerticalLayout {
+                            alignment: center; spacing: 1px; horizontal-stretch: 1; min-width: 0;
+                            Text { text: f.title; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
+                            Text { text: f.file; color: Theme.muted; font-size: 11px; overflow: elide; }
+                            if f.status != "": Text { text: f.status; color: Theme.accent; font-size: 11px; overflow: elide; }
+                        }
+                        GhostButton { width: 150px; y: (parent.height - self.height) / 2; icon: "globe"; text: @tr("Tarayıcıda aç"); clicked => { root.open-url(f.url); } }
                     }
-                    GhostButton { y: (parent.height - self.height) / 2; icon: "globe"; text: @tr("Tarayıcıda aç"); clicked => { root.open-url(f.url); } }
                 }
             }
         }
@@ -235,7 +208,8 @@ export component ManualBody inherits VerticalLayout {
     HorizontalLayout {
         spacing: 8px; alignment: end;
         GhostButton { icon: "folder"; text: @tr("Klasörü aç"); clicked => { root.open-folder(); } }
-        PrimaryButton { width: 170px; icon: "refresh"; text: @tr("Şimdi denetle"); clicked => { root.recheck(); } }
+        GhostButton { icon: "refresh"; text: @tr("Şimdi denetle"); clicked => { root.recheck(); } }
+        PrimaryButton { width: 170px; icon: "download"; text: root.running ? @tr("Sıradakini aç") : @tr("Sırayla indir"); clicked => { root.next(); } }
     }
 }
 

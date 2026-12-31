@@ -15,6 +15,7 @@ pub mod modscan;
 pub mod pack_apply;
 pub mod pack_options;
 pub mod playtime;
+pub mod prism;
 pub mod publish;
 pub mod packs;
 pub mod paths;

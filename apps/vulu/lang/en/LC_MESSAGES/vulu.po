@@ -25,6 +25,12 @@ msgstr "Change"
 msgid "Dil"
 msgstr "Language"
 
+msgid "Sırayla indir"
+msgstr "Download in order"
+
+msgid "Sıradakini aç"
+msgstr "Open next"
+
 msgid "Dosya seç…"
 msgstr "Choose file…"
 
@@ -364,8 +370,17 @@ msgstr "Newest"
 msgid "Yükleyici"
 msgstr "Loader"
 
-msgid "Zip içe aktar…"
-msgstr "Import zip…"
+msgid "İçe aktar"
+msgstr "Import"
+
+msgid "zip, Prism, MultiMC"
+msgstr "zip, Prism, MultiMC"
+
+msgid "CurseForge, Prism Launcher, MultiMC ya da Technic paketinin zip dosyasını seç."
+msgstr "Choose the zip file of a CurseForge, Prism Launcher, MultiMC or Technic pack."
+
+msgid "Prism ya da MultiMC'de kurulu bir paketi doğrudan almak için paketin klasöründeki instance.cfg dosyasını seç. Dünyaların ve ayarların da gelir, oradaki paket yerinde kalır."
+msgstr "To bring over a pack installed in Prism or MultiMC, choose the instance.cfg file in its folder. Your worlds and settings come too; the original stays where it is."
 
 msgid "alpha"
 msgstr "alpha"
@@ -396,6 +411,12 @@ msgstr "Instance name"
 
 msgid "Kaynak paketleri"
 msgstr "Resource packs"
+
+msgid "Yayın"
+msgstr "Release"
+
+msgid "Alfa ve beta"
+msgstr "Alpha and beta"
 
 msgid "Minecraft sürümü"
 msgstr "Minecraft version"
@@ -508,8 +529,8 @@ msgstr "Share log"
 msgid "Masaüstüne kısayol"
 msgstr "Desktop shortcut"
 
-msgid "CurseForge bu dosyaların launcher'dan indirilmesine izin vermiyor. Her birini tarayıcıda indir; launcher İndirilenler klasöründen alıp yerine koyar."
-msgstr "CurseForge doesn't allow these files to be downloaded by the launcher. Download each in your browser; the launcher picks them up from your Downloads folder and puts them in place."
+msgid "Yapımcıları bu dosyaların launcher'dan indirilmesine izin vermiyor. Sırayla indir deyince sayfaları tarayıcında tek tek açılır; inen dosya yerine konunca sıradakine geçilir."
+msgstr "Their authors don't allow the launcher to download these files. Download in order opens their pages in your browser one at a time; once a file arrives and is put in place, the next page opens."
 
 msgid "Şimdi denetle"
 msgstr "Check now"
@@ -580,14 +601,29 @@ msgstr "♪ Now playing"
 msgid "Doğrula"
 msgstr "Verify"
 
-msgid "Eksik ya da bozuk dosyaları bulur ve yeniden indirir. Dünyalara ve ayarlara dokunmaz."
-msgstr "Finds missing or broken files and downloads them again. Worlds and settings are left alone."
+msgid "Eksik ya da bozuk dosyaları yeniden indirir; dünyalara ve ayarlara dokunmaz."
+msgstr "Downloads missing or broken files again; worlds and settings are left alone."
 
 msgid "Hazırlanıyor"
 msgstr "Getting ready"
 
-msgid "Modpack sürümü: {}"
-msgstr "Modpack version: {}"
+msgid "KURULUM"
+msgstr "SETUP"
+
+msgid "İÇERİK"
+msgstr "CONTENT"
+
+msgid "DOSYALAR"
+msgstr "FILES"
+
+msgid "Klasör"
+msgstr "Folder"
+
+msgid "Bilgileri kopyala"
+msgstr "Copy info"
+
+msgid "Bilgi"
+msgstr "Info"
 
 msgid "Sürüm"
 msgstr "Version"

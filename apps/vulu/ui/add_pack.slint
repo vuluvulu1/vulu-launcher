@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Bar, PrimaryButton, GhostButton, Icon, RowCard, Thumb } from "widgets.slint";
+import { Bar, JobStrip, PrimaryButton, GhostButton, Icon, RowCard, Thumb } from "widgets.slint";
 import { CfBody, CfView } from "curseforge.slint";
 import { CreateBody, CreateView } from "create_instance.slint";
 
@@ -88,7 +88,33 @@ component SourceCard inherits Rectangle {
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
-/// Paket ekle: vulu Packs, CurseForge, kendi instance'ım (yakında).
+/// Bilgisayardaki paketi alma: ne seçileceği ve dosya seçici.
+component ImportBody inherits VerticalLayout {
+    in property <bool> job-active;
+    in property <string> job-text;
+    in property <int> job-pct: -1;
+    in property <string> job-error;
+    callback pick();
+    callback cancel-job();
+    spacing: 12px; padding-top: 6px;
+    Text {
+        text: @tr("CurseForge, Prism Launcher, MultiMC ya da Technic paketinin zip dosyasını seç.");
+        color: Theme.ink; font-size: 13px; wrap: word-wrap;
+    }
+    Text {
+        text: @tr("Prism ya da MultiMC'de kurulu bir paketi doğrudan almak için paketin klasöründeki instance.cfg dosyasını seç. Dünyaların ve ayarların da gelir, oradaki paket yerinde kalır.");
+        color: Theme.muted; font-size: 12px; wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: start;
+        PrimaryButton { width: 150px; icon: "folder"; text: @tr("Dosya seç…"); enabled: !root.job-active; clicked => { root.pick(); } }
+    }
+    if root.job-active: JobStrip { text: root.job-text; pct: root.job-pct; cancel => { root.cancel-job(); } }
+    if !root.job-active && root.job-error != "": Text { text: root.job-error; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
+    Rectangle { vertical-stretch: 1; }
+}
+
+/// Paket ekle: vulu Packs, CurseForge, kendi instance'ım, bilgisayardan içe aktarma.
 export component AddPackBody inherits VerticalLayout {
     in property <[PackRow]> packs;
     in property <bool> job-active;
@@ -101,6 +127,7 @@ export component AddPackBody inherits VerticalLayout {
     in property <CreateView> create;
     in-out property <string> create-name;
     callback create-open();
+    callback create-pick-kind(int);
     callback create-pick-mc(int);
     callback create-pick-loader(int);
     callback create-pick-lv(int);
@@ -124,6 +151,7 @@ export component AddPackBody inherits VerticalLayout {
         SourceCard { icon: "box"; title: "vulu Packs"; note: @tr("hazır paketler"); active: root.source == 0; clicked => { root.source = 0; } }
         SourceCard { icon: "search"; title: "CurseForge"; note: @tr("modpack ara, kur"); active: root.source == 1; clicked => { root.source = 1; root.cf-open(); } }
         SourceCard { icon: "plus"; title: @tr("Kendi instance'ım"); note: @tr("sürüm ve yükleyici seç"); active: root.source == 2; clicked => { root.source = 2; } }
+        SourceCard { icon: "folder"; title: @tr("İçe aktar"); note: @tr("zip, Prism, MultiMC"); active: root.source == 3; clicked => { root.source = 3; } }
     }
     if root.source == 1: CfBody {
         vertical-stretch: 1;
@@ -136,13 +164,19 @@ export component AddPackBody inherits VerticalLayout {
         back => { root.cf-back(); }
         select-file(i) => { root.cf-select-file(i); }
         install => { root.cf-install(); }
-        import-zip => { root.cf-import-zip(); }
+        cancel-job => { root.cancel-job(); }
+    }
+    if root.source == 3: ImportBody {
+        vertical-stretch: 1;
+        job-active: root.job-active; job-text: root.job-text; job-pct: root.job-pct; job-error: root.job-error;
+        pick => { root.cf-import-zip(); }
         cancel-job => { root.cancel-job(); }
     }
     if root.source == 2: CreateBody {
         vertical-stretch: 1;
         v: root.create; name <=> root.create-name;
         open => { root.create-open(); }
+        pick-kind(i) => { root.create-pick-kind(i); }
         pick-mc(i) => { root.create-pick-mc(i); }
         pick-loader(i) => { root.create-pick-loader(i); }
         pick-lv(i) => { root.create-pick-lv(i); }

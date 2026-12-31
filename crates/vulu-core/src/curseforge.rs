@@ -72,6 +72,13 @@ pub struct CfLogo {
     pub url: Option<String>,
 }
 
+/// Proje sayfasındaki ekran görüntüsü.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CfScreenshot {
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct CfAuthor {
     #[serde(default)]
@@ -124,6 +131,8 @@ pub struct CfMod {
     pub authors: Vec<CfAuthor>,
     #[serde(default)]
     pub logo: Option<CfLogo>,
+    #[serde(default)]
+    pub screenshots: Vec<CfScreenshot>,
     #[serde(default)]
     pub date_modified: Option<String>,
     #[serde(default)]

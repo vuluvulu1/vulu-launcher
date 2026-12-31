@@ -9,6 +9,7 @@ use vulu_core::content::Kind as ContentKind;
 use vulu_core::packs::SharedPack;
 use vulu_core::settings::Settings;
 use vulu_core::ui_state::UiState;
+use vulu_launch::catalog::{McKind, McVersion};
 use vulu_play::{Event, Stage};
 
 pub use crate::controller::Cmd;
@@ -19,7 +20,7 @@ use crate::messages::{Msg, t};
 pub struct InstanceView {
     pub folder: String,
     pub name: String,
-    /// "26.3 · Fabric · rev 23"
+    /// "26.3 · Fabric 0.18.4 · rev 23"
     pub meta_line: String,
     /// "142 mod · 3 dünya · son oyun dün" (boş olabilir)
     pub facts: String,
@@ -216,6 +217,9 @@ pub const CREATE_LOADERS: [&str; 5] = ["vanilla", "fabric", "forge", "neoforge",
 pub struct CreateState {
     pub loaded: bool,
     pub loading: bool,
+    /// Bütün sürümler; ekranda `kind` türündekiler (`mc`) durur.
+    all: Vec<McVersion>,
+    pub kind: McKind,
     pub mc: Vec<String>,
     pub mc_sel: Option<usize>,
     /// `CREATE_LOADERS` içinde sıra.
@@ -271,13 +275,21 @@ impl CreateState {
         })
     }
 
-    fn set_options(&mut self, result: Result<Vec<String>, String>) {
+    fn of_kind(&self) -> Vec<String> {
+        self.all.iter().filter(|v| v.kind == self.kind).map(|v| v.id.clone()).collect()
+    }
+
+    fn set_options(&mut self, result: Result<Vec<McVersion>, String>) {
         self.loading = false;
         match result {
-            Ok(mut list) if !list.is_empty() => {
+            Ok(all) if !all.is_empty() => {
                 self.loaded = true;
+                self.all = all;
                 // liste gelmeden seçim değişmiş olamaz: düzenlemede yalnız şimdiki sürüm vardı
-                self.mc_sel = Some(Self::place(&mut list, self.want.as_ref().map(|w| w.0.clone())));
+                let want = self.want.as_ref().map(|w| w.0.clone());
+                self.kind = self.all.iter().find(|v| Some(&v.id) == want.as_ref()).map(|v| v.kind).unwrap_or_default();
+                let mut list = self.of_kind();
+                self.mc_sel = Some(Self::place(&mut list, want));
                 self.mc = list;
                 self.error = None;
                 self.followup = if self.want.is_some() { self.want_lv() } else { self.lv_cmd() };
@@ -299,7 +311,7 @@ impl CreateState {
                 self.lv = v;
                 self.error = None;
             }
-            Ok(_) => self.error = Some(t(Msg::CreateNeedLoaderVersion).into()),
+            Ok(_) => self.error = Some(t(Msg::CreateLoaderMissing).replace("{}", mc)),
             Err(e) => self.error = Some(e),
         }
     }
@@ -319,6 +331,8 @@ impl Default for CreateState {
         Self {
             loaded: false,
             loading: false,
+            all: vec![],
+            kind: McKind::Release,
             mc: vec![],
             mc_sel: None,
             loader: 1,
@@ -422,11 +436,8 @@ impl InstanceView {
     pub fn new(meta: &InstanceMeta, pack: Option<&SharedPack>) -> Self {
         let mut parts = vec![meta.mc_version.clone()];
         if meta.loader != "vanilla" {
-            let mut l = meta.loader.clone();
-            if let Some(first) = l.get_mut(0..1) {
-                first.make_ascii_uppercase();
-            }
-            parts.push(l);
+            let version = meta.loader_version.as_deref().unwrap_or("");
+            parts.push(format!("{} {version}", crate::pack_info::loader_name(&meta.loader)).trim_end().to_string());
         }
         if meta.shared_pack_id.is_some() {
             parts.push(format!("rev {}", meta.shared_pack_revision));
@@ -800,7 +811,7 @@ pub enum Update {
     /// Instance'ın modpack sürümleri.
     CfVersions { folder: String, result: Result<Vec<CfFileRow>, String> },
     /// Minecraft sürüm listesi (oluşturma formu).
-    CreateOptions { result: Result<Vec<String>, String> },
+    CreateOptions { result: Result<Vec<McVersion>, String> },
     LoaderVersions { loader: String, mc: String, result: Result<Vec<String>, String> },
     Created { folder: String },
     /// Paket düzenlendi ya da düzenlenemedi.
@@ -820,6 +831,8 @@ pub enum Update {
     /// Bakım katmanındaki "Kur" bitti: `remaining` hâlâ eksik olan kimlikler.
     /// Çökme kartından modlar kapatıldı (adları) ya da kapatılamadı.
     CareModOff { files: Vec<String>, result: Result<String, String> },
+    /// Bilgi sekmesinin verisi.
+    Info(crate::pack_info::PackInfo),
     /// Kaplanan yer ölçüldü.
     Storage(vulu_core::storage::Usage),
     /// Temizlik bitti: açılan yer (bayt) ya da neden yapılamadığı.
@@ -930,6 +943,8 @@ pub struct Home {
     pub care: CareState,
     /// Son dosya doğrulamanın sonucu: (başarılı mı, özet).
     pub verify_msg: Option<(bool, String)>,
+    /// Bilgi sekmesi (hangi paketin olduğu içinde yazar).
+    pub info: crate::pack_info::PackInfo,
     pub community: crate::community::CommunityState,
     pub dm: crate::dms::DmState,
     pub radio: crate::radio::RadioState,
@@ -953,6 +968,8 @@ pub struct Home {
     /// Elle indirilecek dosyaların son tarama durumu: ("mods/x.jar", metin).
     pub manual_status: Vec<(String, String)>,
     pub manual_scanning: bool,
+    /// "Sırayla indir": paket ve sayfası açılmış dosyaları; sonuncusu yerine konunca sıradakinin sayfası açılır.
+    pub manual_opened: (String, Vec<String>),
 }
 
 /// Konsoldaki "Günlüğü paylaş" akışı.
@@ -1018,6 +1035,7 @@ impl Default for Home {
             content: ContentState::default(),
             care: CareState::default(),
             verify_msg: None,
+            info: Default::default(),
             community: Default::default(),
             dm: Default::default(),
             radio: Default::default(),
@@ -1032,6 +1050,7 @@ impl Default for Home {
             instances_loaded: false,
             manual_status: Vec::new(),
             manual_scanning: false,
+            manual_opened: Default::default(),
         }
     }
 }
@@ -1269,9 +1288,40 @@ impl Home {
     /// Liste açıkken tarama turu.
     pub fn on_manual_tick(&mut self) -> Option<Cmd> {
         if self.modal != Modal::Manual {
+            // liste kapandı: yeniden açılınca kullanıcı istemeden sayfa açılmasın
+            self.manual_opened.1.clear();
             return None;
         }
+        let cur = self.current()?;
+        let arrived = self.manual_opened.0 == cur.folder
+            && self.manual_opened.1.last().is_some_and(|f| cur.pending_manual.iter().all(|m| m.file != *f));
+        if arrived && let Some(c) = self.open_next_manual() {
+            return Some(c);
+        }
         self.on_recheck()
+    }
+
+    /// "Sırayla indir" / "Sıradakini aç": sayfası açılmamış ilk dosyayı açar; hepsi açıldıysa baştan başlar.
+    pub fn on_manual_next(&mut self) -> Option<Cmd> {
+        let folder = self.current()?.folder.clone();
+        if self.manual_opened.0 != folder {
+            self.manual_opened = (folder, vec![]);
+        }
+        self.open_next_manual().or_else(|| {
+            self.manual_opened.1.clear();
+            self.open_next_manual()
+        })
+    }
+
+    fn open_next_manual(&mut self) -> Option<Cmd> {
+        let next = self.current()?.pending_manual.iter().find(|m| !self.manual_opened.1.contains(&m.file))?.clone();
+        self.manual_opened.1.push(next.file);
+        Some(Cmd::OpenUrl(next.url))
+    }
+
+    /// Bu paketin sayfaları sırayla açılıyor mu.
+    pub fn manual_running(&self) -> bool {
+        !self.manual_opened.1.is_empty() && self.current().is_some_and(|c| c.folder == self.manual_opened.0)
     }
 
     /// Satırın durumu ("mods/x.jar" için).
@@ -1471,6 +1521,7 @@ impl Home {
                 self.storage = StorageState { cleaning: self.storage.cleaning, ..Default::default() };
                 Some(Cmd::LoadStorage)
             }
+            Modal::Instance => self.current().map(|c| Cmd::LoadInfo(c.folder.clone())),
             Modal::Community => self.on_community_open(),
             Modal::Radio => self.on_radio_open(),
             Modal::Servers => self.on_servers_open(),
@@ -1770,6 +1821,21 @@ impl Home {
             return None;
         }
         c.mc_sel = Some(i);
+        c.error = None;
+        c.want = None;
+        c.lv_cmd()
+    }
+
+    /// Sürüm türü değişti (yayın, snapshot, alfa/beta): o türün en yenisi seçilir.
+    pub fn on_create_kind(&mut self, i: usize) -> Option<Cmd> {
+        let c = self.form_mut();
+        let kind = [McKind::Release, McKind::Snapshot, McKind::Old].get(i).copied()?;
+        if !c.loaded || c.loading || c.kind == kind {
+            return None;
+        }
+        c.kind = kind;
+        c.mc = c.of_kind();
+        c.mc_sel = (!c.mc.is_empty()).then_some(0);
         c.error = None;
         c.want = None;
         c.lv_cmd()
@@ -2429,6 +2495,7 @@ impl Home {
                 self.modal = Modal::Care;
             }
             Update::Storage(u) => self.storage.usage = Some(u),
+            Update::Info(i) => self.info = i,
             Update::StorageCleaned(r) => {
                 self.storage.cleaning = false;
                 self.storage.msg = Some(match r {
@@ -2655,7 +2722,7 @@ mod tests {
         assert_eq!(h.form_name.1, "Paket");
         assert!(matches!(h.on_create_open(), Some(Cmd::LoadCreateOptions)));
         assert_eq!((h.form().mc_sel, h.form().lv_sel), (Some(0), Some(0)), "liste gelmeden de ad değişebilir");
-        h.apply(Update::CreateOptions { result: Ok(vec!["1.21.1".into(), "1.20.1".into()]) });
+        h.apply(Update::CreateOptions { result: Ok(mc_list(&["1.21.1", "1.20.1"])) });
         assert_eq!(h.form().mc_sel, Some(1), "şimdiki sürüm seçili kalır");
         assert!(matches!(h.take_followup(), Some(Cmd::LoaderVersions { ref mc, .. }) if mc == "1.20.1"));
         h.apply(Update::LoaderVersions { loader: "fabric".into(), mc: "1.20.1".into(), result: Ok(vec!["0.16.0".into()]) });
@@ -2893,6 +2960,32 @@ mod tests {
         assert!(h.on_play().is_none());
         assert_eq!(h.modal, Modal::Manual);
         assert_eq!(h.play, PlayButton::Play, "oyun başlamadı");
+    }
+
+    #[test]
+    fn manual_pages_open_one_after_another() {
+        let mut h = home(&[]);
+        let with = |files: &[&str], folder: &str| Update::Instances(vec![InstanceView { pending_manual: files.iter().map(|f| manual(f)).collect(), ..inst(folder) }]);
+        let page = |t: &str| Some(Cmd::OpenUrl(format!("https://www.curseforge.com/{t}")));
+        h.apply(with(&["a", "b", "c"], "x"));
+        h.on_play();
+        assert!(matches!(h.on_manual_tick(), Some(Cmd::RecheckManual(_))), "istenmeden sayfa açılmaz");
+        h.apply(Update::ManualStatus(vec![]));
+        assert_eq!(h.on_manual_next(), page("a"));
+        assert!(matches!(h.on_manual_tick(), Some(Cmd::RecheckManual(_))), "a daha inmedi");
+        h.apply(Update::ManualStatus(vec![]));
+        h.apply(with(&["b", "c"], "x"));
+        assert_eq!(h.on_manual_tick(), page("b"), "a yerine kondu: sıradaki açılır");
+        assert_eq!(h.on_manual_next(), page("c"), "b atlandı");
+        assert_eq!(h.on_manual_next(), page("b"), "hepsi açıldı: baştan");
+        // liste kapanınca durur
+        h.modal = Modal::None;
+        assert!(h.on_manual_tick().is_none() && !h.manual_running());
+        // başka pakete geçilince de
+        h.modal = Modal::Manual;
+        h.on_manual_next();
+        h.apply(with(&["z"], "y"));
+        assert!(matches!(h.on_manual_tick(), Some(Cmd::RecheckManual(ref f)) if f == "y"));
     }
 
     #[test]
@@ -3684,12 +3777,35 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    fn mc_list(v: &[&str]) -> Vec<McVersion> {
+        v.iter().map(|s| McVersion { id: s.to_string(), kind: McKind::Release }).collect()
+    }
+
+    #[test]
+    fn create_lists_one_kind_at_a_time_and_names_missing_loaders() {
+        let mut h = own_home();
+        h.on_create_open();
+        let mut all = mc_list(&["1.21.1", "1.7.10"]);
+        all.insert(0, McVersion { id: "25w01a".into(), kind: McKind::Snapshot });
+        h.apply(Update::CreateOptions { result: Ok(all) });
+        assert_eq!(h.create.mc, ["1.21.1", "1.7.10"]);
+        assert!(h.on_create_kind(0).is_none(), "zaten seçili");
+        assert_eq!(h.on_create_kind(1), Some(Cmd::LoaderVersions { loader: "fabric".into(), mc: "25w01a".into() }));
+        assert_eq!((h.create.mc.len(), h.create.mc_sel), (1, Some(0)));
+        assert!(h.on_create_kind(2).is_none(), "o türde sürüm yok");
+        assert_eq!(h.create.mc_sel, None);
+        h.on_create_kind(0);
+        h.on_create_mc(1);
+        h.apply(Update::LoaderVersions { loader: "fabric".into(), mc: "1.7.10".into(), result: Ok(vec![]) });
+        assert!(h.create.error.as_deref().unwrap().contains("1.7.10"));
+    }
+
     #[test]
     fn create_flow_loads_lists_validates_and_creates() {
         let mut h = own_home();
         assert_eq!(h.on_create_open(), Some(Cmd::LoadCreateOptions));
         assert!(h.on_create_open().is_none(), "yüklenirken ikinci istek yok");
-        h.apply(Update::CreateOptions { result: Ok(versions(&["1.21.1", "1.20.1"])) });
+        h.apply(Update::CreateOptions { result: Ok(mc_list(&["1.21.1", "1.20.1"])) });
         assert_eq!(h.create.mc_sel, Some(0));
         // varsayılan yükleyici Fabric: sürüm listesi kendiliğinden istenir
         assert_eq!(h.take_followup(), Some(Cmd::LoaderVersions { loader: "fabric".into(), mc: "1.21.1".into() }));
@@ -3726,7 +3842,7 @@ mod tests {
         assert_eq!(h.create.error.as_deref(), Some("Ağ yok"));
         assert!(h.on_create_submit("x").is_none(), "sürüm listesi yokken oluşturulmaz");
         assert_eq!(h.on_create_open(), Some(Cmd::LoadCreateOptions), "yeniden denenebilir");
-        h.apply(Update::CreateOptions { result: Ok(versions(&["1.21.1"])) });
+        h.apply(Update::CreateOptions { result: Ok(mc_list(&["1.21.1"])) });
         h.take_followup();
         h.apply(Update::LoaderVersions { loader: "fabric".into(), mc: "1.21.1".into(), result: Err("Ağ yok".into()) });
         assert!(h.on_create_submit("x").is_none());

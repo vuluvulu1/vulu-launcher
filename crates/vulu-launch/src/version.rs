@@ -16,7 +16,7 @@ pub struct Version {
     pub main_class: Option<String>,
     #[serde(default)]
     pub arguments: Option<Arguments>,
-    /// Eski biçim (1.12 ve öncesi). Okunur, desteklenmez.
+    /// Eski biçim (1.12 ve öncesi): boşlukla ayrılmış oyun argümanları.
     #[serde(default)]
     pub minecraft_arguments: Option<String>,
     #[serde(default)]
@@ -83,7 +83,7 @@ pub struct Library {
     pub size: Option<u64>,
     #[serde(default)]
     pub rules: Vec<Rule>,
-    /// Eski natives biçimi (1.19 öncesi): okunur, desteklenmez.
+    /// Eski natives biçimi (1.19 öncesi).
     #[serde(default)]
     pub natives: Option<BTreeMap<String, String>>,
     #[serde(default)]

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::library::LibFile;
 use crate::rules::{Env, allowed};
 use crate::session::Session;
-use crate::version::{Argument, Version};
+use crate::version::{Argument, Arguments, Version};
 
 /// CmlLib.Core 4 `MLaunchOption.DefaultExtraJvmArguments`.
 pub const CMLLIB_DEFAULT_JVM: &[&str] = &[
@@ -121,10 +121,28 @@ fn expand(list: &[Argument], env: &Env, vars: &HashMap<&str, String>, out: &mut 
     }
 }
 
-/// Komutu kurar. `libs`: `library::resolve` çıktısı. Eski `minecraftArguments` biçimi desteklenmez.
+/// `arguments`'ı olmayan sürümlerin (1.12.2 ve öncesi) JVM argümanları; yeni sürümlerde bunlar JSON'da yazar.
+const LEGACY_JVM: [&str; 5] = [
+    "-Djava.library.path=${natives_directory}",
+    "-Dminecraft.launcher.brand=${launcher_name}",
+    "-Dminecraft.launcher.version=${launcher_version}",
+    "-cp",
+    "${classpath}",
+];
+
+/// Eski biçimin argüman şablonu: oyunun satırı boşluktan bölünür (yer tutucular sonra dolar, boşluklu yol bölünmez).
+fn legacy_arguments(line: &str) -> Arguments {
+    let plain = |s: &str| Argument::Plain(s.to_string());
+    Arguments { game: line.split_whitespace().map(plain).collect(), jvm: LEGACY_JVM.iter().map(|s| plain(s)).collect() }
+}
+
+/// Komutu kurar. `libs`: `library::resolve` çıktısı.
 pub fn build(v: &Version, libs: &[LibFile], ctx: &LaunchContext, env: &Env) -> crate::Result<Command> {
-    let Some(arguments) = v.arguments.as_ref() else {
-        return Err(crate::Error::LegacyUnsupported("minecraftArguments"));
+    let legacy = v.arguments.is_none();
+    let arguments = match (&v.arguments, &v.minecraft_arguments) {
+        (Some(a), _) => a.clone(),
+        (None, Some(line)) => legacy_arguments(line),
+        (None, None) => return Err(crate::Error::Other(format!("{}: sürümde argüman yok", v.id))),
     };
     let main_class = v.main_class.clone().ok_or_else(|| crate::Error::Other("sürümde mainClass yok".into()))?;
 
@@ -148,7 +166,9 @@ pub fn build(v: &Version, libs: &[LibFile], ctx: &LaunchContext, env: &Env) -> c
     vars.insert("version_type", v.kind.clone().unwrap_or_else(|| "release".into()));
     vars.insert("game_directory", ctx.game_dir.display().to_string());
     vars.insert("assets_root", assets.display().to_string());
-    vars.insert("game_assets", assets.display().to_string());
+    // 1.7.2 ve öncesi kaynakları adlarıyla açılmış klasörde arar
+    let named = v.asset_index.as_ref().map(|a| crate::assets::virtual_dir(&assets, &a.id)).filter(|d| d.is_dir());
+    vars.insert("game_assets", named.unwrap_or_else(|| assets.clone()).display().to_string());
     vars.insert(
         "assets_index_name",
         v.asset_index.as_ref().map(|a| a.id.clone()).or_else(|| v.assets.clone()).unwrap_or_default(),
@@ -178,6 +198,7 @@ pub fn build(v: &Version, libs: &[LibFile], ctx: &LaunchContext, env: &Env) -> c
         }
     }
 
+    let mut legacy_size = vec![];
     if let Some(w) = ctx.window
         && w.width > 0
         && w.height > 0
@@ -185,6 +206,9 @@ pub fn build(v: &Version, libs: &[LibFile], ctx: &LaunchContext, env: &Env) -> c
         env.features.insert("has_custom_resolution".into(), true);
         vars.insert("resolution_width", w.width.to_string());
         vars.insert("resolution_height", w.height.to_string());
+        if legacy {
+            legacy_size = vec!["--width".to_string(), w.width.to_string(), "--height".into(), w.height.to_string()];
+        }
     }
 
     let mut args: Vec<String> = ctx.agent_jvm.clone();
@@ -199,6 +223,7 @@ pub fn build(v: &Version, libs: &[LibFile], ctx: &LaunchContext, env: &Env) -> c
     }
     args.push(main_class);
     expand(&arguments.game, &env, &vars, &mut args);
+    args.extend(legacy_size);
     if ctx.window.is_some_and(|w| w.fullscreen) {
         args.push("--fullscreen".into());
     }
@@ -291,9 +316,27 @@ mod tests {
     }
 
     #[test]
-    fn legacy_minecraft_arguments_unsupported() {
-        let v = Version { minecraft_arguments: Some("--username ${auth_player_name}".into()), main_class: Some("x".into()), ..Default::default() };
-        assert!(matches!(build(&v, &[], &ctx(), &linux()), Err(crate::Error::LegacyUnsupported(_))));
+    fn legacy_minecraft_arguments_become_a_full_command() {
+        let v = Version {
+            id: "1.7.10".into(),
+            minecraft_arguments: Some("--username ${auth_player_name}  --gameDir ${game_directory} --userProperties ${user_properties}".into()),
+            main_class: Some("Main".into()),
+            ..Default::default()
+        };
+        let mut cx = ctx();
+        cx.game_dir = "/r/bir iki".into();
+        cx.window = Some(GameWindow { width: 800, height: 600, fullscreen: false });
+        cx.quick_play_server = Some("oyun.vulu".into());
+        let a: Vec<String> = build(&v, &[], &cx, &linux()).unwrap().args.iter().map(|s| s.replace('\\', "/")).collect();
+        let main = a.iter().position(|s| s == "Main").unwrap();
+        assert_eq!(
+            a[main + 1..],
+            ["--username", "Steve", "--gameDir", "/r/bir iki", "--userProperties", "{}", "--width", "800", "--height", "600", "--server", "oyun.vulu", "--port", "25565"]
+        );
+        assert_eq!(a[0], "-Djava.library.path=/r/minecraft_core/versions/1.7.10/natives");
+        let cp = a.iter().position(|s| s == "-cp").unwrap();
+        assert!(cp < main && a[cp + 1].ends_with("versions/1.7.10/1.7.10.jar"));
+        assert!(build(&Version { main_class: Some("x".into()), ..Default::default() }, &[], &ctx(), &linux()).is_err());
     }
 
     #[test]

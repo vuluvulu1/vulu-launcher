@@ -59,6 +59,8 @@ pub enum Cmd {
     SetRam { folder: String, gb: u32 },
     /// Kaplanan yeri ölç.
     LoadStorage,
+    /// Bilgi sekmesi: paketin teknik bilgileri.
+    LoadInfo(String),
     /// Kullanılmayan dosyaları sil.
     CleanStorage,
     /// Paketlerin yeni sırası (klasörler).
@@ -326,7 +328,56 @@ async fn fetch_art(net: Net, sink: Sink, data: std::path::PathBuf, list: Vec<vul
             .unwrap_or_default();
             sink(Update::Art { folder: m.folder.clone(), paths });
         }
+        fetch_cf_covers(&net, &sink, &data, &list).await;
         job = ART_AGAIN.lock().unwrap().take();
+    }
+}
+
+/// CurseForge modpack'lerinin kapağını proje sayfasındaki ekran görüntülerinden alır (eskiden kurulmuşlar dahil).
+/// Bağlantı koparsa bir sonraki açılışta yeniden denenir.
+async fn fetch_cf_covers(net: &Net, sink: &Sink, data: &std::path::Path, list: &[vulu_core::instances::InstanceMeta]) {
+    let dir = crate::art::dir(data);
+    let missing = crate::art::cf_covers_missing(list, &dir);
+    if missing.is_empty() {
+        return;
+    }
+    let projects = match vulu_core::curseforge::mods_by_ids(net, &missing).await {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::debug!("CurseForge görüntüleri alınamadı: {e}");
+            return;
+        }
+    };
+    for p in projects {
+        let (mut found, mut failed) = (false, false);
+        for url in p.screenshots.iter().filter_map(|s| s.url.as_deref()).filter(|u| u.starts_with("https://")).take(4) {
+            let bytes = match tokio::time::timeout(std::time::Duration::from_secs(30), net.get_bytes(url)).await {
+                Ok(Ok(b)) if b.len() <= 16 * 1024 * 1024 => b,
+                Ok(Ok(_)) => continue,
+                _ => {
+                    failed = true;
+                    continue;
+                }
+            };
+            let file = crate::art::cf_cover_file(&dir, p.id);
+            let stored = tokio::task::spawn_blocking(move || {
+                crate::art::decode(&bytes).is_ok_and(|i| crate::art::fits_cover(&i)) && crate::art::store(&bytes, crate::art::Kind::Cover, &file).is_ok()
+            });
+            if stored.await.unwrap_or(false) {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            if !failed {
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::write(crate::art::cf_no_cover_file(&dir, p.id), b"");
+            }
+            continue;
+        }
+        for m in list.iter().filter(|m| crate::art::cf_project(m) == Some(p.id)) {
+            sink(Update::Art { folder: m.folder.clone(), paths: crate::look::paths(m, data) });
+        }
     }
 }
 
@@ -683,10 +734,22 @@ impl Worker {
             self.send(Update::Art { folder: m.folder.clone(), paths: crate::look::paths(m, &self.paths.data) });
         }
         // eksikler arka planda iner: kurulum/doğrulama gibi işlerin "bitti" iletisi görselleri beklemesin
-        if online {
-            let (net, sink) = (self.net.clone(), self.sink.clone());
-            tokio::spawn(fetch_art(net, sink, self.paths.data.clone(), list, remote));
-        }
+        let (net, sink, data) = (self.net.clone(), self.sink.clone(), self.paths.data.clone());
+        tokio::spawn(async move {
+            // paketin kendi menü görseli (internet gerekmez)
+            let (s, d) = (sink.clone(), data.clone());
+            let list = tokio::task::spawn_blocking(move || {
+                for m in &list {
+                    if crate::menu_art::refresh(m, &store.path_of(&m.folder), &crate::art::dir(&d)) {
+                        s(Update::Art { folder: m.folder.clone(), paths: crate::look::paths(m, &d) });
+                    }
+                }
+                list
+            });
+            if let (Ok(list), true) = (list.await, online) {
+                fetch_art(net, sink, data, list, remote).await;
+            }
+        });
     }
 
     async fn measure_storage(&self) {
@@ -864,6 +927,15 @@ impl Worker {
                 let _ = st.save(&self.paths.ui_state());
             }
             Cmd::LoadStorage => self.measure_storage().await,
+            Cmd::LoadInfo(folder) => {
+                let store = self.store();
+                let Some(meta) = store.try_load(&folder) else { return };
+                let (paths, dir) = (self.paths.clone(), store.path_of(&folder));
+                let read = move || crate::pack_info::collect(&meta, &vulu_core::settings::Settings::load_or_default(&paths.settings()), &paths, &dir);
+                if let Ok(i) = tokio::task::spawn_blocking(read).await {
+                    self.send(Update::Info(i));
+                }
+            }
             Cmd::CleanStorage => {
                 let r = self.clean_storage().await;
                 self.measure_storage().await;
@@ -1495,15 +1567,48 @@ impl Worker {
     }
 
     async fn cf_import_zip(&self) {
-        let Some(path) = pick_file(t(Msg::PickModpack), "zip", &["zip"]).await else {
+        let Some(path) = pick_file(t(Msg::PickModpack), "zip, instance.cfg", &["zip", "cfg"]).await else {
             // seçici kapatıldı: arayüzün açtığı iş kapanır
             self.send(Update::Install(JobUpdate::Cancelled));
             return;
         };
         let Some(cancel) = self.take_install_job() else { return };
+        if self.import_foreign(&path, &cancel).await {
+            return;
+        }
         let log = self.job_log(Update::Install);
         let r = cf_modpack::import_zip(&self.net, &self.store(), &path, &Job { cancel: &cancel, log: &*log }).await;
         self.finish_install(r, &cancel).await;
+    }
+
+    /// Prism, MultiMC ya da Technic paketi: kurar ve işi bitirir. Dosya başka biçimdeyse `false`.
+    async fn import_foreign(&self, path: &std::path::Path, cancel: &CancellationToken) -> bool {
+        let (store, p, c, log) = (self.store(), path.to_path_buf(), cancel.clone(), self.job_log(Update::Install));
+        let r = tokio::task::spawn_blocking(move || vulu_core::prism::import(&store, &p, &Job { cancel: &c, log: &*log })).await.expect("içe aktarma görevi");
+        let done = match r {
+            Ok(None) => return false,
+            Ok(Some(i)) => i,
+            Err(e) => {
+                self.finish_job(&self.install_job, Update::Install, Err(e), cancel).await;
+                return true;
+            }
+        };
+        let folder = done.meta.folder.clone();
+        if let Some(icon) = done.icon
+            && let Err(e) = crate::look::set_bytes(&self.paths.data, &folder, crate::art::Kind::Icon, &icon)
+        {
+            tracing::warn!("paketin simgesi alınamadı: {e}");
+        }
+        // Kendi ayarlarıyla gelen paketin dili, sesi, tuşları değişmez
+        if self.store().path_of(&folder).join("options.txt").exists() {
+            self.finish_job(&self.install_job, Update::Install, Ok(folder), cancel).await;
+        } else {
+            self.finish_install(Ok(done.meta), cancel).await;
+        }
+        if !done.unsupported.is_empty() {
+            self.send(Update::Notice(t(Msg::ImportParts).replace("{}", &done.unsupported.join(", "))));
+        }
+        true
     }
 
     /// Bir instance'ta uzun iş başlatır: oyun o instance'ta açıksa `game_msg` ile `Failed`, başka iş sürüyorsa `Refused`.
@@ -3257,6 +3362,27 @@ mod tests {
         assert!(swapped(), "yerine koyma başarılı olunca UpdateApplied'dan önce bayrak kalkar");
     }
 
+    #[tokio::test]
+    async fn prism_folder_import_brings_icon_and_warns_about_custom_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("prism/Paket");
+        std::fs::create_dir_all(src.join(".minecraft")).unwrap();
+        std::fs::write(src.join(".minecraft/options.txt"), "lang:tr_tr\n").unwrap();
+        std::fs::write(src.join("instance.cfg"), "name=Paket\niconKey=benim\n").unwrap();
+        let parts = r#"{"components":[{"uid":"net.minecraft","version":"1.7.10"},{"uid":"custom.jarmod.1","cachedName":"OptiFine"}]}"#;
+        std::fs::write(src.join("mmc-pack.json"), parts).unwrap();
+        image::RgbImage::from_pixel(32, 32, image::Rgb([9, 8, 7])).save(src.join("benim.png")).unwrap();
+        let (w, got) = worker_with(dir.path(), None);
+        let cancel = w.take_install_job().unwrap();
+        assert!(w.import_foreign(&src.join("instance.cfg"), &cancel).await);
+        let ups = updates(&got);
+        let folder = ups.iter().find_map(|u| if let Update::Install(JobUpdate::Done { folder }) = u { Some(folder.clone()) } else { None }).expect("kuruldu");
+        assert!(crate::look::own(&w.paths.data, &folder, crate::art::Kind::Icon).is_some());
+        assert_eq!(std::fs::read_to_string(w.store().path_of(&folder).join("options.txt")).unwrap(), "lang:tr_tr\n");
+        assert!(ups.iter().any(|u| matches!(u, Update::Notice(n) if n.contains("OptiFine"))));
+        assert!(w.take_install_job().is_some(), "iş yuvası bırakıldı");
+    }
+
     // --- CurseForge ---
 
     use crate::state::CfKey;
@@ -3398,7 +3524,7 @@ mod tests {
         w.clone().handle(Cmd::CreateInstance { name: "Benim".into(), mc: "1.21.1".into(), loader: "fabric".into(), loader_version: Some("0.16.9".into()) }).await;
         w.clone().handle(Cmd::CreateInstance { name: "benim".into(), mc: "1.21.1".into(), loader: "vanilla".into(), loader_version: None }).await;
         let ups = updates(&got);
-        assert!(ups.iter().any(|u| matches!(u, Update::CreateOptions { result: Ok(v) } if v == &["1.21.1"])), "{ups:?}");
+        assert!(ups.iter().any(|u| matches!(u, Update::CreateOptions { result: Ok(v) } if v.iter().map(|x| x.id.as_str()).eq(["25w01a", "1.21.1"]))), "{ups:?}");
         assert!(ups.iter().any(|u| matches!(u, Update::LoaderVersions { result: Ok(v), .. } if v == &["0.16.9"])));
         assert!(ups.iter().any(|u| matches!(u, Update::Created { folder } if folder == "Benim")));
         assert!(ups.iter().any(|u| matches!(u, Update::CreateFailed(e) if e.contains("zaten var"))), "çakışan ad");

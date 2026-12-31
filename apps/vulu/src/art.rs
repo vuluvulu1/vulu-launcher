@@ -86,8 +86,43 @@ fn safe(s: &str) -> String {
 }
 
 /// FNV-1a: adresten kısa, kararlı dosya adı.
-fn fnv(s: &str) -> u64 {
+pub(crate) fn fnv(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// CurseForge modpack'inin proje numarası.
+pub fn cf_project(meta: &InstanceMeta) -> Option<u32> {
+    if meta.shared_pack_id.is_some() {
+        return None;
+    }
+    meta.modpack_project_id.as_deref()?.strip_prefix("curseforge:")?.parse().ok()
+}
+
+/// CurseForge modpack'inin kapağı: proje sayfasındaki ilk yatay ekran görüntüsü.
+pub fn cf_cover_file(dir: &Path, project: u32) -> PathBuf {
+    dir.join(format!("c-{project}-hero.png"))
+}
+
+/// "Projenin uygun görüntüsü yok" işareti; bir hafta geçerli (sonradan eklenmiş olabilir).
+pub fn cf_no_cover_file(dir: &Path, project: u32) -> PathBuf {
+    dir.join(format!("c-{project}-hero.none"))
+}
+
+/// Kapağı aranacak CurseForge modpack'leri: önbellekte kapağı ya da taze "yok" işareti olmayanlar.
+pub fn cf_covers_missing(list: &[InstanceMeta], dir: &Path) -> Vec<u32> {
+    let fresh = |f: PathBuf| {
+        let age = std::fs::metadata(f).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok());
+        age.is_some_and(|a| a < std::time::Duration::from_secs(7 * 86_400))
+    };
+    let mut out: Vec<u32> = list.iter().filter(|m| !crate::menu_art::file(m, dir, Kind::Cover).is_file()).filter_map(cf_project).filter(|p| !cf_cover_file(dir, *p).is_file() && !fresh(cf_no_cover_file(dir, *p))).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Arka plan olabilecek resim: yatay ve pencereyi dolduracak kadar büyük.
+pub fn fits_cover(img: &image::DynamicImage) -> bool {
+    img.width() >= 800 && img.height() >= 400 && img.width() * 10 >= img.height() * 13
 }
 
 /// Bu instance için hangi görseller gerekli ve önbellekte nerede durur. `pack`: sunucudaki paket bilgisi (çevrimiçiyse).
@@ -143,6 +178,15 @@ pub fn cached(meta: &InstanceMeta, dir: &Path) -> ArtPaths {
     } else if let Some(u) = meta.icon_url.as_deref() {
         let f = dir.join(format!("u-{:016x}-icon.png", fnv(u)));
         out.icon = f.is_file().then_some(f);
+    }
+    if let Some(p) = cf_project(meta) {
+        out.cover = Some(cf_cover_file(dir, p)).filter(|f| f.is_file());
+    }
+    // paketin kendi menü görseli ekran görüntüsünden önce gelir
+    if meta.shared_pack_id.is_none() {
+        let own = |k| Some(crate::menu_art::file(meta, dir, k)).filter(|f| f.is_file());
+        out.cover = own(Kind::Cover).or(out.cover);
+        out.logo = own(Kind::Logo).or(out.logo);
     }
     out
 }
@@ -435,8 +479,9 @@ pub fn fill(folder: &str, row: &mut InstanceRow) {
             (row.own_cover, row.own_logo, row.own_icon) = (own(Kind::Cover), own(Kind::Logo), own(Kind::Icon));
             if let Some(i) = &l.logo {
                 row.logo = i.clone();
-                // sunucudan gelen kapakta ad resmin içinde de yazılıdır: logo yinelenmez, ad sade yazılır
-                row.has_logo = p.cover.is_none() || own(Kind::Logo);
+                // sunucudan gelen kapakta ad resmin içinde de yazılıdır: logo yinelenmez, ad sade yazılır.
+                // Paketin menüsünden alınan logonun arka planında yazı yoktur
+                row.has_logo = p.cover.is_none() || own(Kind::Logo) || p.logo.as_deref().is_some_and(crate::menu_art::is_menu_art);
             }
             if let Some(i) = &l.icon {
                 row.icon = i.clone();
@@ -480,6 +525,35 @@ mod tests {
         meta.icon_url = Some("https://media.forgecdn.net/a.png".into());
         let w = wants(&meta, None, Path::new("/c"));
         assert_eq!((w.len(), w[0].kind), (1, Kind::Icon));
+    }
+
+    #[test]
+    fn curseforge_cover_comes_from_cache_until_missing_mark_expires() {
+        let d = tempfile::tempdir().unwrap();
+        let meta = InstanceMeta { modpack_project_id: Some("curseforge:7".into()), ..Default::default() };
+        let list = [meta.clone(), meta.clone(), InstanceMeta::default()];
+        assert_eq!(cf_covers_missing(&list, d.path()), [7]);
+        assert!(cached(&meta, d.path()).cover.is_none());
+
+        let none = cf_no_cover_file(d.path(), 7);
+        std::fs::write(&none, b"").unwrap();
+        assert!(cf_covers_missing(&list, d.path()).is_empty());
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 86_400);
+        std::fs::File::options().write(true).open(&none).unwrap().set_modified(old).unwrap();
+        assert_eq!(cf_covers_missing(&list, d.path()), [7], "bir hafta sonra yeniden bakılır");
+
+        std::fs::write(cf_cover_file(d.path(), 7), b"").unwrap();
+        assert!(cf_covers_missing(&list, d.path()).is_empty());
+        assert_eq!(cached(&meta, d.path()).cover, Some(cf_cover_file(d.path(), 7)));
+        // vulu paketinin görseli sunucudan
+        assert_eq!(cf_project(&InstanceMeta { shared_pack_id: Some("x".into()), ..meta }), None);
+    }
+
+    #[test]
+    fn cover_must_be_wide_and_large() {
+        let ok = |w, h| fits_cover(&image::DynamicImage::new_rgb8(w, h));
+        assert!(ok(1920, 1080) && ok(854, 480));
+        assert!(!ok(400, 225) && !ok(1000, 1000) && !ok(600, 1200));
     }
 
     #[test]

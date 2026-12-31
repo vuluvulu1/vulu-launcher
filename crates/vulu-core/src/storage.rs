@@ -25,7 +25,7 @@ pub struct Usage {
 const FRESH: Duration = Duration::from_secs(3600);
 
 /// Klasörün boyutu; bağlantıların içine girilmez.
-fn size(p: &Path) -> u64 {
+pub fn size(p: &Path) -> u64 {
     let Ok(md) = std::fs::symlink_metadata(p) else { return 0 };
     if !md.is_dir() {
         return if md.is_file() { md.len() } else { 0 };

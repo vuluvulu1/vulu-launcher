@@ -17,6 +17,18 @@ use crate::version::Version;
 pub struct Prepared {
     pub version: Version,
     pub libs: Vec<LibFile>,
+    /// 1.6 öncesi: kaynaklar oyun klasöründe `resources/` altında aranır (indeks, `assets` klasörü).
+    pub resources: Option<(AssetIndex, PathBuf)>,
+}
+
+impl Prepared {
+    /// Oyunun kendi klasörüne konması gereken kaynaklar (yalnız çok eski sürümler).
+    pub fn place_resources(&self, game_dir: &Path) -> Result<()> {
+        match &self.resources {
+            Some((index, assets)) => assets::place_named(index, assets, &game_dir.join("resources")),
+            None => Ok(()),
+        }
+    }
 }
 
 const MANIFEST_MAX_AGE: Duration = Duration::from_secs(3600);
@@ -99,13 +111,11 @@ pub async fn ensure(
     progress: impl Fn(u64, u64) + Send + Sync,
 ) -> Result<Prepared> {
     let v = resolve_version(net, core, id).await?;
-    if v.arguments.is_none() {
-        return Err(Error::LegacyUnsupported("minecraftArguments"));
-    }
     let libs = library::resolve(&v, env);
     let lib_dir = core.join("libraries");
     let assets_dir = core.join("assets");
     let mut items = Vec::new();
+    let mut named = None;
 
     // İstemci jar'ı (mod yükleyicide ebeveynin jar'ı)
     let jar_id = v.jar_id().to_string();
@@ -153,18 +163,23 @@ pub async fn ensure(
         )
         .await?;
         let index: AssetIndex = read_json(&index_path)?;
-        index.check_supported()?;
         items.extend(assets::objects(&index, &assets_dir));
+        named = index.by_name().then(|| (index, ai.id.clone()));
     }
 
     net.download_all_with(items, 16, existing, progress).await?;
     copy_launch_jar(core, &v)?;
+    let mut resources = None;
+    if let Some((index, id)) = named {
+        assets::place_named(&index, &assets_dir, &assets::virtual_dir(&assets_dir, &id))?;
+        resources = index.map_to_resources.then_some((index, assets_dir));
+    }
 
     let natives = natives_extract_dir(core, &v);
     for l in libs.iter().filter(|l| l.native) {
         crate::natives::extract(&lib_dir.join(&l.path), &natives, &l.exclude)?;
     }
-    Ok(Prepared { version: v, libs })
+    Ok(Prepared { version: v, libs, resources })
 }
 
 /// Mod yükleyicide ebeveynin jar'ı `versions/<id>/<id>.jar` olarak kopyalanır (boyutu tutuyorsa dokunulmaz).

@@ -1,11 +1,12 @@
 //! vulu-launch — Minecraft sürüm bilgisi, kurallar, kütüphaneler, kaynaklar, natives, argümanlar (arayüzsüz).
-//! Yalnız modern sürümler (1.13+); eski biçimler `Error::LegacyUnsupported`.
+//! Bütün sürümler: 1.13 öncesinin `minecraftArguments`'ı ve adlarıyla açılan kaynakları da.
 
 mod error;
 pub mod args;
 pub mod assets;
 pub mod catalog;
 pub mod forge;
+pub mod forge_legacy;
 pub mod install;
 pub mod java;
 pub mod launch;

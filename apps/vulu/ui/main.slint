@@ -7,12 +7,13 @@ import { Modal } from "modal.slint";
 import { SplashWindow } from "splash.slint";
 import { AddPackBody, PackRow } from "add_pack.slint";
 import { CfView, CfVerView, CfRow, CfFileRow, CfVersionsBody } from "curseforge.slint";
-import { PackPanel, VerifyBody, ManualBody, UpdateBody, ManualRow, ChangeRow } from "instance.slint";
+import { PackPanel, ManualBody, UpdateBody, ManualRow, ChangeRow } from "instance.slint";
 import { CreateView } from "create_instance.slint";
 import { ContentBody, ContentView, ContentRowView } from "content.slint";
 import { BackupsBody, WorldRow, BackupRow } from "backups.slint";
 import { SettingsBody } from "settings.slint";
 import { PackSettingsBody, PackGameView } from "pack_settings.slint";
+import { PackInfoBody, InfoRow } from "pack_info.slint";
 import { AccountBody } from "account.slint";
 import { AnnounceBody } from "announce.slint";
 import { ConsoleBody } from "console.slint";
@@ -22,7 +23,7 @@ import { CommunityBody, ServersBody, CommunityView, ServersView, PersonRow, Serv
 import { RadioBody, RadioView, RadioRow } from "radio.slint";
 import { SetupWindow } from "setup.slint";
 import { UninstallWindow } from "uninstall.slint";
-export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow, PackGameView }
+export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow, PackGameView, InfoRow }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -85,7 +86,10 @@ export component MainWindow inherits Window {
     in property <CfView> cf;
     in property <CfVerView> cf-ver;
     in property <bool> inst-cf;
-    in property <string> inst-modpack-version;
+    in property <[InfoRow]> info-setup;
+    in property <[InfoRow]> info-contents;
+    in property <string> info-path;
+    in property <string> info-copy;
     callback cf-open();
     callback cf-search(string, string);
     callback cf-set-loader(int);
@@ -101,6 +105,7 @@ export component MainWindow inherits Window {
     in property <CreateView> create;
     in-out property <string> create-name;
     callback create-open();
+    callback create-pick-kind(int);
     callback create-pick-mc(int);
     callback create-pick-loader(int);
     callback create-pick-lv(int);
@@ -137,6 +142,7 @@ export component MainWindow inherits Window {
     in property <string> change-summary;
     in property <[ChangeRow]> change-rows;
     in property <[ManualRow]> manual;
+    in property <bool> manual-running;
     // paketin kendi ayarları
     in property <bool> inst-own;
     in property <string> pack-msg;
@@ -304,6 +310,7 @@ export component MainWindow inherits Window {
     callback copy-instance();
     callback open-url(string);
     callback recheck-manual();
+    callback manual-next();
 
     callback login(string, string);
     callback register();
@@ -472,6 +479,7 @@ export component MainWindow inherits Window {
             cf: root.cf;
             create: root.create; create-name <=> root.create-name;
             create-open => { root.create-open(); }
+            create-pick-kind(i) => { root.create-pick-kind(i); }
             create-pick-mc(i) => { root.create-pick-mc(i); }
             create-pick-loader(i) => { root.create-pick-loader(i); }
             create-pick-lv(i) => { root.create-pick-lv(i); }
@@ -505,10 +513,12 @@ export component MainWindow inherits Window {
         shortcut => { root.instance-shortcut(); }
         copy => { root.copy-instance(); }
         delete => { root.delete-instance(); }
-        if root.modal == 2: VerifyBody {
+        if root.modal == 2: PackInfoBody {
+            vertical-stretch: 1;
+            setup: root.info-setup; contents: root.info-contents; path: root.info-path; copy-text: root.info-copy;
+            open-folder => { root.open-folder(); }
             busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
             job-active: root.job-active; job-text: root.job-text; job-pct: root.job-pct; verify-msg: root.verify-msg; verify-ok: root.verify-ok;
-            modpack-version: root.inst-cf ? root.inst-modpack-version : "";
             verify => { root.verify-instance(); }
             cancel-job => { root.cancel-job(); }
         }
@@ -568,6 +578,7 @@ export component MainWindow inherits Window {
             edit => { root.edit-open(); }
             edit-cancel => { root.edit-cancel(); }
             form-open => { root.create-open(); }
+            pick-kind(i) => { root.create-pick-kind(i); }
             pick-mc(i) => { root.create-pick-mc(i); }
             pick-loader(i) => { root.create-pick-loader(i); }
             pick-lv(i) => { root.create-pick-lv(i); }
@@ -669,7 +680,8 @@ export component MainWindow inherits Window {
         } }
     Modal { open: root.modal == 7; title: @tr("Elle indirilecek dosyalar"); card-width: 660px; card-height: 430px; close => { root.close-modal(); }
         ManualBody {
-            files: root.manual;
+            files: root.manual; running: root.manual-running;
+            next => { root.manual-next(); }
             open-url(u) => { root.open-url(u); }
             open-folder => { root.open-folder(); }
             recheck => { root.recheck-manual(); }

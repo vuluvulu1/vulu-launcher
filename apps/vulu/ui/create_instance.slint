@@ -3,6 +3,8 @@ import { PrimaryButton, GhostButton, Chip, Field } from "widgets.slint";
 
 /// Oluşturma formunun görünümü (Rust `ui::render` doldurur).
 export struct CreateView {
+    /// 0 yayın, 1 snapshot, 2 alfa ve beta
+    kind: int,
     mc: [string],
     mc-sel: int,
     lv: [string],
@@ -35,6 +37,7 @@ export component CreateBody inherits VerticalLayout {
     in property <bool> name-only;
     callback cancel();
     callback open();
+    callback pick-kind(int);
     callback pick-mc(int);
     callback pick-loader(int);
     callback pick-lv(int);
@@ -62,19 +65,33 @@ export component CreateBody inherits VerticalLayout {
     if !root.name-only: HorizontalLayout {
         vertical-stretch: 1; spacing: 8px;
         VerticalLayout {
-            spacing: 2px;
-            Text { text: @tr("Minecraft sürümü"); color: Theme.muted; font-size: 11px; }
-            Flickable {
-                content-height: ml.preferred-height;
-                ml := VerticalLayout {
-                    alignment: start; spacing: 2px;
-                    for m[i] in root.v.mc: PickRow { text: m; on: i == root.v.mc-sel; clicked => { root.pick-mc(i); } }
+            spacing: 2px; horizontal-stretch: 3; min-width: 0; preferred-width: 0;
+            HorizontalLayout {
+                spacing: 4px; height: 28px;
+                Text { text: @tr("Minecraft sürümü"); color: Theme.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                Chip { text: @tr("Yayın"); on: root.v.kind == 0; clicked => { root.pick-kind(0); } }
+                Chip { text: "Snapshot"; on: root.v.kind == 1; clicked => { root.pick-kind(1); } }
+                Chip { text: @tr("Alfa ve beta"); on: root.v.kind == 2; clicked => { root.pick-kind(2); } }
+            }
+            // yüzlerce snapshot var: yalnız görünen satırlar çizilir
+            list := Flickable {
+                property <int> first: max(0, floor(-self.content-y / 30px));
+                content-height: root.v.mc.length * 30px;
+                property <int> kind: root.v.kind;
+                changed kind => { self.content-y = 0; }
+                for k in ceil(list.height / 30px) + 1: PickRow {
+                    property <int> i: list.first + k;
+                    x: 0; y: self.i * 30px; width: list.width;
+                    visible: self.i < root.v.mc.length;
+                    text: self.i < root.v.mc.length ? root.v.mc[self.i] : "";
+                    on: self.i == root.v.mc-sel;
+                    clicked => { root.pick-mc(self.i); }
                 }
             }
         }
         if root.v.loader != 0: VerticalLayout {
-            spacing: 2px;
-            Text { text: @tr("Yükleyici sürümü"); color: Theme.muted; font-size: 11px; }
+            spacing: 2px; horizontal-stretch: 2; min-width: 0; preferred-width: 0;
+            Text { height: 28px; text: @tr("Yükleyici sürümü"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
             Flickable {
                 content-height: ll.preferred-height;
                 ll := VerticalLayout {

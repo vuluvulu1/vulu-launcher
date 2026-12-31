@@ -407,15 +407,13 @@ impl InstanceStore {
     /// Paketi dünyaları, modları ve ayarlarıyla kopyalar; günlükler gitmez. vulu paketinin kopyası paketten bağımsızdır:
     /// güncelleme almaz, içeriği serbestçe değiştirilir. Yarıda kalan kopya silinir. `progress(biten, toplam)` bayt.
     pub fn duplicate(&self, folder: &str, cancel: &vulu_net::CancellationToken, progress: &dyn Fn(u64, u64)) -> Result<InstanceMeta> {
-        const SKIP: [&str; 6] = ["logs", "crash-reports", ".cache", "debug", META_FILE, INSTALLING_MARKER];
         let src = self.get(folder)?;
         let from = self.path_of(folder);
         let mut files = Vec::new();
         let mut dirs = Vec::new();
         for e in std::fs::read_dir(&from).map_err(|e| Error::io(&from, e))? {
             let name = e.map_err(|e| Error::io(&from, e))?.file_name();
-            let skip = name.to_str().is_some_and(|n| SKIP.iter().any(|s| s.eq_ignore_ascii_case(n)) || crate::game_marker::is_marker(n));
-            if !skip {
+            if !name.to_str().is_some_and(not_copied) {
                 collect(&from, Path::new(&name), 0, &mut dirs, &mut files)?;
             }
         }
@@ -484,8 +482,14 @@ impl InstanceStore {
     }
 }
 
+/// Paket kopyalanırken ya da başka launcher'dan alınırken gitmeyen ilk düzey adlar: günlükler ve launcher'ın kendi dosyaları.
+pub(crate) fn not_copied(name: &str) -> bool {
+    const SKIP: [&str; 6] = ["logs", "crash-reports", ".cache", "debug", META_FILE, INSTALLING_MARKER];
+    SKIP.iter().any(|s| s.eq_ignore_ascii_case(name)) || crate::game_marker::is_marker(name)
+}
+
 /// `root/rel` altındaki klasörler ve dosyalar (göreli yol, boyut). Bağlar izlenir; döngüye karşı derinlik sınırlı.
-fn collect(root: &Path, rel: &Path, depth: u32, dirs: &mut Vec<PathBuf>, files: &mut Vec<(PathBuf, u64)>) -> Result<()> {
+pub(crate) fn collect(root: &Path, rel: &Path, depth: u32, dirs: &mut Vec<PathBuf>, files: &mut Vec<(PathBuf, u64)>) -> Result<()> {
     let p = root.join(rel);
     let md = std::fs::metadata(&p).map_err(|e| Error::io(&p, e))?;
     if !md.is_dir() {
@@ -523,30 +527,19 @@ pub fn slug(name: &str) -> String {
     out
 }
 
-/// Kullanıcının seçtiği sürümler: adları dosya/yol karakteri taşımaz, yükleyici tanınır, Minecraft 1.13 ya da sonrasıdır.
-fn check_versions(mc: &str, loader: &str, loader_version: Option<&str>) -> Result<()> {
+/// Kullanıcının seçtiği sürümler: adları dosya/yol karakteri taşımaz, yükleyici tanınır.
+pub(crate) fn check_versions(mc: &str, loader: &str, loader_version: Option<&str>) -> Result<()> {
     if !LOADERS.contains(&loader) {
         return Err(Error::Invalid(format!("Bilinmeyen mod yükleyici: {loader}")));
     }
-    if !plain_version(mc) {
+    // "1.14 Pre-Release 1" gibi adlar boşluk taşır
+    if !plain_version(&mc.replace(' ', "-")) {
         return Err(Error::Invalid("Minecraft sürümü seçilmedi ya da geçersiz.".into()));
     }
     if loader != "vanilla" && !loader_version.map(str::trim).is_some_and(plain_version) {
         return Err(Error::Invalid("Mod yükleyici sürümü seçilmedi ya da geçersiz.".into()));
     }
-    if !modern_mc(mc) {
-        return Err(Error::Invalid("Bu Minecraft sürümü (1.13 öncesi) desteklenmiyor.".into()));
-    }
     Ok(())
-}
-
-/// Launcher'ın çalıştırabildiği Minecraft sürümü: 1.13 ve sonrası ya da yeni yıl şeması (26.x).
-fn modern_mc(v: &str) -> bool {
-    let mut p = v.split('.').map(|x| x.parse::<u32>());
-    match (p.next(), p.next()) {
-        (Some(Ok(a)), Some(Ok(b))) => a > 1 || (a == 1 && b >= 13),
-        _ => false,
-    }
 }
 
 /// Sürüm adı dosya/yol karakteri taşımaz: harf, rakam ve `. _ + -`.
@@ -616,7 +609,7 @@ mod tests {
         assert_eq!((e.name.as_str(), e.mc_version.as_str(), e.loader.as_str(), e.loader_version.as_deref()), ("Yeni Ad", "1.21.4", "vanilla", None));
         assert_eq!(store.get(&m.folder).unwrap(), e, "aynı klasörde kalır");
         assert!(store.edit(&m.folder, "yeni ad", "1.21.4", "vanilla", None).is_ok(), "kendi adıyla çakışmaz");
-        for (name, mc, loader, lv) in [("BAŞKA", "1.21.4", "vanilla", None), ("", "1.21.4", "vanilla", None), ("x", "../1", "vanilla", None), ("x", "1.21.4", "forge", None), ("x", "1.12.2", "vanilla", None)] {
+        for (name, mc, loader, lv) in [("BAŞKA", "1.21.4", "vanilla", None), ("", "1.21.4", "vanilla", None), ("x", "../1", "vanilla", None), ("x", "1.21.4", "forge", None)] {
             assert!(store.edit(&m.folder, name, mc, loader, lv).is_err(), "{name} {mc} {loader}");
         }
         let mut pack = store.get(&m.folder).unwrap();
@@ -723,14 +716,10 @@ mod tests {
     }
 
     #[test]
-    fn create_custom_rejects_legacy_minecraft_versions() {
+    fn create_custom_accepts_every_minecraft_version_name() {
         let dir = tempfile::tempdir().unwrap();
         let store = InstanceStore::new(dir.path());
-        for bad in ["1.12.2", "1.8.9", "1.7"] {
-            assert!(store.create_custom("Eski", bad, "vanilla", None).is_err(), "{bad}");
-        }
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-        for (i, ok) in ["1.13", "1.21.1", "26.3"].iter().enumerate() {
+        for (i, ok) in ["1.12.2", "1.7.10", "b1.7.3", "1.14 Pre-Release 1", "24w14a", "26.3"].iter().enumerate() {
             store.create_custom(&format!("Yeni{i}"), ok, "vanilla", None).unwrap();
         }
     }

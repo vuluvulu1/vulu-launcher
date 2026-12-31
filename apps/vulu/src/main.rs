@@ -13,9 +13,11 @@ mod chrome;
 mod fx;
 mod logging;
 mod look;
+mod menu_art;
 mod messages;
 mod modes;
 mod notify;
+mod pack_info;
 mod setup;
 mod single;
 mod skin;
@@ -652,6 +654,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_manual_next(move || act(&|h| h.on_manual_next()));
+    }
+    {
+        let act = act.clone();
         ui.on_copy_instance({
             let act = act.clone();
             move || act(&|h| h.on_copy())
@@ -769,6 +775,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     {
         let act = act.clone();
         ui.on_create_open(move || act(&|h| h.on_create_open()));
+    }
+    {
+        let act = act.clone();
+        ui.on_create_pick_kind(move |i| act(&|h| h.on_create_kind(i.max(0) as usize)));
     }
     {
         let act = act.clone();
@@ -1080,7 +1090,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 });
             }
             // elle indirilecek dosyalar açıkken İndirilenler taranır
-            if HOME.with(|h| h.borrow().modal == Modal::Manual) {
+            if HOME.with(|h| h.borrow().modal == Modal::Manual || !h.borrow().manual_opened.1.is_empty()) {
                 act(&|h| h.on_manual_tick());
             }
         });
