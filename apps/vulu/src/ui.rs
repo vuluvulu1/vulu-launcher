@@ -9,7 +9,7 @@ use vulu_play::Stage;
 use crate::messages::{Msg, t};
 use crate::state::{Home, Modal, PlayButton, Screen};
 use crate::state::CfFileRow as StFile;
-use crate::{CareRow, ChangeRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InstanceRow, MainWindow, ManualRow, PackGameView, PackRow, WorldRow};
+use crate::{CareRow, ChangeRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InfoRow, InstanceRow, MainWindow, ManualRow, PackGameView, PackRow, WorldRow};
 use crate::state::CfState;
 use vulu_core::backups::Kind;
 
@@ -323,6 +323,15 @@ pub fn cf_ver_view(h: &Home) -> CfVerView {
     CfVerView { files: file_rows(&c.versions), status: status.into(), error: c.versions_error.is_some(), enabled: h.cf_can_switch() }
 }
 
+/// Panoya giden bilgiler (destek isterken yapıştırmak için). Klasör yolu yok: Windows kullanıcı adını taşır.
+fn info_text<'a>(name: &str, rows: impl Iterator<Item = &'a crate::pack_info::Row>) -> String {
+    let mut out = format!("{name}\nvulu {}\n", vulu_core::VERSION);
+    for (l, v) in rows {
+        out.push_str(&format!("{l}: {v}\n"));
+    }
+    out
+}
+
 /// Sol sütundaki kart: ad, alt satır, baş harf ve (önbellekteyse) paket görselleri.
 fn instance_row(i: &crate::state::InstanceView) -> InstanceRow {
     let initial: String = i.name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
@@ -440,13 +449,28 @@ pub fn render(ui: &MainWindow, h: &Home) {
     let (pack_ok, pack_msg) = h.pack_msg.clone().unwrap_or_default();
     ui.set_pack_msg(pack_msg.into());
     ui.set_pack_msg_ok(pack_ok);
-    ui.set_inst_modpack_version(cur.map(|c| c.modpack_version.clone()).unwrap_or_default().into());
     ui.set_inst_update(cur.is_some_and(|c| c.update_available) && h.online);
     let ram = cur.map_or(0, |c| c.ram_gb);
     ui.set_inst_ram(ram as i32);
     // 0: paket Ayarlar'daki değeri, o da yoksa 4 GB'ı kullanır
     let general = if h.settings.ram_gb > 0 { h.settings.ram_gb } else { 4 };
     ui.set_inst_ram_warning(ram_warning(if ram > 0 { ram } else { general }));
+    // başka paketin bilgisi gösterilmez (yenisi okunana kadar boş)
+    let info = cur.filter(|c| c.folder == h.info.folder).map(|c| (c, h.info.clone()));
+    let (mut setup, mut contents, mut path, mut copy) = (vec![], vec![], String::new(), String::new());
+    if let Some((c, i)) = info {
+        (setup, contents, path) = (i.setup, i.content, i.path);
+        let memory = if ram > 0 { format!("{ram} GB") } else { t(Msg::InfoMemoryGeneral).replace("{}", &general.to_string()) };
+        setup.insert(3.min(setup.len()), (t(Msg::InfoMemory).into(), memory));
+        copy = info_text(&c.name, setup.iter().chain(&contents));
+    }
+    let rows = |v: Vec<crate::pack_info::Row>| {
+        ModelRc::from(Rc::new(VecModel::from(v.into_iter().map(|(l, v)| InfoRow { label: l.into(), value: v.into() }).collect::<Vec<_>>())))
+    };
+    ui.set_info_setup(rows(setup));
+    ui.set_info_contents(rows(contents));
+    ui.set_info_path(path.into());
+    ui.set_info_copy(copy.into());
     let (note, summary, rows) = cur.map(|c| changes_view(&c.changes)).unwrap_or_default();
     ui.set_change_note(note.into());
     ui.set_change_summary(summary.into());

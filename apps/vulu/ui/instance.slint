@@ -34,8 +34,8 @@ component PanelTab inherits Rectangle {
     t := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
-/// Paket paneli: kapak şeridinde simge, ad ve RAM; altında sekmeler (İçerik, Yedekler, Doğrula, Sürüm). Sekme, açık
-/// katmanın numarasıdır (11 içerik, 9 yedekler, 2 doğrula, 10 sürüm): Rust tarafı katman açılınca verisini yükler.
+/// Paket paneli: kapak şeridinde simge, ad ve RAM; altında sekmeler (İçerik, Dünyalar, Ayarlar, Bilgi, Sürüm). Sekme, açık
+/// katmanın numarasıdır (11 içerik, 9 yedekler, 16 ayarlar, 2 bilgi, 10 sürüm): Rust tarafı katman açılınca verisini yükler.
 /// Altta klasör, kısayol ve (onaylı) silme.
 export component PackPanel inherits Rectangle {
     in property <bool> open;
@@ -132,7 +132,7 @@ export component PackPanel inherits Rectangle {
                 if !root.confirm: PanelTab { text: @tr("İçerik"); on: root.tab == 11; clicked => { root.select-tab(11); } }
                 if !root.confirm: PanelTab { text: @tr("Dünyalar"); on: root.tab == 9; clicked => { root.select-tab(9); } }
                 if !root.confirm: PanelTab { text: @tr("Ayarlar"); on: root.tab == 16; clicked => { root.select-tab(16); } }
-                if !root.confirm: PanelTab { text: @tr("Doğrula"); on: root.tab == 2; clicked => { root.select-tab(2); } }
+                if !root.confirm: PanelTab { text: @tr("Bilgi"); on: root.tab == 2; clicked => { root.select-tab(2); } }
                 if !root.confirm && root.cf: PanelTab { text: @tr("Sürüm"); on: root.tab == 10; clicked => { root.select-tab(10); } }
                 if root.confirm: Text {
                     text: @tr("Klasörüyle birlikte silinsin mi? Bu geri alınamaz."); color: Theme.danger-soft; font-size: 12.5px;
@@ -166,40 +166,6 @@ export component PackPanel inherits Rectangle {
         }
         IconButton { x: parent.width - self.width - 12px; y: 12px; icon: "close"; label: @tr("Kapat"); solid: true; clicked => { root.close(); } }
     }
-}
-
-/// Doğrula sekmesi: dosyaları denetler ve onarır; iş satırı ve sonuç.
-export component VerifyBody inherits VerticalLayout {
-    in property <bool> busy;
-    in property <bool> job-active;
-    in property <string> job-text;
-    in property <int> job-pct: -1;
-    in property <string> verify-msg;
-    in property <bool> verify-ok;
-    in property <string> modpack-version;
-    callback verify();
-    callback cancel-job();
-    spacing: 12px;
-    alignment: start;
-    Rectangle {
-        height: 84px; border-radius: 10px; background: Theme.card; border-width: 1px; border-color: Theme.line;
-        HorizontalLayout {
-            padding: 16px; spacing: 14px;
-            Rectangle {
-                width: 46px; height: 46px; y: (parent.height - self.height) / 2; border-radius: 10px; background: Theme.accent-soft;
-                Icon { name: "shield"; tint: Theme.accent-edge; size: 22px; }
-            }
-            VerticalLayout {
-                alignment: center; spacing: 3px; horizontal-stretch: 1;
-                Text { text: @tr("Dosyaları doğrula"); color: Theme.ink-bright; font-size: 14px; font-weight: 600; }
-                Text { text: @tr("Eksik ya da bozuk dosyaları bulur ve yeniden indirir. Dünyalara ve ayarlara dokunmaz."); color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-            }
-            PrimaryButton { y: (parent.height - self.height) / 2; width: 120px; icon: "shield"; text: @tr("Doğrula"); enabled: !root.busy; clicked => { root.verify(); } }
-        }
-    }
-    if root.job-active: JobStrip { text: root.job-text; pct: root.job-pct; cancel => { root.cancel-job(); } }
-    if root.verify-msg != "": Text { text: root.verify-msg; color: root.verify-ok ? Theme.ok : Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
-    if root.modpack-version != "": Text { text: @tr("Modpack sürümü: {}", root.modpack-version); color: Theme.muted; font-size: 12px; }
 }
 
 /// Elle indirilecek dosyalar: her biri için tarayıcıda aç, sonra hepsini denetle.

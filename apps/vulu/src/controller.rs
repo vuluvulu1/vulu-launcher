@@ -59,6 +59,8 @@ pub enum Cmd {
     SetRam { folder: String, gb: u32 },
     /// Kaplanan yeri ölç.
     LoadStorage,
+    /// Bilgi sekmesi: paketin teknik bilgileri.
+    LoadInfo(String),
     /// Kullanılmayan dosyaları sil.
     CleanStorage,
     /// Paketlerin yeni sırası (klasörler).
@@ -864,6 +866,15 @@ impl Worker {
                 let _ = st.save(&self.paths.ui_state());
             }
             Cmd::LoadStorage => self.measure_storage().await,
+            Cmd::LoadInfo(folder) => {
+                let store = self.store();
+                let Some(meta) = store.try_load(&folder) else { return };
+                let (paths, dir) = (self.paths.clone(), store.path_of(&folder));
+                let read = move || crate::pack_info::collect(&meta, &vulu_core::settings::Settings::load_or_default(&paths.settings()), &paths, &dir);
+                if let Ok(i) = tokio::task::spawn_blocking(read).await {
+                    self.send(Update::Info(i));
+                }
+            }
             Cmd::CleanStorage => {
                 let r = self.clean_storage().await;
                 self.measure_storage().await;

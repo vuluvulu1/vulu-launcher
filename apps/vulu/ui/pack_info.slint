@@ -1,0 +1,89 @@
+import { Theme } from "theme.slint";
+import { GhostButton, JobStrip } from "widgets.slint";
+import { Row, Section } from "settings.slint";
+
+export struct InfoRow {
+    label: string,
+    value: string,
+}
+
+/// Ad solda, değer sağda; sığmayan değer kısalır.
+component InfoLine inherits Rectangle {
+    in property <InfoRow> info;
+    in property <bool> last;
+    height: 29px;
+    accessible-role: text; accessible-label: root.info.label + ": " + root.info.value;
+    HorizontalLayout {
+        padding-left: 14px; padding-right: 14px; spacing: 12px;
+        Text { text: root.info.label; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; horizontal-stretch: 0; }
+        Text {
+            text: root.info.value; color: Theme.ink; font-size: 12.5px; vertical-alignment: center; horizontal-alignment: right;
+            overflow: elide; horizontal-stretch: 1; min-width: 0;
+        }
+    }
+    if !root.last: Rectangle { x: 14px; y: parent.height - 1px; width: parent.width - 28px; height: 1px; background: Theme.line; }
+}
+
+/// Bilgi sekmesi: paketin teknik bilgileri, klasörü ve dosya doğrulama.
+export component PackInfoBody inherits VerticalLayout {
+    in property <[InfoRow]> setup;
+    in property <[InfoRow]> contents;
+    in property <string> path;
+    /// panoya giden metin
+    in property <string> copy-text;
+    in property <bool> busy;
+    in property <bool> job-active;
+    in property <string> job-text;
+    in property <int> job-pct: -1;
+    in property <string> verify-msg;
+    in property <bool> verify-ok;
+    callback verify();
+    callback cancel-job();
+    callback open-folder();
+    property <bool> copied;
+    changed copy-text => { root.copied = false; }
+    spacing: 8px;
+    Flickable {
+        vertical-stretch: 1; min-height: 0;
+        content-height: body.preferred-height;
+        body := VerticalLayout {
+            width: parent.width; alignment: start; spacing: 14px;
+            HorizontalLayout {
+                spacing: 14px;
+                VerticalLayout {
+                    alignment: start; horizontal-stretch: 3; min-width: 0; preferred-width: 0;
+                    Section {
+                        title: @tr("KURULUM");
+                        for r[i] in root.setup: InfoLine { info: r; last: i == root.setup.length - 1; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: start; horizontal-stretch: 2; min-width: 0; preferred-width: 0;
+                    Section {
+                        title: @tr("İÇERİK");
+                        for r[i] in root.contents: InfoLine { info: r; last: i == root.contents.length - 1; }
+                    }
+                }
+            }
+            Section {
+                title: @tr("DOSYALAR");
+                Row {
+                    label: @tr("Klasör"); hint: root.path;
+                    GhostButton {
+                        y: (parent.height - self.height) / 2; height: 28px;
+                        text: root.copied ? @tr("Kopyalandı ✓") : @tr("Bilgileri kopyala"); enabled: root.copy-text != "";
+                        clicked => { clip.select-all(); clip.copy(); clip.clear-selection(); root.copied = true; }
+                    }
+                    GhostButton { y: (parent.height - self.height) / 2; height: 28px; text: @tr("Klasörü aç"); clicked => { root.open-folder(); } }
+                }
+                Row {
+                    last: true; label: @tr("Dosyaları doğrula"); hint: @tr("Eksik ya da bozuk dosyaları yeniden indirir; dünyalara ve ayarlara dokunmaz.");
+                    GhostButton { y: (parent.height - self.height) / 2; height: 28px; text: @tr("Doğrula"); enabled: !root.busy; clicked => { root.verify(); } }
+                }
+            }
+        }
+        clip := TextInput { visible: false; width: 0px; height: 0px; text: root.copy-text; read-only: true; single-line: false; }
+    }
+    if root.job-active: JobStrip { text: root.job-text; pct: root.job-pct; cancel => { root.cancel-job(); } }
+    if root.verify-msg != "": Text { text: root.verify-msg; color: root.verify-ok ? Theme.ok : Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
+}

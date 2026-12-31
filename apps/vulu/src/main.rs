@@ -16,6 +16,7 @@ mod look;
 mod messages;
 mod modes;
 mod notify;
+mod pack_info;
 mod setup;
 mod single;
 mod skin;

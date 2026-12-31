@@ -586,14 +586,29 @@ msgstr "♪ Now playing"
 msgid "Doğrula"
 msgstr "Verify"
 
-msgid "Eksik ya da bozuk dosyaları bulur ve yeniden indirir. Dünyalara ve ayarlara dokunmaz."
-msgstr "Finds missing or broken files and downloads them again. Worlds and settings are left alone."
+msgid "Eksik ya da bozuk dosyaları yeniden indirir; dünyalara ve ayarlara dokunmaz."
+msgstr "Downloads missing or broken files again; worlds and settings are left alone."
 
 msgid "Hazırlanıyor"
 msgstr "Getting ready"
 
-msgid "Modpack sürümü: {}"
-msgstr "Modpack version: {}"
+msgid "KURULUM"
+msgstr "SETUP"
+
+msgid "İÇERİK"
+msgstr "CONTENT"
+
+msgid "DOSYALAR"
+msgstr "FILES"
+
+msgid "Klasör"
+msgstr "Folder"
+
+msgid "Bilgileri kopyala"
+msgstr "Copy info"
+
+msgid "Bilgi"
+msgstr "Info"
 
 msgid "Sürüm"
 msgstr "Version"

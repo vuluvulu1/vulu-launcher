@@ -20,7 +20,7 @@ use crate::messages::{Msg, t};
 pub struct InstanceView {
     pub folder: String,
     pub name: String,
-    /// "26.3 · Fabric · rev 23"
+    /// "26.3 · Fabric 0.18.4 · rev 23"
     pub meta_line: String,
     /// "142 mod · 3 dünya · son oyun dün" (boş olabilir)
     pub facts: String,
@@ -436,11 +436,8 @@ impl InstanceView {
     pub fn new(meta: &InstanceMeta, pack: Option<&SharedPack>) -> Self {
         let mut parts = vec![meta.mc_version.clone()];
         if meta.loader != "vanilla" {
-            let mut l = meta.loader.clone();
-            if let Some(first) = l.get_mut(0..1) {
-                first.make_ascii_uppercase();
-            }
-            parts.push(l);
+            let version = meta.loader_version.as_deref().unwrap_or("");
+            parts.push(format!("{} {version}", crate::pack_info::loader_name(&meta.loader)).trim_end().to_string());
         }
         if meta.shared_pack_id.is_some() {
             parts.push(format!("rev {}", meta.shared_pack_revision));
@@ -834,6 +831,8 @@ pub enum Update {
     /// Bakım katmanındaki "Kur" bitti: `remaining` hâlâ eksik olan kimlikler.
     /// Çökme kartından modlar kapatıldı (adları) ya da kapatılamadı.
     CareModOff { files: Vec<String>, result: Result<String, String> },
+    /// Bilgi sekmesinin verisi.
+    Info(crate::pack_info::PackInfo),
     /// Kaplanan yer ölçüldü.
     Storage(vulu_core::storage::Usage),
     /// Temizlik bitti: açılan yer (bayt) ya da neden yapılamadığı.
@@ -944,6 +943,8 @@ pub struct Home {
     pub care: CareState,
     /// Son dosya doğrulamanın sonucu: (başarılı mı, özet).
     pub verify_msg: Option<(bool, String)>,
+    /// Bilgi sekmesi (hangi paketin olduğu içinde yazar).
+    pub info: crate::pack_info::PackInfo,
     pub community: crate::community::CommunityState,
     pub dm: crate::dms::DmState,
     pub radio: crate::radio::RadioState,
@@ -1032,6 +1033,7 @@ impl Default for Home {
             content: ContentState::default(),
             care: CareState::default(),
             verify_msg: None,
+            info: Default::default(),
             community: Default::default(),
             dm: Default::default(),
             radio: Default::default(),
@@ -1485,6 +1487,7 @@ impl Home {
                 self.storage = StorageState { cleaning: self.storage.cleaning, ..Default::default() };
                 Some(Cmd::LoadStorage)
             }
+            Modal::Instance => self.current().map(|c| Cmd::LoadInfo(c.folder.clone())),
             Modal::Community => self.on_community_open(),
             Modal::Radio => self.on_radio_open(),
             Modal::Servers => self.on_servers_open(),
@@ -2458,6 +2461,7 @@ impl Home {
                 self.modal = Modal::Care;
             }
             Update::Storage(u) => self.storage.usage = Some(u),
+            Update::Info(i) => self.info = i,
             Update::StorageCleaned(r) => {
                 self.storage.cleaning = false;
                 self.storage.msg = Some(match r {
