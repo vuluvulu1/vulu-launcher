@@ -86,7 +86,7 @@ fn safe(s: &str) -> String {
 }
 
 /// FNV-1a: adresten kısa, kararlı dosya adı.
-fn fnv(s: &str) -> u64 {
+pub(crate) fn fnv(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
@@ -114,7 +114,7 @@ pub fn cf_covers_missing(list: &[InstanceMeta], dir: &Path) -> Vec<u32> {
         let age = std::fs::metadata(f).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok());
         age.is_some_and(|a| a < std::time::Duration::from_secs(7 * 86_400))
     };
-    let mut out: Vec<u32> = list.iter().filter_map(cf_project).filter(|p| !cf_cover_file(dir, *p).is_file() && !fresh(cf_no_cover_file(dir, *p))).collect();
+    let mut out: Vec<u32> = list.iter().filter(|m| !crate::menu_art::file(m, dir, Kind::Cover).is_file()).filter_map(cf_project).filter(|p| !cf_cover_file(dir, *p).is_file() && !fresh(cf_no_cover_file(dir, *p))).collect();
     out.sort_unstable();
     out.dedup();
     out
@@ -181,6 +181,12 @@ pub fn cached(meta: &InstanceMeta, dir: &Path) -> ArtPaths {
     }
     if let Some(p) = cf_project(meta) {
         out.cover = Some(cf_cover_file(dir, p)).filter(|f| f.is_file());
+    }
+    // paketin kendi menü görseli ekran görüntüsünden önce gelir
+    if meta.shared_pack_id.is_none() {
+        let own = |k| Some(crate::menu_art::file(meta, dir, k)).filter(|f| f.is_file());
+        out.cover = own(Kind::Cover).or(out.cover);
+        out.logo = own(Kind::Logo).or(out.logo);
     }
     out
 }
@@ -473,8 +479,9 @@ pub fn fill(folder: &str, row: &mut InstanceRow) {
             (row.own_cover, row.own_logo, row.own_icon) = (own(Kind::Cover), own(Kind::Logo), own(Kind::Icon));
             if let Some(i) = &l.logo {
                 row.logo = i.clone();
-                // sunucudan gelen kapakta ad resmin içinde de yazılıdır: logo yinelenmez, ad sade yazılır
-                row.has_logo = p.cover.is_none() || own(Kind::Logo);
+                // sunucudan gelen kapakta ad resmin içinde de yazılıdır: logo yinelenmez, ad sade yazılır.
+                // Paketin menüsünden alınan logonun arka planında yazı yoktur
+                row.has_logo = p.cover.is_none() || own(Kind::Logo) || p.logo.as_deref().is_some_and(crate::menu_art::is_menu_art);
             }
             if let Some(i) = &l.icon {
                 row.icon = i.clone();

@@ -734,10 +734,22 @@ impl Worker {
             self.send(Update::Art { folder: m.folder.clone(), paths: crate::look::paths(m, &self.paths.data) });
         }
         // eksikler arka planda iner: kurulum/doğrulama gibi işlerin "bitti" iletisi görselleri beklemesin
-        if online {
-            let (net, sink) = (self.net.clone(), self.sink.clone());
-            tokio::spawn(fetch_art(net, sink, self.paths.data.clone(), list, remote));
-        }
+        let (net, sink, data) = (self.net.clone(), self.sink.clone(), self.paths.data.clone());
+        tokio::spawn(async move {
+            // paketin kendi menü görseli (internet gerekmez)
+            let (s, d) = (sink.clone(), data.clone());
+            let list = tokio::task::spawn_blocking(move || {
+                for m in &list {
+                    if crate::menu_art::refresh(m, &store.path_of(&m.folder), &crate::art::dir(&d)) {
+                        s(Update::Art { folder: m.folder.clone(), paths: crate::look::paths(m, &d) });
+                    }
+                }
+                list
+            });
+            if let (Ok(list), true) = (list.await, online) {
+                fetch_art(net, sink, data, list, remote).await;
+            }
+        });
     }
 
     async fn measure_storage(&self) {

@@ -13,6 +13,7 @@ mod chrome;
 mod fx;
 mod logging;
 mod look;
+mod menu_art;
 mod messages;
 mod modes;
 mod notify;
