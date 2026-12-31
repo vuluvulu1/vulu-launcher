@@ -328,7 +328,56 @@ async fn fetch_art(net: Net, sink: Sink, data: std::path::PathBuf, list: Vec<vul
             .unwrap_or_default();
             sink(Update::Art { folder: m.folder.clone(), paths });
         }
+        fetch_cf_covers(&net, &sink, &data, &list).await;
         job = ART_AGAIN.lock().unwrap().take();
+    }
+}
+
+/// CurseForge modpack'lerinin kapağını proje sayfasındaki ekran görüntülerinden alır (eskiden kurulmuşlar dahil).
+/// Bağlantı koparsa bir sonraki açılışta yeniden denenir.
+async fn fetch_cf_covers(net: &Net, sink: &Sink, data: &std::path::Path, list: &[vulu_core::instances::InstanceMeta]) {
+    let dir = crate::art::dir(data);
+    let missing = crate::art::cf_covers_missing(list, &dir);
+    if missing.is_empty() {
+        return;
+    }
+    let projects = match vulu_core::curseforge::mods_by_ids(net, &missing).await {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::debug!("CurseForge görüntüleri alınamadı: {e}");
+            return;
+        }
+    };
+    for p in projects {
+        let (mut found, mut failed) = (false, false);
+        for url in p.screenshots.iter().filter_map(|s| s.url.as_deref()).filter(|u| u.starts_with("https://")).take(4) {
+            let bytes = match tokio::time::timeout(std::time::Duration::from_secs(30), net.get_bytes(url)).await {
+                Ok(Ok(b)) if b.len() <= 16 * 1024 * 1024 => b,
+                Ok(Ok(_)) => continue,
+                _ => {
+                    failed = true;
+                    continue;
+                }
+            };
+            let file = crate::art::cf_cover_file(&dir, p.id);
+            let stored = tokio::task::spawn_blocking(move || {
+                crate::art::decode(&bytes).is_ok_and(|i| crate::art::fits_cover(&i)) && crate::art::store(&bytes, crate::art::Kind::Cover, &file).is_ok()
+            });
+            if stored.await.unwrap_or(false) {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            if !failed {
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::write(crate::art::cf_no_cover_file(&dir, p.id), b"");
+            }
+            continue;
+        }
+        for m in list.iter().filter(|m| crate::art::cf_project(m) == Some(p.id)) {
+            sink(Update::Art { folder: m.folder.clone(), paths: crate::look::paths(m, data) });
+        }
     }
 }
 
