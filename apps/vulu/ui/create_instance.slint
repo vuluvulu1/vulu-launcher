@@ -65,7 +65,7 @@ export component CreateBody inherits VerticalLayout {
     if !root.name-only: HorizontalLayout {
         vertical-stretch: 1; spacing: 8px;
         VerticalLayout {
-            spacing: 2px;
+            spacing: 2px; horizontal-stretch: 3; min-width: 0; preferred-width: 0;
             HorizontalLayout {
                 spacing: 4px; height: 28px;
                 Text { text: @tr("Minecraft sürümü"); color: Theme.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
@@ -90,7 +90,7 @@ export component CreateBody inherits VerticalLayout {
             }
         }
         if root.v.loader != 0: VerticalLayout {
-            spacing: 2px;
+            spacing: 2px; horizontal-stretch: 2; min-width: 0; preferred-width: 0;
             Text { height: 28px; text: @tr("Yükleyici sürümü"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
             Flickable {
                 content-height: ll.preferred-height;
