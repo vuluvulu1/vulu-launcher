@@ -654,6 +654,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_manual_next(move || act(&|h| h.on_manual_next()));
+    }
+    {
+        let act = act.clone();
         ui.on_copy_instance({
             let act = act.clone();
             move || act(&|h| h.on_copy())
@@ -1086,7 +1090,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 });
             }
             // elle indirilecek dosyalar açıkken İndirilenler taranır
-            if HOME.with(|h| h.borrow().modal == Modal::Manual) {
+            if HOME.with(|h| h.borrow().modal == Modal::Manual || !h.borrow().manual_opened.1.is_empty()) {
                 act(&|h| h.on_manual_tick());
             }
         });

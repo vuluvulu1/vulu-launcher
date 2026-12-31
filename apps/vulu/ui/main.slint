@@ -142,6 +142,7 @@ export component MainWindow inherits Window {
     in property <string> change-summary;
     in property <[ChangeRow]> change-rows;
     in property <[ManualRow]> manual;
+    in property <bool> manual-running;
     // paketin kendi ayarları
     in property <bool> inst-own;
     in property <string> pack-msg;
@@ -309,6 +310,7 @@ export component MainWindow inherits Window {
     callback copy-instance();
     callback open-url(string);
     callback recheck-manual();
+    callback manual-next();
 
     callback login(string, string);
     callback register();
@@ -678,7 +680,8 @@ export component MainWindow inherits Window {
         } }
     Modal { open: root.modal == 7; title: @tr("Elle indirilecek dosyalar"); card-width: 660px; card-height: 430px; close => { root.close-modal(); }
         ManualBody {
-            files: root.manual;
+            files: root.manual; running: root.manual-running;
+            next => { root.manual-next(); }
             open-url(u) => { root.open-url(u); }
             open-folder => { root.open-folder(); }
             recheck => { root.recheck-manual(); }

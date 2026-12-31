@@ -968,6 +968,8 @@ pub struct Home {
     /// Elle indirilecek dosyaların son tarama durumu: ("mods/x.jar", metin).
     pub manual_status: Vec<(String, String)>,
     pub manual_scanning: bool,
+    /// "Sırayla indir": paket ve sayfası açılmış dosyaları; sonuncusu yerine konunca sıradakinin sayfası açılır.
+    pub manual_opened: (String, Vec<String>),
 }
 
 /// Konsoldaki "Günlüğü paylaş" akışı.
@@ -1048,6 +1050,7 @@ impl Default for Home {
             instances_loaded: false,
             manual_status: Vec::new(),
             manual_scanning: false,
+            manual_opened: Default::default(),
         }
     }
 }
@@ -1285,9 +1288,40 @@ impl Home {
     /// Liste açıkken tarama turu.
     pub fn on_manual_tick(&mut self) -> Option<Cmd> {
         if self.modal != Modal::Manual {
+            // liste kapandı: yeniden açılınca kullanıcı istemeden sayfa açılmasın
+            self.manual_opened.1.clear();
             return None;
         }
+        let cur = self.current()?;
+        let arrived = self.manual_opened.0 == cur.folder
+            && self.manual_opened.1.last().is_some_and(|f| cur.pending_manual.iter().all(|m| m.file != *f));
+        if arrived && let Some(c) = self.open_next_manual() {
+            return Some(c);
+        }
         self.on_recheck()
+    }
+
+    /// "Sırayla indir" / "Sıradakini aç": sayfası açılmamış ilk dosyayı açar; hepsi açıldıysa baştan başlar.
+    pub fn on_manual_next(&mut self) -> Option<Cmd> {
+        let folder = self.current()?.folder.clone();
+        if self.manual_opened.0 != folder {
+            self.manual_opened = (folder, vec![]);
+        }
+        self.open_next_manual().or_else(|| {
+            self.manual_opened.1.clear();
+            self.open_next_manual()
+        })
+    }
+
+    fn open_next_manual(&mut self) -> Option<Cmd> {
+        let next = self.current()?.pending_manual.iter().find(|m| !self.manual_opened.1.contains(&m.file))?.clone();
+        self.manual_opened.1.push(next.file);
+        Some(Cmd::OpenUrl(next.url))
+    }
+
+    /// Bu paketin sayfaları sırayla açılıyor mu.
+    pub fn manual_running(&self) -> bool {
+        !self.manual_opened.1.is_empty() && self.current().is_some_and(|c| c.folder == self.manual_opened.0)
     }
 
     /// Satırın durumu ("mods/x.jar" için).
@@ -2926,6 +2960,32 @@ mod tests {
         assert!(h.on_play().is_none());
         assert_eq!(h.modal, Modal::Manual);
         assert_eq!(h.play, PlayButton::Play, "oyun başlamadı");
+    }
+
+    #[test]
+    fn manual_pages_open_one_after_another() {
+        let mut h = home(&[]);
+        let with = |files: &[&str], folder: &str| Update::Instances(vec![InstanceView { pending_manual: files.iter().map(|f| manual(f)).collect(), ..inst(folder) }]);
+        let page = |t: &str| Some(Cmd::OpenUrl(format!("https://www.curseforge.com/{t}")));
+        h.apply(with(&["a", "b", "c"], "x"));
+        h.on_play();
+        assert!(matches!(h.on_manual_tick(), Some(Cmd::RecheckManual(_))), "istenmeden sayfa açılmaz");
+        h.apply(Update::ManualStatus(vec![]));
+        assert_eq!(h.on_manual_next(), page("a"));
+        assert!(matches!(h.on_manual_tick(), Some(Cmd::RecheckManual(_))), "a daha inmedi");
+        h.apply(Update::ManualStatus(vec![]));
+        h.apply(with(&["b", "c"], "x"));
+        assert_eq!(h.on_manual_tick(), page("b"), "a yerine kondu: sıradaki açılır");
+        assert_eq!(h.on_manual_next(), page("c"), "b atlandı");
+        assert_eq!(h.on_manual_next(), page("b"), "hepsi açıldı: baştan");
+        // liste kapanınca durur
+        h.modal = Modal::None;
+        assert!(h.on_manual_tick().is_none() && !h.manual_running());
+        // başka pakete geçilince de
+        h.modal = Modal::Manual;
+        h.on_manual_next();
+        h.apply(with(&["z"], "y"));
+        assert!(matches!(h.on_manual_tick(), Some(Cmd::RecheckManual(ref f)) if f == "y"));
     }
 
     #[test]

@@ -25,6 +25,12 @@ msgstr "Change"
 msgid "Dil"
 msgstr "Language"
 
+msgid "Sırayla indir"
+msgstr "Download in order"
+
+msgid "Sıradakini aç"
+msgstr "Open next"
+
 msgid "Dosya seç…"
 msgstr "Choose file…"
 
@@ -523,8 +529,8 @@ msgstr "Share log"
 msgid "Masaüstüne kısayol"
 msgstr "Desktop shortcut"
 
-msgid "CurseForge bu dosyaların launcher'dan indirilmesine izin vermiyor. Her birini tarayıcıda indir; launcher İndirilenler klasöründen alıp yerine koyar."
-msgstr "CurseForge doesn't allow these files to be downloaded by the launcher. Download each in your browser; the launcher picks them up from your Downloads folder and puts them in place."
+msgid "Yapımcıları bu dosyaların launcher'dan indirilmesine izin vermiyor. Sırayla indir deyince sayfaları tarayıcında tek tek açılır; inen dosya yerine konunca sıradakine geçilir."
+msgstr "Their authors don't allow the launcher to download these files. Download in order opens their pages in your browser one at a time; once a file arrives and is put in place, the next page opens."
 
 msgid "Şimdi denetle"
 msgstr "Check now"
