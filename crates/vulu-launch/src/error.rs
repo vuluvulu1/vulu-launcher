@@ -8,8 +8,6 @@ pub enum Error {
     Json { what: String, source: serde_json::Error },
     #[error("sürüm bulunamadı: {0}")]
     UnknownVersion(String),
-    #[error("bu Minecraft sürümü henüz desteklenmiyor (eski biçim: {0})")]
-    LegacyUnsupported(&'static str),
     #[error("zip hatası ({path}): {source}")]
     Zip { path: String, source: zip::result::ZipError },
     #[error("{0}")]

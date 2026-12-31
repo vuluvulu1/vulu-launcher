@@ -47,6 +47,7 @@ export component PackSettingsBody inherits VerticalLayout {
     callback edit();
     callback edit-cancel();
     callback form-open();
+    callback pick-kind(int);
     callback pick-mc(int);
     callback pick-loader(int);
     callback pick-lv(int);
@@ -57,6 +58,7 @@ export component PackSettingsBody inherits VerticalLayout {
         editing: true; name-only: root.name-only; v: root.form; name <=> root.name;
         open => { root.form-open(); }
         cancel => { root.edit-cancel(); }
+        pick-kind(i) => { root.pick-kind(i); }
         pick-mc(i) => { root.pick-mc(i); }
         pick-loader(i) => { root.pick-loader(i); }
         pick-lv(i) => { root.pick-lv(i); }

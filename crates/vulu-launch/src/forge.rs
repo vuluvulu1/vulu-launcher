@@ -1,4 +1,4 @@
-//! Modern Forge (1.13+) ve NeoForge kurucusu. Kurucu jar'ı (`install_profile.json` + `version.json` + `data/` + `maven/`)
+//! Forge ve NeoForge kurucusu (eski Forge biçimi: `forge_legacy`). Kurucu jar'ı (`install_profile.json` + `version.json` + `data/` + `maven/`)
 //! indirilir; kütüphaneler indirilir, gömülü `maven/` açılır, istemci "processor"ları Java ile çalıştırılır ve en son sürüm
 //! JSON'u yazılır. Kurulumu biten sürüm `.vulu-installed` işaretiyle hatırlanır; işaret varsa ağa çıkılmaz (C# ile aynı).
 
@@ -192,11 +192,25 @@ pub async fn install(
     std::fs::create_dir_all(core).map_err(|e| io(core, e))?;
     let tmp = tempfile::Builder::new().prefix(".vulu-forge-").tempdir_in(core).map_err(|e| io(core, e))?;
     let installer = tmp.path().join("installer.jar");
-    let bytes = net.get_bytes(&installer_url(flavor, mc, v)).await?;
+    let url = if flavor == Flavor::Forge && crate::forge_legacy::is_legacy(mc) {
+        // eski sürümlerin adresinde Minecraft sürümü yinelenebilir: tam ad depodan okunur
+        let all = crate::catalog::maven_versions(net, crate::forge_legacy::FORGE_METADATA).await?;
+        let full = crate::forge_legacy::full_name(&all, mc, v).ok_or_else(|| Error::Other(format!("Forge {v}, Minecraft {mc} için yayımlanmamış")))?;
+        format!("{FORGE_MAVEN}/{full}/forge-{full}-installer.jar")
+    } else {
+        installer_url(flavor, mc, v)
+    };
+    let bytes = net.get_bytes(&url).await?;
     std::fs::write(&installer, &bytes).map_err(|e| io(&installer, e))?;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.as_ref())).map_err(|source| zip_err(&installer, source))?;
 
-    let profile: InstallProfile = read_json_entry(&mut zip, "install_profile.json", &installer)?;
+    let raw: serde_json::Value = read_json_entry(&mut zip, "install_profile.json", &installer)?;
+    if let Some(jar) = crate::forge_legacy::install(&mut zip, &raw, &id, mc, &lib_dir, &json_path)? {
+        std::fs::write(&marker, marker_text(flavor, &[jar])).map_err(|e| io(&marker, e))?;
+        return Ok(id);
+    }
+    let profile: InstallProfile =
+        serde_json::from_value(raw).map_err(|source| Error::Json { what: format!("{} içinde install_profile.json", installer.display()), source })?;
     if profile.minecraft != mc {
         return Err(Error::Other(format!("kurucu {} için, istenen {mc}", profile.minecraft)));
     }
@@ -330,7 +344,7 @@ fn zip_err(path: &Path, source: zip::result::ZipError) -> Error {
     Error::Zip { path: path.display().to_string(), source }
 }
 
-fn read_entry<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str, src: &Path) -> Result<Vec<u8>> {
+pub(crate) fn read_entry<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str, src: &Path) -> Result<Vec<u8>> {
     let mut f = zip.by_name(name).map_err(|e| zip_err(src, e))?;
     let mut buf = Vec::with_capacity(f.size() as usize);
     f.read_to_end(&mut buf).map_err(|e| io(src, e))?;

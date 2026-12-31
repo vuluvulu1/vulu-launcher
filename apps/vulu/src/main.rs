@@ -772,6 +772,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_create_pick_kind(move |i| act(&|h| h.on_create_kind(i.max(0) as usize)));
+    }
+    {
+        let act = act.clone();
         ui.on_create_pick_mc(move |i| act(&|h| h.on_create_mc(i.max(0) as usize)));
     }
     {

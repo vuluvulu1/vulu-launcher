@@ -397,6 +397,12 @@ msgstr "Instance name"
 msgid "Kaynak paketleri"
 msgstr "Resource packs"
 
+msgid "Yayın"
+msgstr "Release"
+
+msgid "Alfa ve beta"
+msgstr "Alpha and beta"
+
 msgid "Minecraft sürümü"
 msgstr "Minecraft version"
 

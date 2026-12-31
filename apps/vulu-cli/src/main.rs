@@ -154,6 +154,7 @@ async fn dev(o: &Opts, paths: &Paths, cmd: &str, version: &str) -> Result<()> {
         return Ok(());
     }
     let version_id = ready.prepared.version.id.clone();
+    ready.prepared.place_resources(&paths.instances().join(&version_id))?;
     let session = Session::offline(o.user.as_deref().unwrap_or("vulu"));
     let ctx = LaunchContext {
         core: paths.core(),

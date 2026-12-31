@@ -523,30 +523,19 @@ pub fn slug(name: &str) -> String {
     out
 }
 
-/// Kullanıcının seçtiği sürümler: adları dosya/yol karakteri taşımaz, yükleyici tanınır, Minecraft 1.13 ya da sonrasıdır.
+/// Kullanıcının seçtiği sürümler: adları dosya/yol karakteri taşımaz, yükleyici tanınır.
 fn check_versions(mc: &str, loader: &str, loader_version: Option<&str>) -> Result<()> {
     if !LOADERS.contains(&loader) {
         return Err(Error::Invalid(format!("Bilinmeyen mod yükleyici: {loader}")));
     }
-    if !plain_version(mc) {
+    // "1.14 Pre-Release 1" gibi adlar boşluk taşır
+    if !plain_version(&mc.replace(' ', "-")) {
         return Err(Error::Invalid("Minecraft sürümü seçilmedi ya da geçersiz.".into()));
     }
     if loader != "vanilla" && !loader_version.map(str::trim).is_some_and(plain_version) {
         return Err(Error::Invalid("Mod yükleyici sürümü seçilmedi ya da geçersiz.".into()));
     }
-    if !modern_mc(mc) {
-        return Err(Error::Invalid("Bu Minecraft sürümü (1.13 öncesi) desteklenmiyor.".into()));
-    }
     Ok(())
-}
-
-/// Launcher'ın çalıştırabildiği Minecraft sürümü: 1.13 ve sonrası ya da yeni yıl şeması (26.x).
-fn modern_mc(v: &str) -> bool {
-    let mut p = v.split('.').map(|x| x.parse::<u32>());
-    match (p.next(), p.next()) {
-        (Some(Ok(a)), Some(Ok(b))) => a > 1 || (a == 1 && b >= 13),
-        _ => false,
-    }
 }
 
 /// Sürüm adı dosya/yol karakteri taşımaz: harf, rakam ve `. _ + -`.
@@ -616,7 +605,7 @@ mod tests {
         assert_eq!((e.name.as_str(), e.mc_version.as_str(), e.loader.as_str(), e.loader_version.as_deref()), ("Yeni Ad", "1.21.4", "vanilla", None));
         assert_eq!(store.get(&m.folder).unwrap(), e, "aynı klasörde kalır");
         assert!(store.edit(&m.folder, "yeni ad", "1.21.4", "vanilla", None).is_ok(), "kendi adıyla çakışmaz");
-        for (name, mc, loader, lv) in [("BAŞKA", "1.21.4", "vanilla", None), ("", "1.21.4", "vanilla", None), ("x", "../1", "vanilla", None), ("x", "1.21.4", "forge", None), ("x", "1.12.2", "vanilla", None)] {
+        for (name, mc, loader, lv) in [("BAŞKA", "1.21.4", "vanilla", None), ("", "1.21.4", "vanilla", None), ("x", "../1", "vanilla", None), ("x", "1.21.4", "forge", None)] {
             assert!(store.edit(&m.folder, name, mc, loader, lv).is_err(), "{name} {mc} {loader}");
         }
         let mut pack = store.get(&m.folder).unwrap();
@@ -723,14 +712,10 @@ mod tests {
     }
 
     #[test]
-    fn create_custom_rejects_legacy_minecraft_versions() {
+    fn create_custom_accepts_every_minecraft_version_name() {
         let dir = tempfile::tempdir().unwrap();
         let store = InstanceStore::new(dir.path());
-        for bad in ["1.12.2", "1.8.9", "1.7"] {
-            assert!(store.create_custom("Eski", bad, "vanilla", None).is_err(), "{bad}");
-        }
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-        for (i, ok) in ["1.13", "1.21.1", "26.3"].iter().enumerate() {
+        for (i, ok) in ["1.12.2", "1.7.10", "b1.7.3", "1.14 Pre-Release 1", "24w14a", "26.3"].iter().enumerate() {
             store.create_custom(&format!("Yeni{i}"), ok, "vanilla", None).unwrap();
         }
     }

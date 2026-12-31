@@ -101,6 +101,7 @@ export component MainWindow inherits Window {
     in property <CreateView> create;
     in-out property <string> create-name;
     callback create-open();
+    callback create-pick-kind(int);
     callback create-pick-mc(int);
     callback create-pick-loader(int);
     callback create-pick-lv(int);
@@ -472,6 +473,7 @@ export component MainWindow inherits Window {
             cf: root.cf;
             create: root.create; create-name <=> root.create-name;
             create-open => { root.create-open(); }
+            create-pick-kind(i) => { root.create-pick-kind(i); }
             create-pick-mc(i) => { root.create-pick-mc(i); }
             create-pick-loader(i) => { root.create-pick-loader(i); }
             create-pick-lv(i) => { root.create-pick-lv(i); }
@@ -568,6 +570,7 @@ export component MainWindow inherits Window {
             edit => { root.edit-open(); }
             edit-cancel => { root.edit-cancel(); }
             form-open => { root.create-open(); }
+            pick-kind(i) => { root.create-pick-kind(i); }
             pick-mc(i) => { root.create-pick-mc(i); }
             pick-loader(i) => { root.create-pick-loader(i); }
             pick-lv(i) => { root.create-pick-lv(i); }

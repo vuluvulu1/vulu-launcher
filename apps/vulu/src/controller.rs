@@ -3398,7 +3398,7 @@ mod tests {
         w.clone().handle(Cmd::CreateInstance { name: "Benim".into(), mc: "1.21.1".into(), loader: "fabric".into(), loader_version: Some("0.16.9".into()) }).await;
         w.clone().handle(Cmd::CreateInstance { name: "benim".into(), mc: "1.21.1".into(), loader: "vanilla".into(), loader_version: None }).await;
         let ups = updates(&got);
-        assert!(ups.iter().any(|u| matches!(u, Update::CreateOptions { result: Ok(v) } if v == &["1.21.1"])), "{ups:?}");
+        assert!(ups.iter().any(|u| matches!(u, Update::CreateOptions { result: Ok(v) } if v.iter().map(|x| x.id.as_str()).eq(["25w01a", "1.21.1"]))), "{ups:?}");
         assert!(ups.iter().any(|u| matches!(u, Update::LoaderVersions { result: Ok(v), .. } if v == &["0.16.9"])));
         assert!(ups.iter().any(|u| matches!(u, Update::Created { folder } if folder == "Benim")));
         assert!(ups.iter().any(|u| matches!(u, Update::CreateFailed(e) if e.contains("zaten var"))), "çakışan ad");

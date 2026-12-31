@@ -33,17 +33,20 @@ impl Default for Sources {
     }
 }
 
-/// Launcher'ın çalıştırabildiği sürüm: 1.13 ve sonrası ya da yeni yıl şeması (26.x). Eski biçimler `LegacyUnsupported`.
-pub fn supported_mc(v: &str) -> bool {
-    let mut parts = v.split('.');
-    let (Some(a), Some(b)) = (parts.next(), parts.next()) else { return false };
-    let (Ok(a), Ok(b)) = (a.parse::<u32>(), b.parse::<u32>()) else { return false };
-    a > 1 || (a == 1 && b >= 13)
+/// Minecraft sürümünün türü (listedeki süzgeç).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum McKind {
+    #[default]
+    Release,
+    Snapshot,
+    /// Alfa ve beta (2009–2011).
+    Old,
 }
 
-/// Yayınlanmış (release) ve çalıştırılabilir Minecraft sürümleri, yeniden eskiye.
-pub async fn minecraft_versions(net: &Net) -> Result<Vec<String>> {
-    minecraft_versions_from(net, &Sources::default()).await
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McVersion {
+    pub id: String,
+    pub kind: McKind,
 }
 
 /// Bu Minecraft sürümü için yükleyici sürümleri; ilk sıradaki önerilendir. Vanilla: boş liste.
@@ -51,13 +54,28 @@ pub async fn loader_versions(net: &Net, loader: Loader, mc: &str) -> Result<Vec<
     loader_versions_from(net, &Sources::default(), loader, mc).await
 }
 
-pub async fn minecraft_versions_from(net: &Net, src: &Sources) -> Result<Vec<String>> {
+/// Mojang'ın yayımladığı bütün sürümler, yeniden eskiye.
+pub async fn minecraft_versions_from(net: &Net, src: &Sources) -> Result<Vec<McVersion>> {
     let m: crate::manifest::VersionManifest = net.get_json(&src.manifest).await?;
-    let mut rel: Vec<_> = m.versions.into_iter().filter(|v| v.kind == "release").collect();
+    let mut all = m.versions;
     // Yayın zamanları aynı biçimde (ISO 8601, +00:00) olduğundan metin sırası zaman sırasıdır
-    rel.retain(|v| supported_mc(&v.id));
-    rel.sort_by(|a, b| b.release_time.cmp(&a.release_time));
-    Ok(dedup(rel.into_iter().map(|v| v.id).collect()))
+    all.sort_by(|a, b| b.release_time.cmp(&a.release_time));
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|v| seen.insert(v.id.clone()));
+    let kind = |k: &str| match k {
+        "release" => McKind::Release,
+        "snapshot" => McKind::Snapshot,
+        _ => McKind::Old,
+    };
+    Ok(all.into_iter().map(|v| McVersion { kind: kind(&v.kind), id: v.id }).collect())
+}
+
+/// Fabric/Quilt listesi; o Minecraft sürümünü tanımıyorlarsa (400/404) boş.
+async fn meta_list(net: &Net, meta: &str, mc: &str) -> Result<Vec<Entry>> {
+    match net.get_json(&format!("{meta}/versions/loader/{}", mc.replace(' ', "%20"))).await {
+        Err(vulu_net::Error::Http(e)) if e.status().is_some_and(|s| matches!(s.as_u16(), 400 | 404)) => Ok(Vec::new()),
+        r => Ok(r?),
+    }
 }
 
 pub async fn loader_versions_from(net: &Net, src: &Sources, loader: Loader, mc: &str) -> Result<Vec<String>> {
@@ -65,25 +83,27 @@ pub async fn loader_versions_from(net: &Net, src: &Sources, loader: Loader, mc: 
     if mc.is_empty() {
         return Err(Error::Other("Minecraft sürümü seçilmedi.".into()));
     }
-    if !supported_mc(mc) {
-        return Ok(Vec::new());
-    }
     match loader {
         Loader::Vanilla => Ok(Vec::new()),
         Loader::Fabric => {
-            let list: Vec<Entry> = net.get_json(&format!("{}/versions/loader/{mc}", src.fabric_meta)).await?;
+            let list = meta_list(net, &src.fabric_meta, mc).await?;
             // Kararlılar önde (sıra korunur), sonra kararsızlar
             let (stable, rest): (Vec<_>, Vec<_>) = list.into_iter().map(|e| e.loader).partition(|l| l.stable.unwrap_or(false));
             Ok(dedup(stable.into_iter().chain(rest).map(|l| l.version).collect()))
         }
         Loader::Quilt => {
-            let list: Vec<Entry> = net.get_json(&format!("{}/versions/loader/{mc}", src.quilt_meta)).await?;
+            let list = meta_list(net, &src.quilt_meta, mc).await?;
             let mut v: Vec<String> = list.into_iter().map(|e| e.loader.version).collect();
             v.sort_by_key(|a| std::cmp::Reverse(version_key(a)));
             Ok(stable_first(v))
         }
+        Loader::Forge if !crate::forge_legacy::has_installer(mc) => Ok(Vec::new()),
         Loader::Forge => {
-            let all = maven_versions(net, &src.forge_metadata).await?;
+            let mut all = maven_versions(net, &src.forge_metadata).await?;
+            if crate::forge_legacy::is_legacy(mc) {
+                // `1.7.10-10.13.4.1614-1.7.10`: sondaki yineleme gösterilmez (kurulumda depodaki tam ad bulunur)
+                all = all.into_iter().map(|x| x.splitn(3, '-').take(2).collect::<Vec<_>>().join("-")).collect();
+            }
             let mut v = strip_prefix_plain(&all, &format!("{mc}-"));
             v.sort_by_key(|a| std::cmp::Reverse(version_key(a)));
             // Önerilen ve en yeni (promotions) en başa; liste alınamazsa sıra kalır
@@ -147,14 +167,14 @@ fn stable_first(v: Vec<String>) -> Vec<String> {
     stable.into_iter().chain(rest).collect()
 }
 
-/// NeoForge sürümleri Minecraft'ın `1.` sonrasını izler: 1.21.1 → `21.1.`, 1.21 → `21.0.`.
+/// NeoForge sürümleri Minecraft'ın `1.` sonrasını izler: 1.21.1 → `21.1.`, 1.21 → `21.0.`. Yıl şemasında üç parça da yazar:
+/// 26.1.2 → `26.1.2.`, 26.1 → `26.1.0.`.
 fn neoforge_prefix(mc: &str) -> String {
-    let rest = mc.strip_prefix("1.").unwrap_or(mc);
-    let parts: Vec<&str> = rest.split('.').collect();
-    match parts.as_slice() {
-        [major] => format!("{major}.0."),
-        [major, minor, ..] => format!("{major}.{minor}."),
-        [] => String::new(),
+    match mc.strip_prefix("1.") {
+        Some(rest) if rest.contains('.') => format!("{rest}."),
+        Some(rest) => format!("{rest}.0."),
+        None if mc.matches('.').count() >= 2 => format!("{mc}."),
+        None => format!("{mc}.0."),
     }
 }
 
@@ -173,7 +193,7 @@ fn version_key(v: &str) -> Vec<u64> {
 }
 
 /// Maven `maven-metadata.xml` içindeki `<version>` değerleri.
-async fn maven_versions(net: &Net, url: &str) -> Result<Vec<String>> {
+pub(crate) async fn maven_versions(net: &Net, url: &str) -> Result<Vec<String>> {
     let bytes = net.get_bytes(url).await?;
     let xml = String::from_utf8_lossy(&bytes);
     let mut out = Vec::new();
@@ -216,7 +236,8 @@ mod tests {
             "/forge/meta.xml" => Reply::html(
                 "<metadata><versioning><versions><version>1.20.1-47.1.0</version><version>1.20.1-47.2.0</version>\
                  <version>1.20.1-47.10.1</version><version>1.21.1-52.0.1</version><version>1.20.10-1.0</version>\
-                 <version>1.20.1-47.0.1-1.20.1</version></versions></versioning></metadata>",
+                 <version>1.20.1-47.0.1-1.20.1</version>\
+                 <version>1.7.10-10.13.0.1150</version><version>1.7.10-10.13.4.1614-1.7.10</version></versions></versioning></metadata>",
             ),
             "/forge/promos.json" => Reply::json(r#"{"promos":{"1.20.1-recommended":"47.2.0","1.20.1-latest":"47.10.1"}}"#),
             "/neo/meta.xml" => Reply::html(
@@ -244,10 +265,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn minecraft_versions_are_releases_newest_first() {
+    async fn minecraft_versions_are_newest_first_with_their_kind() {
         let (_s, src) = srv().await;
         let v = minecraft_versions_from(&Net::new().unwrap(), &src).await.unwrap();
-        assert_eq!(v, ["26.3", "1.21.1", "1.21", "1.20.1", "1.13"], "1.13 öncesi çalıştırılamaz");
+        let of = |k| v.iter().filter(|x| x.kind == k).map(|x| x.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(of(McKind::Release), ["26.3", "1.21.1", "1.21", "1.20.1", "1.13", "1.12.2", "1.8.9"]);
+        assert_eq!((of(McKind::Snapshot), of(McKind::Old)), (vec!["24w01a"], vec!["b1.7.3"]));
     }
 
     #[tokio::test]
@@ -299,23 +322,22 @@ mod tests {
     }
 
     #[test]
-    fn supported_versions() {
-        for ok in ["1.13", "1.13.2", "1.21.1", "26.3", "26.1.2"] {
-            assert!(supported_mc(ok), "{ok}");
-        }
-        for bad in ["1.12.2", "1.8.9", "1.7.10", "1.0", "", "abc", "1."] {
-            assert!(!supported_mc(bad), "{bad}");
+    fn neoforge_prefixes() {
+        for (mc, p) in [("1.21.1", "21.1."), ("1.21", "21.0."), ("26.1", "26.1.0."), ("26.1.2", "26.1.2.")] {
+            assert_eq!(neoforge_prefix(mc), p);
         }
     }
 
     #[tokio::test]
-    async fn unsupported_versions_have_no_loader_versions_and_no_request() {
-        let (s, src) = srv().await;
+    async fn old_versions_list_forge_and_nothing_where_the_loader_does_not_exist() {
+        let (_s, src) = srv().await;
         let n = Net::new().unwrap();
-        for l in [Loader::Fabric, Loader::Forge, Loader::NeoForge, Loader::Quilt] {
-            assert!(loader_versions_from(&n, &src, l, "1.12.2").await.unwrap().is_empty(), "{l:?}");
+        let v = loader_versions_from(&n, &src, Loader::Forge, "1.7.10").await.unwrap();
+        assert_eq!(v, ["10.13.4.1614", "10.13.0.1150"], "sondaki -1.7.10 gösterilmez");
+        for l in [Loader::Fabric, Loader::NeoForge, Loader::Quilt] {
+            assert!(loader_versions_from(&n, &src, l, "1.7.10").await.unwrap().is_empty(), "{l:?}");
         }
-        assert_eq!(s.hits(), 0);
+        assert!(loader_versions_from(&n, &src, Loader::Forge, "1.2.5").await.unwrap().is_empty());
     }
 
     #[tokio::test]

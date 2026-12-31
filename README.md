@@ -46,7 +46,7 @@ Launcher kendini günceller. Güncellemeler imzalıdır; imzası tutmayan sürü
 ## Neler var
 
 **Oyun**
-- Vanilla, Fabric, Quilt, Forge ve NeoForge; Minecraft 1.13 ve sonrası
+- Bütün Minecraft sürümleri (alfa, beta ve snapshot dahil); Fabric, Quilt, NeoForge ve 1.6.1'den beri Forge
 - Doğru Java sürümü kendiliğinden iner
 - Eksik ya da bozuk dosyaları onarır; oyun çökerse olası nedeni söyler
 - Dünya yedekleri, oyun konsolu ve masaüstü kısayolları

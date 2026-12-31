@@ -12,8 +12,8 @@ use vulu_core::crash::{self, ExitFacts};
 
 use crate::{CrashReport, Event, Events, ExitInfo};
 
-/// Oyun penceresinin açıldığını gösteren satır.
-const WINDOW_OPENED: &str = "Backend library:";
+/// Oyun penceresinin açıldığını gösteren satırlar: 1.13+; 1.7–1.12; öncesi (ses sistemi pencereyle başlar).
+const WINDOW_OPENED: [&str; 3] = ["Backend library:", "LWJGL Version:", "Starting up SoundSystem"];
 
 /// CLI duman testi: pencere açılınca kapat, beklenen satırları denetle (180 sn sınırı).
 #[derive(Debug, Clone, Default)]
@@ -101,7 +101,7 @@ impl Running {
                         for (i, e) in expect.iter().enumerate() {
                             seen[i] |= l.contains(e.as_str());
                         }
-                        let opened = !started && l.contains(WINDOW_OPENED);
+                        let opened = !started && WINDOW_OPENED.iter().any(|w| l.contains(w));
                         if self.tail.len() >= TAIL_LINES {
                             self.tail.pop_front();
                         }

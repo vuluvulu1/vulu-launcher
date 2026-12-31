@@ -9,6 +9,7 @@ use vulu_core::content::Kind as ContentKind;
 use vulu_core::packs::SharedPack;
 use vulu_core::settings::Settings;
 use vulu_core::ui_state::UiState;
+use vulu_launch::catalog::{McKind, McVersion};
 use vulu_play::{Event, Stage};
 
 pub use crate::controller::Cmd;
@@ -216,6 +217,9 @@ pub const CREATE_LOADERS: [&str; 5] = ["vanilla", "fabric", "forge", "neoforge",
 pub struct CreateState {
     pub loaded: bool,
     pub loading: bool,
+    /// Bütün sürümler; ekranda `kind` türündekiler (`mc`) durur.
+    all: Vec<McVersion>,
+    pub kind: McKind,
     pub mc: Vec<String>,
     pub mc_sel: Option<usize>,
     /// `CREATE_LOADERS` içinde sıra.
@@ -271,13 +275,21 @@ impl CreateState {
         })
     }
 
-    fn set_options(&mut self, result: Result<Vec<String>, String>) {
+    fn of_kind(&self) -> Vec<String> {
+        self.all.iter().filter(|v| v.kind == self.kind).map(|v| v.id.clone()).collect()
+    }
+
+    fn set_options(&mut self, result: Result<Vec<McVersion>, String>) {
         self.loading = false;
         match result {
-            Ok(mut list) if !list.is_empty() => {
+            Ok(all) if !all.is_empty() => {
                 self.loaded = true;
+                self.all = all;
                 // liste gelmeden seçim değişmiş olamaz: düzenlemede yalnız şimdiki sürüm vardı
-                self.mc_sel = Some(Self::place(&mut list, self.want.as_ref().map(|w| w.0.clone())));
+                let want = self.want.as_ref().map(|w| w.0.clone());
+                self.kind = self.all.iter().find(|v| Some(&v.id) == want.as_ref()).map(|v| v.kind).unwrap_or_default();
+                let mut list = self.of_kind();
+                self.mc_sel = Some(Self::place(&mut list, want));
                 self.mc = list;
                 self.error = None;
                 self.followup = if self.want.is_some() { self.want_lv() } else { self.lv_cmd() };
@@ -299,7 +311,7 @@ impl CreateState {
                 self.lv = v;
                 self.error = None;
             }
-            Ok(_) => self.error = Some(t(Msg::CreateNeedLoaderVersion).into()),
+            Ok(_) => self.error = Some(t(Msg::CreateLoaderMissing).replace("{}", mc)),
             Err(e) => self.error = Some(e),
         }
     }
@@ -319,6 +331,8 @@ impl Default for CreateState {
         Self {
             loaded: false,
             loading: false,
+            all: vec![],
+            kind: McKind::Release,
             mc: vec![],
             mc_sel: None,
             loader: 1,
@@ -800,7 +814,7 @@ pub enum Update {
     /// Instance'ın modpack sürümleri.
     CfVersions { folder: String, result: Result<Vec<CfFileRow>, String> },
     /// Minecraft sürüm listesi (oluşturma formu).
-    CreateOptions { result: Result<Vec<String>, String> },
+    CreateOptions { result: Result<Vec<McVersion>, String> },
     LoaderVersions { loader: String, mc: String, result: Result<Vec<String>, String> },
     Created { folder: String },
     /// Paket düzenlendi ya da düzenlenemedi.
@@ -1775,6 +1789,21 @@ impl Home {
         c.lv_cmd()
     }
 
+    /// Sürüm türü değişti (yayın, snapshot, alfa/beta): o türün en yenisi seçilir.
+    pub fn on_create_kind(&mut self, i: usize) -> Option<Cmd> {
+        let c = self.form_mut();
+        let kind = [McKind::Release, McKind::Snapshot, McKind::Old].get(i).copied()?;
+        if !c.loaded || c.loading || c.kind == kind {
+            return None;
+        }
+        c.kind = kind;
+        c.mc = c.of_kind();
+        c.mc_sel = (!c.mc.is_empty()).then_some(0);
+        c.error = None;
+        c.want = None;
+        c.lv_cmd()
+    }
+
     pub fn on_create_loader(&mut self, i: usize) -> Option<Cmd> {
         let c = self.form_mut();
         if i >= CREATE_LOADERS.len() {
@@ -2655,7 +2684,7 @@ mod tests {
         assert_eq!(h.form_name.1, "Paket");
         assert!(matches!(h.on_create_open(), Some(Cmd::LoadCreateOptions)));
         assert_eq!((h.form().mc_sel, h.form().lv_sel), (Some(0), Some(0)), "liste gelmeden de ad değişebilir");
-        h.apply(Update::CreateOptions { result: Ok(vec!["1.21.1".into(), "1.20.1".into()]) });
+        h.apply(Update::CreateOptions { result: Ok(mc_list(&["1.21.1", "1.20.1"])) });
         assert_eq!(h.form().mc_sel, Some(1), "şimdiki sürüm seçili kalır");
         assert!(matches!(h.take_followup(), Some(Cmd::LoaderVersions { ref mc, .. }) if mc == "1.20.1"));
         h.apply(Update::LoaderVersions { loader: "fabric".into(), mc: "1.20.1".into(), result: Ok(vec!["0.16.0".into()]) });
@@ -3684,12 +3713,35 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    fn mc_list(v: &[&str]) -> Vec<McVersion> {
+        v.iter().map(|s| McVersion { id: s.to_string(), kind: McKind::Release }).collect()
+    }
+
+    #[test]
+    fn create_lists_one_kind_at_a_time_and_names_missing_loaders() {
+        let mut h = own_home();
+        h.on_create_open();
+        let mut all = mc_list(&["1.21.1", "1.7.10"]);
+        all.insert(0, McVersion { id: "25w01a".into(), kind: McKind::Snapshot });
+        h.apply(Update::CreateOptions { result: Ok(all) });
+        assert_eq!(h.create.mc, ["1.21.1", "1.7.10"]);
+        assert!(h.on_create_kind(0).is_none(), "zaten seçili");
+        assert_eq!(h.on_create_kind(1), Some(Cmd::LoaderVersions { loader: "fabric".into(), mc: "25w01a".into() }));
+        assert_eq!((h.create.mc.len(), h.create.mc_sel), (1, Some(0)));
+        assert!(h.on_create_kind(2).is_none(), "o türde sürüm yok");
+        assert_eq!(h.create.mc_sel, None);
+        h.on_create_kind(0);
+        h.on_create_mc(1);
+        h.apply(Update::LoaderVersions { loader: "fabric".into(), mc: "1.7.10".into(), result: Ok(vec![]) });
+        assert!(h.create.error.as_deref().unwrap().contains("1.7.10"));
+    }
+
     #[test]
     fn create_flow_loads_lists_validates_and_creates() {
         let mut h = own_home();
         assert_eq!(h.on_create_open(), Some(Cmd::LoadCreateOptions));
         assert!(h.on_create_open().is_none(), "yüklenirken ikinci istek yok");
-        h.apply(Update::CreateOptions { result: Ok(versions(&["1.21.1", "1.20.1"])) });
+        h.apply(Update::CreateOptions { result: Ok(mc_list(&["1.21.1", "1.20.1"])) });
         assert_eq!(h.create.mc_sel, Some(0));
         // varsayılan yükleyici Fabric: sürüm listesi kendiliğinden istenir
         assert_eq!(h.take_followup(), Some(Cmd::LoaderVersions { loader: "fabric".into(), mc: "1.21.1".into() }));
@@ -3726,7 +3778,7 @@ mod tests {
         assert_eq!(h.create.error.as_deref(), Some("Ağ yok"));
         assert!(h.on_create_submit("x").is_none(), "sürüm listesi yokken oluşturulmaz");
         assert_eq!(h.on_create_open(), Some(Cmd::LoadCreateOptions), "yeniden denenebilir");
-        h.apply(Update::CreateOptions { result: Ok(versions(&["1.21.1"])) });
+        h.apply(Update::CreateOptions { result: Ok(mc_list(&["1.21.1"])) });
         h.take_followup();
         h.apply(Update::LoaderVersions { loader: "fabric".into(), mc: "1.21.1".into(), result: Err("Ağ yok".into()) });
         assert!(h.on_create_submit("x").is_none());

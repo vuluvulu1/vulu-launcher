@@ -53,7 +53,7 @@ pub fn version_id(loader: Loader, mc: &str, loader_version: &str) -> String {
 }
 
 pub fn profile_url(loader: Loader, mc: &str, loader_version: &str) -> Option<String> {
-    Some(format!("{}/versions/loader/{mc}/{loader_version}/profile/json", loader.meta()?))
+    Some(format!("{}/versions/loader/{}/{loader_version}/profile/json", loader.meta()?, mc.replace(' ', "%20")))
 }
 
 #[derive(Deserialize)]

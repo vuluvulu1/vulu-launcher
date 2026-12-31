@@ -184,6 +184,7 @@ pub fn create_view(h: &Home) -> CreateView {
         String::new()
     };
     CreateView {
+        kind: c.kind as i32,
         mc: strings(&c.mc),
         mc_sel: c.mc_sel.map_or(-1, |i| i as i32),
         lv: strings(&c.lv),
