@@ -118,6 +118,16 @@ export component GhostButton inherits Rectangle {
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
 }
 
+/// Simge düğmelerinin adı: fare üstünde biraz bekleyince çıkar. Kullanımı: `Tooltip { Tip { text: …; } }`.
+export component Tip inherits Rectangle {
+    in property <string> text;
+    border-radius: 6px; border-width: 1px; border-color: Theme.rule; background: Theme.raised;
+    HorizontalLayout {
+        padding-left: 9px; padding-right: 9px; padding-top: 5px; padding-bottom: 5px;
+        Text { text: root.text; color: Theme.ink; font-size: 12px; }
+    }
+}
+
 /// Simge düğmesi (`icon`: Icon adı). `solid`: yarı saydam koyu zemin (resim üstünde okunur kalsın).
 export component IconButton inherits Rectangle {
     in property <string> icon;
@@ -139,6 +149,7 @@ export component IconButton inherits Rectangle {
     Icon { name: root.icon; tint: root.tint; size: 16px; }
     if root.dot: Dot { x: parent.width - 11px; y: 5px; }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: pointer; }
+    Tooltip { Tip { text: root.label; } }
 }
 
 /// Simge + yazı düğmesi (üst gezinme).

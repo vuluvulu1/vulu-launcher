@@ -1,6 +1,6 @@
 import { Wordmark } from "wordmark.slint";
 import { Theme } from "theme.slint";
-import { Icon, IconButton, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot, Bar } from "widgets.slint";
+import { Icon, IconButton, Tip, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot, Bar } from "widgets.slint";
 import { HomeBoxes, BoxesView } from "boxes.slint";
 
 export struct InstanceRow {
@@ -179,6 +179,7 @@ component GlassButton inherits Rectangle {
         gl := Text { visible: !root.compact; width: root.compact ? 0px : self.preferred-width; text: root.text; color: Theme.ink-bright; font-size: 14px; font-weight: 500; vertical-alignment: center; }
     }
     gt := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    if root.compact: Tooltip { Tip { text: root.text; } }
 }
 
 export component HomeScreen inherits Rectangle {
@@ -613,6 +614,7 @@ export component HomeScreen inherits Rectangle {
                     accessible-action-default => { root.radio-toggle(); }
                     Icon { name: root.radio-playing ? "pause" : "play"; tint: Theme.ink; size: 12px; x: root.radio-playing ? 9px : 10px; }
                     pt := TouchArea { clicked => { root.radio-toggle(); } mouse-cursor: pointer; }
+                    Tooltip { Tip { text: root.radio-playing ? @tr("Durdur") : @tr("Çal"); } }
                 }
                 rn := Rectangle {
                     horizontal-stretch: 1;
