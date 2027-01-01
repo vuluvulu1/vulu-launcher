@@ -8,6 +8,8 @@ export struct CfRow {
     icon: image,
     has-icon: bool,
     initial: string,
+    /// bu içerik pakette zaten var
+    installed: bool,
 }
 
 /// kind: 0 release, 1 beta, 2 alpha
@@ -121,7 +123,12 @@ export component CfBody inherits VerticalLayout {
                         spacing: 8px;
                         Text { text: r.name; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
                         Text { text: r.meta; color: Theme.muted; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
-                        if root.content-mode: PrimaryButton {
+                        if root.content-mode && r.installed: HorizontalLayout {
+                            width: 60px; height: 28px; spacing: 4px; alignment: center;
+                            Icon { y: 7px; name: "check"; tint: Theme.ok; size: 14px; }
+                            Text { text: @tr("Kurulu"); color: Theme.ok; font-size: 12px; vertical-alignment: center; }
+                        }
+                        if root.content-mode && !r.installed: PrimaryButton {
                             width: 60px; height: 28px; text: @tr("Kur"); enabled: root.v.can-install; clicked => { root.install-row(i); }
                         }
                     }

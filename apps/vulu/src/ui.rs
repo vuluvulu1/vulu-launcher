@@ -166,7 +166,7 @@ fn file_rows(files: &[StFile]) -> ModelRc<CfFileRow> {
 
 /// CurseForge arama/ayrıntı ekranı.
 pub fn cf_view(h: &Home) -> CfView {
-    cf_view_for(&h.cf, h.cf_can_install())
+    cf_view_for(&h.cf, h.cf_can_install(), &[])
 }
 
 fn strings(v: &[String]) -> ModelRc<slint::SharedString> {
@@ -254,7 +254,8 @@ pub fn content_view(h: &Home) -> ContentView {
     }
 }
 
-pub fn cf_view_for(c: &CfState, can_install: bool) -> CfView {
+/// `present`: paketteki içerik; aramada çıkanlar "Kurulu" diye işaretlenir.
+pub fn cf_view_for(c: &CfState, can_install: bool, present: &[crate::state::ContentRow]) -> CfView {
     let status = if let Some(e) = &c.error {
         e.clone()
     } else if c.loading {
@@ -278,6 +279,7 @@ pub fn cf_view_for(c: &CfState, can_install: bool) -> CfView {
                 has_icon: icon.is_some(),
                 icon: icon.unwrap_or_default(),
                 initial: initial(&r.name).into(),
+                installed: present.iter().any(|p| p.project_id != 0 && p.project_id == r.id),
             }
         })
         .collect();
@@ -509,7 +511,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     if ui.get_content_filter() != h.content.filter.as_str() {
         ui.set_content_filter(h.content.filter.as_str().into());
     }
-    ui.set_content_cf(cf_view_for(&h.content.cf, h.content_can_change()));
+    ui.set_content_cf(cf_view_for(&h.content.cf, h.content_can_change(), &h.content.rows));
     ui.set_inst_cf(cur.is_some_and(|c| c.cf_modpack));
     ui.set_inst_own(cur.is_some_and(|c| !c.shared_pack));
     ui.set_editing(h.edit.is_some());
@@ -772,6 +774,17 @@ mod tests {
         assert_eq!((e.0, e.1.as_str(), e.2.as_str()), (3, "Tekrar dene", "Java indirilemedi"));
         assert_eq!(play_view(&PlayButton::OfflineBlocked).0, 4);
         assert!(play_view(&PlayButton::OfflineBlocked).2.contains("Minecraft sahipliği"));
+    }
+
+    #[test]
+    fn search_marks_installed_content() {
+        let row = |id| crate::state::CfRow { id, name: "Mod".into(), ..Default::default() };
+        let mut c = CfState::default();
+        c.rows = vec![row(7), row(8)];
+        let present = [crate::state::ContentRow { project_id: 7, ..Default::default() }, crate::state::ContentRow::default()];
+        let marks = |v: CfView| v.rows.iter().map(|r| r.installed).collect::<Vec<_>>();
+        assert_eq!(marks(cf_view_for(&c, true, &present)), [true, false]);
+        assert_eq!(marks(cf_view_for(&c, true, &[])), [false, false], "modpack aramasında işaret yok");
     }
 
     /// Etikete göre denetim (aynı etiketi taşıyan düz metinler atlanır).
