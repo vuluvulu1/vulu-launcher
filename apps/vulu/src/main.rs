@@ -1,5 +1,5 @@
-// Release'te konsol penceresi açılmasın (Windows).
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Release'te ve elle deneme yapısında (`deneme` profili) konsol penceresi açılmasın (Windows).
+#![cfg_attr(any(not(debug_assertions), no_console), windows_subsystem = "windows")]
 
 mod art;
 mod backdrop;

@@ -11,6 +11,11 @@ fn main() {
     if !debug && std::env::var_os("CARGO_FEATURE_GPU").is_none() {
         config = config.embed_resources(slint_build::EmbedResourcesKind::EmbedFiles);
     }
+    // `deneme` yapısında debug_assertions açık: konsol kararı ona değil profile bağlı
+    println!("cargo:rustc-check-cfg=cfg(no_console)");
+    if !debug {
+        println!("cargo:rustc-cfg=no_console");
+    }
     println!("cargo:rerun-if-changed=../../crates/vulu-update/assets/vulu.png");
     println!("cargo:rerun-if-changed=lang");
     slint_build::compile_with_config("ui/main.slint", config).expect("slint derlemesi");
