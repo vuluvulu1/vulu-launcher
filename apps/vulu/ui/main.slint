@@ -379,6 +379,9 @@ export component MainWindow inherits Window {
     changed width => { root.win-resized(); }
     changed height => { root.win-resized(); }
     callback win-close();
+    /// pencereye dosya bırakılması (drops.rs)
+    in property <string> drop-text;
+    callback files-dropped();
 
     public function focus-keys() { keys.focus(); }
     open-modal(m) => { root.modal = m; keys.focus(); root.modal-changed(m); }
@@ -828,6 +831,15 @@ export component MainWindow inherits Window {
         }
     }
 
+    // pencerenin üstünde dosya gezerken: bırakınca ne olacağı
+    if root.drop-text != "": Rectangle {
+        background: Theme.scrim;
+        Rectangle {
+            width: min(dt.preferred-width + 48px, parent.width - 80px); height: dt.preferred-height + 36px;
+            border-radius: Theme.radius-lg; background: Theme.raised; border-width: 1px; border-color: Theme.rule;
+            dt := Text { x: 24px; y: 18px; width: parent.width - 48px; text: root.drop-text; color: Theme.ink-bright; font-size: 15px; horizontal-alignment: center; wrap: word-wrap; }
+        }
+    }
     // pencere düğmeleri: her ekranın ve katmanın üstünde
     WindowControls {
         x: root.width - self.width - 10px; y: 12px;

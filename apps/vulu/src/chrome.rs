@@ -94,6 +94,13 @@ pub fn setup(ui: &MainWindow, file: PathBuf) {
             let m = m.state();
             ctrl.set(m.control_key() && !m.alt_key());
         }
+        if let (WindowEvent::HoveredFile(_) | WindowEvent::HoveredFileCancelled | WindowEvent::DroppedFile(_), Some(ui)) = (ev, w.upgrade()) {
+            match ev {
+                WindowEvent::HoveredFile(p) => crate::drops::hover(&ui, p.clone()),
+                WindowEvent::DroppedFile(p) => crate::drops::dropped(&ui, p.clone()),
+                _ => crate::drops::leave(&ui),
+            }
+        }
         let WindowEvent::KeyboardInput { event, .. } = ev else { return EventResult::Propagate };
         if event.state != ElementState::Pressed || event.repeat {
             return EventResult::Propagate;

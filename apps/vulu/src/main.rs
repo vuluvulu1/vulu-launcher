@@ -9,6 +9,7 @@ mod radio;
 mod scenery;
 mod controller;
 mod discord;
+mod drops;
 mod chrome;
 mod fx;
 mod logging;
@@ -490,6 +491,14 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     ui.on_register(|| controller::open_url("https://vuluvulu.com.tr/kayit"));
     {
         let act = act.clone();
+        ui.on_files_dropped(move || {
+            let files = drops::take();
+            act(&|h| h.on_drop_open(&files));
+            act(&|h| h.on_drop(&files));
+        });
+    }
+    {
+        let act = act.clone();
         ui.on_play(move || act(&|h| h.on_play()));
     }
     {
@@ -819,7 +828,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
-        ui.on_cf_import_zip(move || act(&|h| h.on_cf_import_zip()));
+        ui.on_cf_import_zip(move || act(&|h| h.on_cf_import_zip(None)));
     }
     {
         let act = act.clone();
@@ -933,7 +942,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
-        ui.on_content_add_local(move || act(&|h| h.on_content_add_local()));
+        ui.on_content_add_local(move || act(&|h| h.on_content_add_local(vec![])));
     }
     {
         let act = act.clone();
@@ -1254,7 +1263,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     // Hesap
     {
         let act = act.clone();
-        ui.on_pick_skin(move |slim| act(&|h| h.on_account(Cmd::PickSkin { slim })));
+        ui.on_pick_skin(move |slim| act(&|h| h.on_account(Cmd::PickSkin { slim, path: None })));
     }
     {
         let act = act.clone();

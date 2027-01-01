@@ -1144,7 +1144,7 @@ impl Home {
         (self.play == PlayButton::InGame && !here).then(|| self.played_name()).filter(|n| !n.is_empty())
     }
 
-    fn game_active(&self) -> bool {
+    pub(crate) fn game_active(&self) -> bool {
         matches!(self.play, PlayButton::Busy { .. } | PlayButton::InGame)
     }
 
@@ -1284,7 +1284,7 @@ impl Home {
     }
 
     /// Yeni paket kurulumu başlayabilir mi (aynı anda tek kurulum).
-    fn can_install(&self) -> bool {
+    pub(crate) fn can_install(&self) -> bool {
         self.install.is_none() && !self.update_applying()
     }
 
@@ -1846,12 +1846,14 @@ impl Home {
         Some(Cmd::CfInstall { id, file: Some(file) })
     }
 
-    pub fn on_cf_import_zip(&mut self) -> Option<Cmd> {
+    /// `path`: pencereye bırakılan dosya; yoksa seçici açılır.
+    pub fn on_cf_import_zip(&mut self, path: Option<std::path::PathBuf>) -> Option<Cmd> {
         if !self.can_install() {
             return None;
         }
-        self.start_install("cf:zip".into(), "Modpack".into());
-        Some(Cmd::CfImportZip)
+        let name = path.as_ref().filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip"))).and_then(|p| p.file_stem());
+        self.start_install("cf:zip".into(), name.map_or("Modpack".into(), |n| n.to_string_lossy().into()));
+        Some(Cmd::CfImportZip(path))
     }
 
     /// Sürüm değiştirilebilir mi: başka iş ve oyun yokken, CurseForge instance'ında.
@@ -2141,14 +2143,14 @@ impl Home {
         self.content.confirm = None;
     }
 
-    pub fn on_content_add_local(&mut self) -> Option<Cmd> {
+    pub fn on_content_add_local(&mut self, paths: Vec<std::path::PathBuf>) -> Option<Cmd> {
         if !self.content_can_change() {
             return None;
         }
         self.job = Some(self.job_for("content:add".into(), &self.content.folder));
         self.job_error = None;
         self.content.msg = None;
-        Some(Cmd::AddLocalContent { folder: self.content.folder.clone(), kind: self.content_kind() })
+        Some(Cmd::AddLocalContent { folder: self.content.folder.clone(), kind: self.content_kind(), paths })
     }
 
     fn content_cf_request(&mut self) -> Cmd {
@@ -2918,7 +2920,7 @@ mod tests {
         h.on_modal(Modal::Content);
         h.on_install("p1");
         assert!(h.content_can_change());
-        assert!(matches!(h.on_content_add_local(), Some(Cmd::AddLocalContent { .. })));
+        assert!(matches!(h.on_content_add_local(vec![]), Some(Cmd::AddLocalContent { .. })));
         // biten iş ötekine dokunmaz
         h.apply(Update::Job(JobUpdate::Finished));
         assert!(h.job.is_none() && h.install.is_some());
@@ -3600,8 +3602,8 @@ mod tests {
         h.on_cf_select_file(1);
         assert!(h.on_cf_install().is_none());
         // zip içe aktarma da iş sürerken olmaz
-        assert_eq!(h.on_cf_import_zip(), Some(Cmd::CfImportZip));
-        assert!(h.on_cf_import_zip().is_none());
+        assert_eq!(h.on_cf_import_zip(None), Some(Cmd::CfImportZip(None)));
+        assert!(h.on_cf_import_zip(None).is_none());
         h.apply(Update::Install(JobUpdate::Cancelled));
 
         // sürüm değiştirme: yalnız CurseForge instance'ı, oyun kapalıyken
@@ -3866,12 +3868,12 @@ mod tests {
         assert!(h.on_content_remove(1).is_none() && h.content.confirm.is_none(), "kilitli öğe silinemez");
         // oyun açıkken
         h.play = PlayButton::InGame;
-        assert!(h.on_content_toggle(0).is_none() && h.on_content_remove(0).is_none() && h.on_content_add_local().is_none());
+        assert!(h.on_content_toggle(0).is_none() && h.on_content_remove(0).is_none() && h.on_content_add_local(vec![]).is_none());
         assert!(!h.content_can_change());
         h.play = PlayButton::Play;
         // iş sürerken
         h.job = Some(Job { pack: "x".into(), ..Default::default() });
-        assert!(h.on_content_toggle(0).is_none() && h.on_content_add_local().is_none() && h.on_content_cf_install(0).is_none());
+        assert!(h.on_content_toggle(0).is_none() && h.on_content_add_local(vec![]).is_none() && h.on_content_cf_install(0).is_none());
         h.job = None;
         assert_eq!(h.on_content_toggle(0), Some(toggle));
     }
@@ -3900,14 +3902,14 @@ mod tests {
         h.select(1);
         loaded(&mut h, "pk");
         assert!(!h.content_editable());
-        assert!(h.on_content_toggle(0).is_none() && h.on_content_remove(0).is_none() && h.on_content_add_local().is_none());
+        assert!(h.on_content_toggle(0).is_none() && h.on_content_remove(0).is_none() && h.on_content_add_local(vec![]).is_none());
         assert!(h.on_content_cf_open().is_none(), "paket instance'ında CurseForge'dan ekleme yok");
         h.select(2);
         loaded(&mut h, "van");
         assert!(!h.content_cf_enabled(), "vanilla'ya mod yok");
         h.on_content_tab(1);
         assert!(h.content_cf_enabled(), "kaynak paketi kurulur");
-        assert!(h.on_content_add_local().is_some());
+        assert!(h.on_content_add_local(vec![]).is_some());
     }
 
     #[test]
@@ -3944,12 +3946,12 @@ mod tests {
         loaded(&mut h, "own");
         h.on_content_tab(2);
         assert_eq!(
-            h.on_content_add_local(),
-            Some(Cmd::AddLocalContent { folder: "own".into(), kind: vulu_core::content::Kind::Shader })
+            h.on_content_add_local(vec![]),
+            Some(Cmd::AddLocalContent { folder: "own".into(), kind: vulu_core::content::Kind::Shader, paths: vec![] })
         );
-        assert!(h.on_content_add_local().is_none());
+        assert!(h.on_content_add_local(vec![]).is_none());
         h.apply(Update::Job(JobUpdate::Cancelled));
-        assert!(h.on_content_add_local().is_some());
+        assert!(h.on_content_add_local(vec![]).is_some());
     }
 
     fn versions(v: &[&str]) -> Vec<String> {

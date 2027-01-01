@@ -86,7 +86,8 @@ pub enum Cmd {
     LoadProfile,
     ChangePassword { current: String, new: String },
     /// Dosya seçiciyle skin yükle (model: ince mi).
-    PickSkin { slim: bool },
+    /// `path` yoksa dosya seçici açılır (aşağıdaki iki komutta da).
+    PickSkin { slim: bool, path: Option<std::path::PathBuf> },
     /// Skini Ely.by'daki bu addan al.
     ElySkin(String),
     ResetSkin,
@@ -116,7 +117,7 @@ pub enum Cmd {
     /// Modpack'i yeni instance olarak kur (`file` yoksa en yeni release).
     CfInstall { id: u32, file: Option<u32> },
     /// Dosya seçiciyle CurseForge modpack zip'i içe aktar.
-    CfImportZip,
+    CfImportZip(Option<std::path::PathBuf>),
     /// Instance'ın modpack sürümleri.
     CfVersions(String),
     CfSwitch { folder: String, file: u32 },
@@ -135,7 +136,7 @@ pub enum Cmd {
     TurnModsOff { folder: String, mods: Vec<content::Culprit> },
     RemoveContent { folder: String, kind: ContentKind, file: String },
     /// Dosya seçiciyle bilgisayardan `.jar`/`.zip` ekle.
-    AddLocalContent { folder: String, kind: ContentKind },
+    AddLocalContent { folder: String, kind: ContentKind, paths: Vec<std::path::PathBuf> },
     CfContentSearch { folder: String, kind: ContentKind, query: String, sort: String, page: u32 },
     CfInstallContent { folder: String, id: u32, file: Option<u32> },
     CheckModUpdates { folder: String },
@@ -1138,8 +1139,12 @@ impl Worker {
                 }
                 self.account_done(r, false).await;
             }
-            Cmd::PickSkin { slim } => {
-                let r = match pick_file(t(Msg::PickSkin), "PNG", &["png"]).await {
+            Cmd::PickSkin { slim, path } => {
+                let path = match path {
+                    Some(p) => Some(p),
+                    None => pick_file(t(Msg::PickSkin), "PNG", &["png"]).await,
+                };
+                let r = match path {
                     None => Ok(String::new()),
                     Some(path) => self.upload_skin(&path, slim).await,
                 };
@@ -1207,7 +1212,7 @@ impl Worker {
             Cmd::CfSearch { query, mc, loader, sort, page } => self.cf_search(CfKey { query, mc, loader, sort, page }).await,
             Cmd::CfDetails(id) => self.cf_details(id).await,
             Cmd::CfInstall { id, file } => self.cf_install(id, file).await,
-            Cmd::CfImportZip => self.cf_import_zip().await,
+            Cmd::CfImportZip(path) => self.cf_import_zip(path).await,
             Cmd::CfVersions(folder) => self.cf_versions(folder).await,
             Cmd::CfSwitch { folder, file } => self.cf_switch(folder, file).await,
             Cmd::LoadCreateOptions => self.load_create_options().await,
@@ -1230,7 +1235,7 @@ impl Worker {
                 self.load_content(&folder).await;
             }
             Cmd::RemoveContent { folder, kind, file } => self.content_change(&folder, move |s, f| content::remove(s, f, kind, &file, BIN)).await,
-            Cmd::AddLocalContent { folder, kind } => self.add_local_content(folder, kind).await,
+            Cmd::AddLocalContent { folder, kind, paths } => self.add_local_content(folder, kind, paths).await,
             Cmd::CfContentSearch { folder, kind, query, sort, page } => self.cf_content_search(CfContentKey { folder, kind, query, sort, page }).await,
             Cmd::CfInstallContent { folder, id, file } => self.cf_install_content(folder, id, file).await,
             Cmd::VerifyInstance(folder) => self.verify_instance(folder).await,
@@ -1624,8 +1629,12 @@ impl Worker {
         self.finish_install(r, &cancel).await;
     }
 
-    async fn cf_import_zip(&self) {
-        let Some(path) = pick_file(t(Msg::PickModpack), "zip, instance.cfg", &["zip", "cfg"]).await else {
+    async fn cf_import_zip(&self, path: Option<std::path::PathBuf>) {
+        let path = match path {
+            Some(p) => Some(p),
+            None => pick_file(t(Msg::PickModpack), "zip, instance.cfg", &["zip", "cfg"]).await,
+        };
+        let Some(path) = path else {
             // seçici kapatıldı: arayüzün açtığı iş kapanır
             self.send(Update::Install(JobUpdate::Cancelled));
             return;
@@ -1857,19 +1866,25 @@ impl Worker {
         r
     }
 
-    async fn add_local_content(&self, folder: String, kind: ContentKind) {
-        let Some(path) = pick_file(t(Msg::PickContent), "jar / zip", &["jar", "zip"]).await else {
+    async fn add_local_content(&self, folder: String, kind: ContentKind, mut paths: Vec<std::path::PathBuf>) {
+        if paths.is_empty() {
+            paths.extend(pick_file(t(Msg::PickContent), "jar / zip", &["jar", "zip"]).await);
+        }
+        if paths.is_empty() {
             self.send(Update::Job(JobUpdate::Cancelled));
             return;
-        };
+        }
         let Some(_cancel) = self.take_instance_job(&folder, Msg::ContentGameRunning) else { return };
         let (store, f) = (self.store(), folder.clone());
-        let r = tokio::task::spawn_blocking(move || content::add_local(&store, &f, &path, kind)).await;
+        let r = tokio::task::spawn_blocking(move || {
+            paths.iter().map(|p| content::add_local(&store, &f, p, kind).map(|i| i.title)).collect::<vulu_core::Result<Vec<_>>>()
+        })
+        .await;
         self.end_content_job();
         match r {
-            Ok(Ok(item)) => {
+            Ok(Ok(titles)) => {
                 self.send(Update::Job(JobUpdate::Finished));
-                self.send(Update::ContentMsg { ok: true, text: t(Msg::ContentAdded).replace("{}", &item.title) });
+                self.send(Update::ContentMsg { ok: true, text: t(Msg::ContentAdded).replace("{}", &titles.join(", ")) });
             }
             Ok(Err(e)) => self.send(Update::Job(JobUpdate::Failed(e.to_string()))),
             Err(e) => self.send(Update::Job(JobUpdate::Failed(e.to_string()))),
