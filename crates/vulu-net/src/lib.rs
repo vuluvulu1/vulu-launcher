@@ -213,13 +213,44 @@ impl Net {
 
     /// Büyük dosya için `send`: vulu sunucusunda her indirme kendi bağlantısından gider.
     pub async fn send_download(&self, url: &str) -> Result<reqwest::Response> {
+        self.send_on(self.download_client(url), Request::get(url)).await
+    }
+
+    fn download_client(&self, url: &str) -> &reqwest::Client {
         let own = self.server.as_ref().is_some_and(|s| s.is_server_url(url));
-        self.send_on(if own { &self.bulk } else { &self.client }, Request::get(url)).await
+        if own { &self.bulk } else { &self.client }
+    }
+
+    /// Yarıda kalan ya da bozuk inen dosyanın öteki yolu: vulu sunucusunda Worker (Worker etkinse sunucunun kendisi),
+    /// CurseForge'da asıl dağıtım adresi. Öteki yol yoksa ya da o da olmazsa `send_download`.
+    pub(crate) async fn send_download_other_way(&self, url: &str) -> Result<reqwest::Response> {
+        let client = self.download_client(url);
+        let Some(state) = self.server.clone().filter(|s| s.is_server_url(url)) else {
+            // edge yalnız mediafilez'e yönlendirir; aynı yol orada doğrudan iner
+            if let Some(path) = url.strip_prefix("https://edge.forgecdn.net/") {
+                return self.send_download(&format!("https://mediafilez.forgecdn.net/{path}")).await;
+            }
+            return self.send_download(url).await;
+        };
+        let req = Request::get(url);
+        if state.relay_active() {
+            if let Ok(resp) = self.build(client, &req, url, true).send().await
+                && resp.status().is_success()
+                && !state.is_blocked(url, &resp)
+            {
+                return Ok(resp);
+            }
+        } else if let Some(resp) = self.via_relay(client, &state, &req).await
+            && resp.status().is_success()
+        {
+            return Ok(resp);
+        }
+        self.send_download(url).await
     }
 
     async fn send_on(&self, client: &reqwest::Client, req: Request) -> Result<reqwest::Response> {
         let Some(state) = self.server.clone().filter(|s| s.is_server_url(&req.url)) else {
-            return Ok(self.build(client, &req, &req.url, false).send().await?);
+            return self.send_other(client, &req).await;
         };
         if state.relay_active()
             && let Some(resp) = self.via_relay(client, &state, &req).await
@@ -251,6 +282,22 @@ impl Net {
             Err(e) if e.is_connect() => self.via_relay(client, &state, &req).await.ok_or(Error::Http(e)),
             Err(e) => Err(Error::Http(e)),
         }
+    }
+
+    /// Dış adres: bağlantı kurulamazsa (ağın DNS'i adı çözmüyor ya da yanlış yere gönderiyor) DoH adresleriyle bir kez daha.
+    async fn send_other(&self, client: &reqwest::Client, req: &Request) -> Result<reqwest::Response> {
+        let since = std::time::Instant::now();
+        let result = self.build(client, req, &req.url, false).send().await;
+        if let Err(e) = &result
+            && e.is_connect()
+            && let Some(state) = &self.server
+            // yönlendirme izlendiyse bağlanılamayan adres isteğinkinden farklıdır
+            && let Some(host) = e.url().and_then(|u| u.host_str())
+            && state.rescue(host, since).await
+        {
+            return Ok(self.build(client, req, &req.url, false).send().await?);
+        }
+        Ok(result?)
     }
 
     async fn via_relay(&self, client: &reqwest::Client, state: &State, req: &Request) -> Option<reqwest::Response> {

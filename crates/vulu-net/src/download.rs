@@ -80,7 +80,7 @@ impl Net {
             .await
     }
 
-    /// Geçici hatalarda 3 deneme (0.5 s, 1 s, 2 s bekleyerek).
+    /// Geçici hatalarda 3 deneme (0.5 s, 1 s, 2 s bekleyerek); tek sıralı yinelemeler öteki yoldan gider.
     async fn download_retrying(
         &self,
         item: &DownloadItem,
@@ -93,7 +93,7 @@ impl Net {
             if cancel.is_cancelled() {
                 return Err(crate::Error::Cancelled);
             }
-            match self.download_one(item, existing, cancel, part).await {
+            match self.download_one(item, existing, cancel, attempt % 2 == 1, part).await {
                 Err(e) if (worth_retry(&e) && attempt < RETRIES) || (damaged(&e) && attempt == 0) => {
                     let wait = std::time::Duration::from_millis(500 << attempt);
                     attempt += 1;
@@ -113,6 +113,7 @@ impl Net {
         item: &DownloadItem,
         existing: Existing,
         cancel: &CancellationToken,
+        other_way: bool,
         got: &(dyn Fn(u64) + Send + Sync),
     ) -> Result<u64> {
         if is_valid(item, existing).await? {
@@ -125,16 +126,23 @@ impl Net {
         let part = PartGuard(part_path(&item.path));
         let result = tokio::select! {
             _ = cancel.cancelled() => Err(crate::Error::Cancelled),
-            r = self.fetch_to(item, &part.0, got) => r,
+            r = self.fetch_to(item, &part.0, other_way, got) => r,
         };
         result.map(|()| item.size.unwrap_or(0))
     }
 
-    async fn fetch_to(&self, item: &DownloadItem, part: &std::path::Path, got: &(dyn Fn(u64) + Send + Sync)) -> Result<()> {
+    async fn fetch_to(
+        &self,
+        item: &DownloadItem,
+        part: &std::path::Path,
+        other_way: bool,
+        got: &(dyn Fn(u64) + Send + Sync),
+    ) -> Result<()> {
         use futures_util::StreamExt;
         use tokio::io::AsyncWriteExt;
 
-        let resp = self.send_download(&item.url).await?.error_for_status()?;
+        let resp = if other_way { self.send_download_other_way(&item.url).await? } else { self.send_download(&item.url).await? };
+        let resp = resp.error_for_status()?;
         let mut file = tokio::fs::File::create(part).await.map_err(|e| io_err(part, e))?;
         let mut hasher = Hasher::new(item);
         let mut len = 0u64;

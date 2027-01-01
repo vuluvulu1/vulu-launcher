@@ -3,7 +3,10 @@
 //! Normalde sistem DNS'i. Bağlantı kurulamazsa 10 dakikalık yedek moda geçilir: çözümleyici sırayla son çalışan adresi,
 //! DoH sonuçlarını ve sabit IP'leri verir (TLS yine alan adıyla kurulur). Bu da olmazsa ya da ağ `/api/` isteğine HTML
 //! engelleme sayfası dönerse istekler 10 dakika Cloudflare Worker'a yönlendirilir.
+//!
+//! Dış adreslerde (CurseForge, Mojang…) Worker yoktur; bağlantı kurulamazsa adın DoH'taki adresleri denenir.
 
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -63,6 +66,8 @@ pub(crate) struct State {
     last_good: Mutex<Option<IpAddr>>,
     doh_cache: Mutex<Option<(Instant, Vec<IpAddr>)>>,
     doh_client: reqwest::Client,
+    /// Bağlanılamayan dış adresler: ne zaman soruldu, DoH'un verdiği adresler (boş: bulunamadı).
+    rescued: Mutex<HashMap<String, (Instant, Vec<IpAddr>)>>,
     /// Testler: sistem DNS'i yerine bu sonuç (None = çözülemedi).
     #[cfg(test)]
     pub direct_override: Mutex<Option<Option<Vec<IpAddr>>>>,
@@ -88,6 +93,7 @@ impl State {
             last_good: Mutex::new(last_good),
             doh_cache: Mutex::new(None),
             doh_client,
+            rescued: Mutex::default(),
             #[cfg(test)]
             direct_override: Mutex::new(None),
         }
@@ -173,6 +179,14 @@ impl State {
         {
             return ips;
         }
+        let ips = self.ask_doh(host).await;
+        if !ips.is_empty() {
+            *self.doh_cache.lock().unwrap() = Some((Instant::now(), ips.clone()));
+        }
+        ips
+    }
+
+    async fn ask_doh(&self, host: &str) -> Vec<IpAddr> {
         for endpoint in &self.cfg.doh {
             let req = self
                 .doh_client
@@ -188,11 +202,49 @@ impl State {
                 .filter_map(|a| a["data"].as_str()?.parse().ok())
                 .collect();
             if !ips.is_empty() {
-                *self.doh_cache.lock().unwrap() = Some((Instant::now(), ips.clone()));
                 return ips;
             }
         }
         Vec::new()
+    }
+
+    /// Dış adrese bağlanılamadı: adresleri DoH'tan alınır. `since`te başlayan istek yinelenmeli mi? DoH adresleri o istekten
+    /// önce de biliniyorsa zaten onlar denenmiştir.
+    pub async fn rescue(&self, host: &str, since: Instant) -> bool {
+        // Bulunamayan ad kısa süre yeniden sorulmaz (internet yokken her dosya için beklenmesin)
+        const MISS: Duration = Duration::from_secs(60);
+        if host.parse::<IpAddr>().is_ok() || self.cfg.doh.is_empty() {
+            return false;
+        }
+        if let Some((at, ips)) = self.rescued.lock().unwrap().get(host)
+            && at.elapsed() < if ips.is_empty() { MISS } else { FALLBACK_FOR }
+        {
+            return !ips.is_empty() && *at > since;
+        }
+        let ips = self.ask_doh(host).await;
+        let found = !ips.is_empty();
+        self.rescued.lock().unwrap().insert(host.to_string(), (Instant::now(), ips));
+        found
+    }
+
+    /// Dış adın adresleri: kurtarılmışsa önce DoH'unkiler, sonra sistemin verdiği.
+    async fn resolve_other(&self, host: &str) -> std::io::Result<Vec<IpAddr>> {
+        let mut out = match self.rescued.lock().unwrap().get(host) {
+            Some((at, ips)) if at.elapsed() < FALLBACK_FOR => ips.clone(),
+            _ => Vec::new(),
+        };
+        match tokio::net::lookup_host((host, 0)).await {
+            Ok(system) => {
+                for ip in system.map(|a| a.ip()) {
+                    if !out.contains(&ip) {
+                        out.push(ip);
+                    }
+                }
+            }
+            Err(e) if out.is_empty() => return Err(e),
+            Err(_) => {}
+        }
+        Ok(out)
     }
 
     /// Sunucu adının adresleri. Port 0: bağlayıcı adresteki portu (yoksa 443) koyar.
@@ -222,7 +274,7 @@ impl Resolve for ServerResolver {
             let ips = if host.eq_ignore_ascii_case(state.cfg.host()) {
                 state.resolve_server(&host).await
             } else {
-                tokio::net::lookup_host((host.as_str(), 0)).await?.map(|a| a.ip()).collect()
+                state.resolve_other(&host).await?
             };
             if ips.is_empty() {
                 return Err(format!("{host} çözülemedi").into());
@@ -354,6 +406,65 @@ mod tests {
         assert!(r.is_err());
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "yinelenmemeli");
         assert_eq!(relay.hits(), 0, "Worker'a da gitmemeli");
+    }
+
+    #[tokio::test]
+    async fn unreachable_foreign_host_is_retried_with_doh_addresses() {
+        let doh = serve(|_, path| {
+            Reply::json(if path.contains("name=cdn.invalid") { r#"{"Answer":[{"type":1,"data":"127.0.0.1"}]}"# } else { "{}" })
+        })
+        .await;
+        let cdn = serve(|_, _| Reply::json(r#"{"ok":true}"#)).await;
+        let mut c = cfg(9, vec![], None);
+        c.doh = vec![format!("http://127.0.0.1:{}/dns-query", doh.port)];
+        let net = Net::with_server(c).unwrap();
+        net.set_token(Some("gizli".into()));
+        // `.invalid` sistem DNS'inde hiç çözülmez (RFC 6761)
+        let url = format!("http://cdn.invalid:{}/a.jar", cdn.port);
+        for _ in 0..2 {
+            assert!(net.send(Request::get(&url)).await.unwrap().status().is_success());
+        }
+        assert_eq!((doh.hits(), cdn.hits()), (1, 2), "ikinci istek bilinen adresi kullanır");
+        assert_eq!(cdn.seen.lock().unwrap()[0].auth, None);
+        // DoH da bilmiyorsa hata döner ve hemen yeniden sorulmaz
+        for _ in 0..2 {
+            assert!(net.send(Request::get("http://yok.invalid/a")).await.is_err());
+        }
+        assert_eq!(doh.hits(), 2);
+    }
+
+    #[tokio::test]
+    async fn broken_download_switches_to_the_relay() {
+        use sha1::Digest;
+        let body = r#"{"mod":1}"#;
+        let item = |port: u16, dir: &std::path::Path| crate::DownloadItem {
+            url: format!("http://vulu.test:{port}/api/packs/blob/x"),
+            path: dir.join("a.jar"),
+            sha1: Some(hex::encode(sha1::Sha1::digest(body))),
+            size: Some(body.len() as u64),
+            sha512: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        // Ağ dosyayı bozuyor ya da kesiyor: doğrudan yol bir kez denenir, yineleme Worker'dan gider
+        let broken = serve(|_, _| Reply::json("{")).await;
+        let relay = serve(move |_, _| Reply::json(body)).await;
+        let net = Net::with_server(cfg(broken.port, vec![format!("http://127.0.0.1:{}", relay.port)], None)).unwrap();
+        *net.state().direct_override.lock().unwrap() = Some(Some(vec![IpAddr::from(LOCAL)]));
+        net.set_token(Some("jwt".into()));
+        net.download_all(vec![item(broken.port, dir.path())], 1, |_, _| {}).await.unwrap();
+        assert_eq!((broken.hits(), relay.hits()), (1, 1));
+        assert_eq!(relay.seen.lock().unwrap()[0].auth.as_deref(), Some("Bearer jwt"));
+        assert!(net.state().relay_active(), "sıradaki dosyalar da Worker'dan iner");
+
+        // Tersi: Worker etkinken bozuk veriyorsa yineleme sunucunun kendisinden
+        let good = serve(move |_, _| Reply::json(body)).await;
+        let bad_relay = serve(|_, _| Reply::json("{")).await;
+        let net = Net::with_server(cfg(good.port, vec![format!("http://127.0.0.1:{}", bad_relay.port)], None)).unwrap();
+        *net.state().direct_override.lock().unwrap() = Some(Some(vec![IpAddr::from(LOCAL)]));
+        net.state().enter_relay();
+        std::fs::remove_file(dir.path().join("a.jar")).unwrap();
+        net.download_all(vec![item(good.port, dir.path())], 1, |_, _| {}).await.unwrap();
+        assert_eq!((bad_relay.hits(), good.hits()), (1, 1));
     }
 
     #[tokio::test]
