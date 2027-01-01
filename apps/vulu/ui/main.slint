@@ -23,6 +23,7 @@ import { UpdateBanner } from "update_banner.slint";
 import { CommunityBody, ServersBody, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow } from "community.slint";
 import { RadioBody, RadioView, RadioRow } from "radio.slint";
 import { SetupWindow } from "setup.slint";
+import { ThemeAsk } from "theme_ask.slint";
 import { UninstallWindow } from "uninstall.slint";
 export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow, PackGameView, InfoRow, BoxesView, BoxPlace, ModRow, PairRow }
 
@@ -249,6 +250,11 @@ export component MainWindow inherits Window {
     callback set-language(string);
     callback set-tray(bool);
     callback set-pack-fx(bool);
+    callback set-quantum(bool);
+    /// ilk açılışta tema sorusu ve iki temanın küçük resmi
+    in property <bool> ask-theme;
+    in property <image> ask-plain;
+    in property <image> ask-quantum;
     // hesap
     in property <image> skin;
     in property <bool> has-skin;
@@ -632,6 +638,7 @@ export component MainWindow inherits Window {
             storage-usage: root.storage-usage; storage-unused: root.storage-unused; storage-error: root.storage-error; storage-can-clean: root.storage-can-clean;
             storage-clean => { root.storage-clean(); }
             set-pack-fx(v) => { root.set-pack-fx(v); }
+            set-quantum(v) => { root.set-quantum(v); }
             set-beta(b) => { root.set-beta(b); }
             set-presence(p) => { root.set-presence(p); }
             set-discord(d) => { root.set-discord(d); }
@@ -719,6 +726,12 @@ export component MainWindow inherits Window {
             busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
             choose(u) => { root.update-choice(u); }
         }
+    }
+
+    if root.ask-theme: ThemeAsk {
+        plain: root.ask-plain; quantum: root.ask-quantum;
+        drag => { root.win-drag(); }
+        choose(q) => { root.set-quantum(q); }
     }
 
     // kenarlardan boyutlandırma (büyütülmüşken ve tam ekranda kapalı)

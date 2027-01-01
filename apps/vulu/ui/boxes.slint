@@ -92,7 +92,7 @@ component HomeBox inherits Rectangle {
     property <bool> copied;
     property <string> copy: root.v.copy;
     changed copy => { root.copied = false; }
-    border-radius: Theme.radius-lg; background: #101012d1; clip: true;
+    border-radius: Theme.radius-lg; background: Theme.glass.with-alpha(0.82); clip: true;
     accessible-role: groupbox; accessible-label: Names.name(root.kind);
 
     HorizontalLayout {
@@ -259,13 +259,13 @@ export component HomeBoxes inherits Rectangle {
         }
     }
     if root.v.edit && !root.v.pick && !root.v.any: Rectangle {
-        y: 0; height: 60px; border-radius: Theme.radius-lg; background: #101012d1;
+        y: 0; height: 60px; border-radius: Theme.radius-lg; background: Theme.glass.with-alpha(0.82);
         Note { height: 60px; text: @tr("Kutu yok. Aşağıdan seçebilirsin."); }
     }
 
     if root.v.pick: Rectangle {
         y: 0; width: parent.width; height: min(root.room, 34px + 7 * 50px + 6px);
-        border-radius: Theme.radius-lg; background: #101012eb; clip: true;
+        border-radius: Theme.radius-lg; background: Theme.glass.with-alpha(0.92); clip: true;
         Heading { x: 12px; y: 0; height: 34px; text: @tr("KUTULAR"); color: Theme.ink-soft; }
         Flickable {
             y: 34px; width: parent.width; height: parent.height - 40px; content-height: 7 * 50px;

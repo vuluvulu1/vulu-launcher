@@ -28,6 +28,7 @@ pub enum Scene {
 #[derive(Clone, Debug, PartialEq)]
 struct Key {
     scene: Scene,
+    quantum: bool,
     size: (u32, u32),
 }
 
@@ -38,25 +39,30 @@ thread_local! {
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Sahne ya da pencere boyutu değiştiyse resmi arka planda hazırlatır; hazır olunca eskisinin üstünde belirir.
-pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf) {
+pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf, effects: bool) {
     let px = ui.window().size();
     // pencere daha gösterilmediyse ya da simge durumundaysa: görünce yeniden istenir
     if px.width < 200 || px.height < 200 {
         return;
     }
-    let key = Key { scene, size: (px.width, px.height) };
+    let key = Key { scene, quantum: crate::orbital::on(), size: (px.width, px.height) };
     let same_scene = LAST.with(|l| {
         let mut l = l.borrow_mut();
         if l.as_ref() == Some(&key) {
             return None;
         }
-        let same = l.as_ref().is_some_and(|k| k.scene == key.scene);
+        let same = l.as_ref().is_some_and(|k| k.scene == key.scene && k.quantum == key.quantum);
         *l = Some(key.clone());
         Some(same)
     });
     let Some(same_scene) = same_scene else { return };
     let seq = SEQ.fetch_add(1, Ordering::AcqRel) + 1;
     let (weak, scale) = (ui.as_weak(), ui.window().scale_factor());
+    // Kuantum: eski resim yenisine nokta nokta çöker (piksel tamponu paylaşılır, kopyalanmaz)
+    let old = (!same_scene && key.quantum && effects && crate::fx::sys::os_animations_enabled())
+        .then(|| ui.get_backdrop().to_rgb8())
+        .flatten()
+        .filter(|b| (b.width(), b.height()) == key.size);
     let run = move || {
         // boyut sürüklenirken her ara boyut için çalışmasın
         if same_scene {
@@ -66,14 +72,33 @@ pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf)
             return;
         }
         let t = std::time::Instant::now();
-        let Some(img) = source(&key.scene, &art_dir, &instances) else { return };
-        let out = compose(&img, key.size, scale, key.scene == Scene::Door);
+        let Some(img) = source(&key.scene, &art_dir, &instances, key.quantum) else { return };
+        let out = compose(&img, key.size, scale, key.scene == Scene::Door, key.quantum);
         drop(img);
         tracing::debug!(ms = t.elapsed().as_millis() as u64, "arka plan hazır");
         if SEQ.load(Ordering::Acquire) != seq {
             return;
         }
-        let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(out.as_raw(), out.width(), out.height());
+        let (w, h) = out.dimensions();
+        if let Some(old) = old {
+            use crate::orbital::Collapse;
+            let c = Collapse::new(w, h, scale);
+            for n in 1..=Collapse::FRAMES {
+                if SEQ.load(Ordering::Acquire) != seq {
+                    return;
+                }
+                let t = std::time::Instant::now();
+                let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(&c.frame(old.as_bytes(), out.as_raw(), w, n), w, h);
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    if SEQ.load(Ordering::Acquire) == seq {
+                        ui.set_backdrop(slint::Image::from_rgb8(buf));
+                    }
+                });
+                std::thread::sleep(Duration::from_millis(Collapse::EVERY_MS).saturating_sub(t.elapsed()));
+            }
+            return;
+        }
+        let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(out.as_raw(), w, h);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if SEQ.load(Ordering::Acquire) != seq {
                 return;
@@ -123,7 +148,7 @@ fn newest_shot(dir: &Path) -> Option<PathBuf> {
         .map(|(_, p)| p)
 }
 
-fn source(scene: &Scene, art: &Path, instances: &Path) -> Option<RgbImage> {
+fn source(scene: &Scene, art: &Path, instances: &Path, quantum: bool) -> Option<RgbImage> {
     let key = match scene {
         Scene::Door => "vulu-giris-1",
         Scene::Pack { folder, cover } => {
@@ -136,6 +161,10 @@ fn source(scene: &Scene, art: &Path, instances: &Path) -> Option<RgbImage> {
             folder.as_str()
         }
     };
+    // olasılık bulutu çabuk çizilir: diskte yer tutmaz
+    if quantum {
+        return Some(crate::orbital::paint(key, 1600, 900));
+    }
     let file = crate::art::scenery_file(art, key);
     if let Some(img) = open(&file) {
         return Some(img);
@@ -153,7 +182,7 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 
 /// Kaynağı `w`×`h`'yi dolduracak biçimde ortadan kırpar, küçültür ve karartmaları işler.
-fn compose(src: &RgbImage, (w, h): (u32, u32), scale: f32, door: bool) -> RgbImage {
+fn compose(src: &RgbImage, (w, h): (u32, u32), scale: f32, door: bool, quantum: bool) -> RgbImage {
     let (sw, sh) = src.dimensions();
     let k = (sw as f32 / w as f32).min(sh as f32 / h as f32);
     let (cw, ch) = (((w as f32 * k) as u32).clamp(1, sw), ((h as f32 * k) as u32).clamp(1, sh));
@@ -163,7 +192,7 @@ fn compose(src: &RgbImage, (w, h): (u32, u32), scale: f32, door: bool) -> RgbIma
     let frost = imageops::resize(&tiny, w, h, FilterType::Triangle);
     let mut out = imageops::resize(&crop, w, h, FilterType::Triangle);
     let (side, bar) = (SIDE * scale, h as f32 - BAR * scale);
-    const INK: [f32; 3] = [11.0, 11.0, 13.0];
+    let ink: [f32; 3] = if quantum { [6.0, 10.0, 19.0] } else { [11.0, 11.0, 13.0] };
     for (y, row) in out.enumerate_rows_mut() {
         let ny = y as f32 / h as f32;
         let (bottom, top) = (0.74 * smooth(0.42, 0.95, ny), 0.42 * (1.0 - smooth(0.0, 0.15, ny)));
@@ -179,7 +208,14 @@ fn compose(src: &RgbImage, (w, h): (u32, u32), scale: f32, door: bool) -> RgbIma
                 (*p, 1.0 - (1.0 - left) * (1.0 - bottom) * (1.0 - top))
             };
             for i in 0..3 {
-                p.0[i] = (f32::from(from.0[i]) * (1.0 - dark) + INK[i] * dark) as u8;
+                p.0[i] = (f32::from(from.0[i]) * (1.0 - dark) + ink[i] * dark) as u8;
+            }
+            // sol sütun ve alt şerit: çok hafif girişim deseni
+            if quantum && !door && (fx < side || y as f32 >= bar) {
+                let k = crate::orbital::fringe(fx, y as f32, scale);
+                for (v, c) in p.0.iter_mut().zip(crate::orbital::PLUS) {
+                    *v = (f32::from(*v) * (1.0 - k) + c * k) as u8;
+                }
             }
         }
     }
@@ -193,8 +229,8 @@ mod tests {
     #[test]
     fn compose_fills_any_shape_and_darkens_the_sidebar() {
         let src = RgbImage::from_pixel(1600, 900, image::Rgb([200, 200, 200]));
-        for size in [(880, 540), (540, 880), (2560, 1080)] {
-            let out = compose(&src, size, 1.0, false);
+        for (size, quantum) in [((880, 540), false), ((540, 880), true), ((2560, 1080), true)] {
+            let out = compose(&src, size, 1.0, false, quantum);
             assert_eq!(out.dimensions(), size);
             let (side, open) = (out.get_pixel(20, size.1 / 3).0[0], out.get_pixel(size.0 - 20, size.1 / 3).0[0]);
             assert!(side < 80 && open > 150, "{size:?}: {side} {open}");
@@ -207,16 +243,16 @@ mod tests {
         let (art, inst) = (d.path().join("art"), d.path().join("inst"));
         std::fs::create_dir_all(inst.join("p/screenshots")).unwrap();
         let scene = |cover: Option<PathBuf>| Scene::Pack { folder: "p".into(), cover };
-        let first = source(&scene(None), &art, &inst).unwrap();
+        let first = source(&scene(None), &art, &inst, false).unwrap();
         assert_eq!(first.dimensions(), (1600, 900));
         assert!(crate::art::scenery_file(&art, "p").is_file(), "ikinci açılışta yeniden çizilmez");
         RgbImage::from_pixel(640, 360, image::Rgb([1, 2, 3])).save(inst.join("p/screenshots/a.png")).unwrap();
-        assert_eq!(source(&scene(None), &art, &inst).unwrap().dimensions(), (640, 360));
+        assert_eq!(source(&scene(None), &art, &inst, false).unwrap().dimensions(), (640, 360));
         let cover = d.path().join("c.png");
         RgbImage::from_pixel(800, 450, image::Rgb([9, 9, 9])).save(&cover).unwrap();
-        assert_eq!(source(&scene(Some(cover.clone())), &art, &inst).unwrap().dimensions(), (800, 450));
+        assert_eq!(source(&scene(Some(cover.clone())), &art, &inst, false).unwrap().dimensions(), (800, 450));
         // bozuk kapak ekranı boş bırakmaz
         std::fs::write(&cover, "bozuk").unwrap();
-        assert_eq!(source(&scene(Some(cover)), &art, &inst).unwrap().dimensions(), (640, 360));
+        assert_eq!(source(&scene(Some(cover)), &art, &inst, false).unwrap().dimensions(), (640, 360));
     }
 }

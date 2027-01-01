@@ -648,6 +648,10 @@ pub struct SettingsForm {
     pub notify: bool,
     /// Paket geçiş efekti (settings.json `packFx`; yoksa açık).
     pub pack_fx: bool,
+    /// Kuantum teması (settings.json `uiTheme: "kuantum"`; yoksa vulu teması).
+    pub quantum: bool,
+    /// Kullanıcı temasını seçti mi; seçmediyse ilk açılışta sorulur.
+    pub theme_chosen: bool,
 }
 
 impl Default for SettingsForm {
@@ -673,6 +677,8 @@ impl SettingsForm {
             discord: s.discord_enabled(),
             notify: s.notifications_enabled(),
             pack_fx: s.pack_fx_enabled(),
+            quantum: s.quantum_theme(),
+            theme_chosen: s.ui_theme.is_some(),
         }
     }
 
@@ -692,6 +698,9 @@ impl SettingsForm {
         s.discord_presence = Some(self.discord);
         s.dm_notifications = Some(self.notify);
         s.pack_fx = Some(self.pack_fx);
+        if self.theme_chosen {
+            s.ui_theme = Some(if self.quantum { "kuantum" } else { "vulu" }.into());
+        }
     }
 }
 
@@ -893,6 +902,8 @@ impl Console {
 
 #[derive(Debug, Clone)]
 pub struct Home {
+    /// İlk açılış: tema seçilmedi, sorulur.
+    pub ask_theme: bool,
     pub screen: Screen,
     pub account: Option<String>,
     pub online: bool,
@@ -1000,6 +1011,7 @@ pub struct BackupConfirm {
 impl Default for Home {
     fn default() -> Self {
         Self {
+            ask_theme: false,
             screen: Screen::Connecting,
             account: None,
             online: true,
@@ -1662,6 +1674,16 @@ impl Home {
     pub fn on_settings(&mut self, f: impl FnOnce(&mut SettingsForm)) -> Option<Cmd> {
         f(&mut self.settings);
         Some(Cmd::SaveSettings(self.settings.clone()))
+    }
+
+    /// Tema seçildi (ilk açılıştaki soru ya da ayarlar).
+    pub fn on_theme(&mut self, quantum: bool) -> Option<Cmd> {
+        self.ask_theme = false;
+        crate::orbital::set(quantum);
+        self.on_settings(|f| {
+            f.quantum = quantum;
+            f.theme_chosen = true;
+        })
     }
 
     // --- CurseForge ---
@@ -3230,6 +3252,22 @@ mod tests {
         assert_eq!(crate::ui::banner_view(&h).0, 0);
         h.apply(Update::Updated("0.5.0".into()));
         assert_eq!(crate::ui::banner_view(&h).1, "vulu 0.5.0 sürümüne güncellendi");
+    }
+
+    #[test]
+    fn theme_is_asked_until_chosen_and_then_kept() {
+        let mut s = Settings::default();
+        let form = SettingsForm::from_settings(&s);
+        assert!(!form.quantum && !form.theme_chosen);
+        // başka bir ayarı değiştirmek temayı seçilmiş saymaz
+        form.apply_to(&mut s);
+        assert_eq!(s.ui_theme, None);
+        for (quantum, name) in [(true, "kuantum"), (false, "vulu")] {
+            SettingsForm { quantum, theme_chosen: true, ..form.clone() }.apply_to(&mut s);
+            assert_eq!(s.ui_theme.as_deref(), Some(name));
+            let back = SettingsForm::from_settings(&s);
+            assert_eq!((back.quantum, back.theme_chosen), (quantum, true));
+        }
     }
 
     #[test]

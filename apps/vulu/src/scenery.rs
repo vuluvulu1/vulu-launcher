@@ -35,19 +35,19 @@ const MOODS: [Mood; 6] = [
     Mood { top: c(0x16244a), mid: c(0x5470a8), low: c(0xd8c8e8), light: c(0xffffff), far: c(0x7488b8), near: c(0x101a30), stars: 0.35 },
 ];
 
-fn hash(s: &str) -> u64 {
+pub(crate) fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// 0..1, tam sayı konumdan kararlı rastgele.
-fn rnd(seed: u64, i: i64) -> f32 {
+pub(crate) fn rnd(seed: u64, i: i64) -> f32 {
     let mut x = seed ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     ((x ^ (x >> 31)) >> 40) as f32 / (1u64 << 24) as f32
 }
 
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
+pub(crate) fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }

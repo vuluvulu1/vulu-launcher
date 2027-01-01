@@ -76,6 +76,7 @@ export component SettingsBody inherits Flickable {
     callback set-language(string);
     callback set-tray(bool);
     callback set-pack-fx(bool);
+    callback set-quantum(bool);
     callback set-beta(bool);
     callback set-presence(string);
     callback set-discord(bool);
@@ -114,6 +115,11 @@ export component SettingsBody inherits Flickable {
                 label: @tr("Dil");
                 Chip { y: 5px; text: "Türkçe"; on: root.language == "tr"; clicked => { root.set-language("tr"); } }
                 Chip { y: 5px; text: "English"; on: root.language == "en"; clicked => { root.set-language("en"); } }
+            }
+            Row {
+                label: @tr("Tema");
+                Chip { y: 5px; text: "vulu"; on: !Theme.quantum; clicked => { root.set-quantum(false); } }
+                Chip { y: 5px; text: @tr("Kuantum"); on: Theme.quantum; clicked => { root.set-quantum(true); } }
             }
             SwitchRow { label: @tr("Kapatınca tepside kal"); on: root.tray; toggled(v) => { root.set-tray(v); } }
             if root.can-notify: SwitchRow { label: @tr("Mesaj ve arkadaşlık isteği bildirimi"); on: root.notify; toggled(v) => { root.set-notify(v); } }

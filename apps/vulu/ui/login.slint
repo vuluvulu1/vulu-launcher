@@ -13,7 +13,7 @@ export component LoginCard inherits Rectangle {
         width: 320px; height: col.preferred-height;
         x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
         border-radius: Theme.radius-lg;
-        background: #141416f2;
+        background: Theme.quantum ? Theme.glass.with-alpha(0.93) : #141416f2;
         border-width: 1px; border-color: #ffffff1f;
         drop-shadow-blur: 32px; drop-shadow-color: #00000090; drop-shadow-offset-y: 10px;
         col := VerticalLayout {

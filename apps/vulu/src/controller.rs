@@ -3286,6 +3286,8 @@ mod tests {
             presence: "online".into(),
             discord: false,
             pack_fx: false,
+            quantum: false,
+            theme_chosen: false,
         };
         w.clone().handle(Cmd::SaveSettings(form.clone())).await;
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(w.paths.settings()).unwrap()).unwrap();

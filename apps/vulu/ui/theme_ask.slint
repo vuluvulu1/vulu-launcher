@@ -1,0 +1,71 @@
+import { Theme } from "theme.slint";
+
+/// Temanın küçük önizlemesi: resmi, sol sütunu ve Oyna düğmesi kendi renkleriyle.
+component Choice inherits Rectangle {
+    in property <image> picture;
+    in property <string> title;
+    in property <string> note;
+    in property <color> side;
+    in property <color> accent;
+    in property <length> round;
+    callback clicked();
+    width: 290px; height: 250px;
+    border-radius: 12px; clip: true;
+    background: touch.has-hover ? Theme.card : Theme.raised;
+    border-width: 1px; border-color: touch.has-hover ? root.accent : Theme.rule;
+    animate background, border-color { duration: Theme.quick; }
+    accessible-role: button; accessible-label: root.title; accessible-description: root.note;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        x: 1px; y: 1px; width: parent.width - 2px; height: 164px; clip: true;
+        Image { width: parent.width; height: parent.height; source: root.picture; image-fit: ImageFit.cover; accessible-role: none; }
+        Rectangle {
+            x: 0; width: 62px; background: root.side.with-alpha(0.88);
+            for i in 3: Rectangle {
+                x: 8px; y: 26px + i * 20px; width: 46px; height: 15px; border-radius: root.round / 2;
+                background: i == 0 ? #ffffff2e : #ffffff12;
+                if i == 0: Rectangle { x: 0; width: 2px; height: 9px; background: root.accent; }
+            }
+        }
+        Rectangle { x: 76px; y: parent.height - 54px; width: 92px; height: 9px; border-radius: 2px; background: #ffffffd9; }
+        Rectangle { x: 76px; y: parent.height - 36px; width: 66px; height: 20px; border-radius: root.round; background: root.accent; }
+    }
+    VerticalLayout {
+        y: 166px; height: 84px; padding: 14px; padding-top: 11px; spacing: 3px; alignment: start;
+        Text { text: root.title; color: Theme.ink-bright; font-size: 16px; font-weight: 600; }
+        Text { text: root.note; color: Theme.ink-soft; font-size: 12px; wrap: word-wrap; }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+/// İlk açılış: sade mi, süslü mü? Tek tıkla seçilir; sonra ayarlardan değişir.
+export component ThemeAsk inherits Rectangle {
+    in property <image> plain;
+    in property <image> quantum;
+    callback choose(bool);
+    callback drag();
+    background: Theme.paper;
+    // arkadaki ekrana tıklanmasın; boş yerinden pencere sürüklenir
+    TouchArea {
+        pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.drag(); } }
+    }
+    VerticalLayout {
+        alignment: center; spacing: 6px;
+        Text { text: @tr("Nasıl görünsün?"); color: Theme.ink-bright; font-size: 26px; font-weight: 600; horizontal-alignment: center; }
+        Text { text: @tr("Sonra ayarlardan değiştirebilirsin."); color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
+        Rectangle { height: 18px; }
+        HorizontalLayout {
+            alignment: center; spacing: 18px;
+            Choice {
+                picture: root.plain; side: #101012; accent: #e8973a; round: 4px;
+                title: @tr("Performans"); note: @tr("Sade vulu teması.");
+                clicked => { root.choose(false); }
+            }
+            Choice {
+                picture: root.quantum; side: #08101e; accent: #5ccdff; round: 6px;
+                title: @tr("Normal"); note: @tr("Kuantum teması, daha süslü.");
+                clicked => { root.choose(true); }
+            }
+        }
+    }
+}

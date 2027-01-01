@@ -52,6 +52,9 @@ pub struct Settings {
     /// Paket geçiş efekti (varsayılan açık).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pack_fx: Option<bool>,
+    /// Görünüm: "kuantum" ya da "vulu"; seçilmediyse yok. Eski launcher'ın `theme` alanı başka adlar taşır, ona dokunulmaz.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_theme: Option<String>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -94,6 +97,10 @@ impl Settings {
 
     pub fn pack_fx_enabled(&self) -> bool {
         self.pack_fx.unwrap_or(true)
+    }
+
+    pub fn quantum_theme(&self) -> bool {
+        self.ui_theme.as_deref() == Some("kuantum")
     }
 
     pub fn music_volume(&self) -> u8 {

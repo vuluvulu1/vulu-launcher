@@ -324,7 +324,7 @@ export component ServersBody inherits VerticalLayout {
                     spacing: 4px;
                     for s[i] in root.v.rows: Rectangle {
                         height: 48px; border-radius: Theme.radius;
-                        background: i == root.v.sel ? Theme.card : st.has-hover ? #181818 : transparent;
+                        background: i == root.v.sel ? Theme.card : st.has-hover ? Theme.raised : transparent;
                         border-width: 0px;
                         animate background { duration: Theme.quick; }
                         accessible-role: button; accessible-label: s.name; accessible-item-selected: i == root.v.sel;

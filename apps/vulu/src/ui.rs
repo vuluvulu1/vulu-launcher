@@ -437,7 +437,7 @@ pub fn sync_backdrop(ui: &MainWindow, h: &Home) {
         }
         _ => crate::backdrop::Scene::Door,
     };
-    crate::backdrop::sync(ui, scene, art, instances);
+    crate::backdrop::sync(ui, scene, art, instances, h.settings.pack_fx);
 }
 
 /// Paket geçişi efektinin ekran kartı: pencere açık, vulu paketi var ve oyun açık değilken hazır tutulur.
@@ -645,6 +645,16 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_s_tray(f.tray);
     ui.set_s_minimize(f.minimize);
     ui.set_s_pack_fx(f.pack_fx);
+    ui.global::<crate::Theme>().set_quantum(f.quantum);
+    if h.ask_theme && !ui.get_ask_theme() {
+        let pic = |p: image::RgbImage| slint::Image::from_rgb8(slint::SharedPixelBuffer::clone_from_slice(p.as_raw(), p.width(), p.height()));
+        ui.set_ask_plain(pic(crate::scenery::paint("vulu-giris-1", 560, 320)));
+        ui.set_ask_quantum(pic(crate::orbital::paint("paket-2", 560, 320)));
+    } else if !h.ask_theme && ui.get_ask_theme() {
+        ui.set_ask_plain(slint::Image::default());
+        ui.set_ask_quantum(slint::Image::default());
+    }
+    ui.set_ask_theme(h.ask_theme);
     ui.set_s_beta(f.beta);
     ui.set_s_presence(f.presence.clone().into());
     ui.set_s_discord(f.discord);
@@ -822,6 +832,25 @@ mod tests {
         let (y, h) = (field.absolute_position().y, field.size().height);
         // kart 470 px, pencerede ortalı: alt kenarı ~505; alan altta (iç boşluk 20 px)
         assert!(y + h > 470.0, "yazı alanı yukarıda kaldı: y={y}");
+    }
+
+    /// İlk açılıştaki tema sorusu: karta tıklanınca o tema istenir.
+    #[test]
+    fn theme_question_cards_choose_on_click() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let ui = window();
+        ui.set_ask_theme(true);
+        let got = Rc::new(RefCell::new(Vec::new()));
+        let g = got.clone();
+        ui.on_set_quantum(move |q| g.borrow_mut().push(q));
+        for name in ["Normal", "Performans"] {
+            let (p, s) = (el(&ui, name).absolute_position(), el(&ui, name).size());
+            let position = slint::LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0);
+            ui.window().dispatch_event(WindowEvent::PointerMoved { position });
+            ui.window().dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+            ui.window().dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+        }
+        assert_eq!(*got.borrow(), [true, false]);
     }
 
     /// İlk basış da işler: klavye odağı için üstte duran katmanlar (ana pencere, kaydırıcı) tıklamayı yutmamalı.

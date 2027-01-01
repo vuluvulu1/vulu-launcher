@@ -978,3 +978,27 @@ msgstr "Done"
 
 msgid "Ana ekranı düzenle"
 msgstr "Edit home screen"
+
+msgid "Tema"
+msgstr "Theme"
+
+msgid "Kuantum"
+msgstr "Quantum"
+
+msgid "Nasıl görünsün?"
+msgstr "How should it look?"
+
+msgid "Sonra ayarlardan değiştirebilirsin."
+msgstr "You can change this later in settings."
+
+msgid "Performans"
+msgstr "Performance"
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "Sade vulu teması."
+msgstr "The plain vulu theme."
+
+msgid "Kuantum teması, daha süslü."
+msgstr "The Quantum theme, fancier."

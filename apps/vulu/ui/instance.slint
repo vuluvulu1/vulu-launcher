@@ -109,13 +109,13 @@ export component PackPanel inherits Rectangle {
                         // sağ üstteki kapatma düğmesine yer kalsın
                         alignment: end; padding-right: 32px;
                         Rectangle {
-                            height: 20px; width: rw.preferred-width + 16px; border-radius: 6px; background: #101012d9;
+                            height: 20px; width: rw.preferred-width + 16px; border-radius: 6px; background: Theme.glass.with-alpha(0.85);
                             rw := Text { text: root.ram-warning; color: Theme.danger-soft; font-size: 11px; vertical-alignment: center; }
                         }
                     }
                     // resmin üstünde okunsun diye kendi koyu zemininde
                     Rectangle {
-                        height: 38px; width: mem.preferred-width; border-radius: 10px; background: #101012d9;
+                        height: 38px; width: mem.preferred-width; border-radius: 10px; background: Theme.glass.with-alpha(0.85);
                         mem := HorizontalLayout {
                             padding-left: 12px; padding-right: 5px; padding-top: 5px; padding-bottom: 5px; spacing: 4px;
                             Text { text: @tr("Bellek"); color: Theme.ink-soft; font-size: 12px; vertical-alignment: center; }

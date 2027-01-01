@@ -17,6 +17,7 @@ mod menu_art;
 mod messages;
 mod modes;
 mod notify;
+mod orbital;
 mod boxes;
 mod pack_info;
 mod setup;
@@ -324,6 +325,8 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         h.radio.saved_station = st.radio_station.clone();
         h.radio.volume = Settings::load_or_default(&paths.settings()).music_volume();
         h.settings = SettingsForm::from_settings(&Settings::load_or_default(&paths.settings()));
+        orbital::set(h.settings.quantum);
+        h.ask_theme = !h.settings.theme_chosen;
         apply_language(&h.settings.language);
         discord::start(h.settings.discord);
         if let Some(v) = &updated_from {
@@ -1228,6 +1231,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     {
         let act = act.clone();
         ui.on_set_pack_fx(move |v| act(&|h| h.on_settings(|f| f.pack_fx = v)));
+    }
+    {
+        let act = act.clone();
+        ui.on_set_quantum(move |v| act(&|h| h.on_theme(v)));
     }
     {
         let act = act.clone();
