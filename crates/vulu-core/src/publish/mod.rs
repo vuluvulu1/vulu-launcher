@@ -73,6 +73,8 @@ pub struct Form {
     pub includes: Vec<String>,
     /// Kimler görebilir (rol kimlikleri; boş = herkes). `None`: güncellemede değişmez.
     pub roles: Option<Vec<String>>,
+    /// Test paketi: bütün modlar sunucuya kopyalanır, paketi yalnız yayınlayan görür. `None`: güncellemede değişmez.
+    pub mirror_all: Option<bool>,
     pub cover: Option<PathBuf>,
     pub logo: Option<PathBuf>,
     pub icon: Option<PathBuf>,
@@ -155,7 +157,7 @@ pub fn normalize(meta: &InstanceMeta, dir: &Path, mut form: Form) -> Result<Form
         return Err(Error::Invalid("Bu paket bu instance'tan yayınlanmamış; güncellenemez.".into()));
     }
     // Yeni paket herkese ancak açıkça seçilirse açılır (sunucu `roles` yoksa herkese açık yayınlar)
-    if form.update.is_none() && form.roles.is_none() {
+    if form.update.is_none() && form.roles.is_none() && form.mirror_all != Some(true) {
         return Err(Error::Invalid("Yeni pakette kimlerin görebileceği seçilmeli (herkes ya da roller).".into()));
     }
     if !crate::packs::valid_version(&meta.mc_version)
@@ -268,6 +270,14 @@ pub async fn publish(src: &Sources<'_>, store: &InstanceStore, folder: &str, for
     }
     if let Some(roles) = &form.roles {
         body["roles"] = roles.clone().into();
+    }
+    if let Some(on) = form.mirror_all {
+        body["mirrorAll"] = on.into();
+        if on {
+            // Sunucu test paketinde rolleri okumaz; bu alanı tanımayan eski sunucu ise geçersiz listeyi reddeder,
+            // böylece paket yanlışlıkla herkese açılmaz
+            body["roles"] = "author".into();
+        }
     }
     // Görsel seçilmezse sunucudaki kalır (kaldırma yok: yanlışlıkla silinmesin)
     for (kind, path) in [(Image::Cover, &form.cover), (Image::Logo, &form.logo), (Image::Icon, &form.icon)] {

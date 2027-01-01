@@ -89,6 +89,7 @@ export component AdminWindow inherits Window {
     in property <[RoleRow]> roles;
     // iki yönlü: kutu kendi değerini yazınca Rust'tan gelen sonraki değer de görünsün
     in-out property <bool> everyone;
+    in-out property <bool> mirror-all;
     in property <string> cover-name;
     in property <string> logo-name;
     in property <string> icon-name;
@@ -99,6 +100,7 @@ export component AdminWindow inherits Window {
     callback toggle-entry(int);
     callback toggle-role(int);
     callback set-everyone(bool);
+    callback set-mirror-all(bool);
     callback pick-image(string);
 
     // Kimler görebilir (yalnız roller)
@@ -263,9 +265,15 @@ export component AdminWindow inherits Window {
                     Check { text: e.path; checked: e.on; toggled => { root.toggle-entry(i); } }
                     Text { text: e.info; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                 }
+                Section { text: "TEST PAKETİ"; }
+                Check { text: "Tüm modları sunucuya kopyala"; checked <=> root.mirror-all; toggled(v) => { root.set-mirror-all(v); } }
+                Text {
+                    text: "Yalnızca test için: paketi ve kopyaları senden başka kimse göremez. Elle indirilmesi gereken modlar kopyalanmaz.";
+                    color: Theme.muted; font-size: 11px; wrap: word-wrap;
+                }
                 Section { text: "KİMLER GÖREBİLİR"; }
-                Check { text: "Herkes"; checked <=> root.everyone; toggled(v) => { root.set-everyone(v); } }
-                for r[i] in root.roles: Check { text: r.name; checked: r.on; enabled: !root.everyone; toggled => { root.toggle-role(i); } }
+                Check { text: "Herkes"; checked <=> root.everyone; enabled: !root.mirror-all; toggled(v) => { root.set-everyone(v); } }
+                for r[i] in root.roles: Check { text: r.name; checked: r.on; enabled: !root.everyone && !root.mirror-all; toggled => { root.toggle-role(i); } }
                 Section { text: "GÖRSELLER (seçilmezse sunucudaki kalır)"; }
                 HorizontalLayout {
                     spacing: 8px;

@@ -216,6 +216,7 @@ fn render(ui: &AdminWindow) {
             ));
             ui.set_roles(role_rows(&f.roles_on));
             ui.set_everyone(f.everyone);
+            ui.set_mirror_all(f.mirror_all);
             ui.set_cover_name(file_name(&f.cover));
             ui.set_logo_name(file_name(&f.logo));
             ui.set_icon_name(file_name(&f.icon));
@@ -660,6 +661,14 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
         });
     });
 
+    on!(on_set_mirror_all, |ui, rt, ctx, v: bool| {
+        APP.with(|a| {
+            if let Some(f) = a.borrow_mut().form.as_mut() {
+                f.mirror_all = v;
+            }
+        });
+    });
+
     on!(on_pick_image, |ui, rt, ctx, kind: slint::SharedString| {
         let kind = kind.to_string();
         spawn(
@@ -901,6 +910,10 @@ mod tests {
         assert_eq!(ui.get_form_desc().as_str(), "yazılan açıklama");
         assert!(ui.get_everyone());
         ui.invoke_set_everyone(false);
+        ui.invoke_set_mirror_all(true);
+        ui.invoke_form_close();
+        ui.invoke_open_form();
+        assert!(ui.get_mirror_all());
         ui.invoke_form_close();
         ui.invoke_select(0);
         ui.invoke_open_roles();

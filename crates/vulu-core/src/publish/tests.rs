@@ -236,6 +236,28 @@ async fn update_sends_id_roles_and_images() {
 }
 
 #[tokio::test]
+async fn test_pack_flag_is_sent_only_when_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = InstanceStore::new(tmp.path());
+    let mut meta = instance(&store);
+    meta.content.clear();
+    meta.shared_pack_id = Some("p1".into());
+    store.save(&meta).unwrap();
+    let api = serve_body(api_handler(Default::default())).await;
+    let mr = serve(modrinth_handler()).await;
+    let net = net(api.port);
+    let modrinth = modrinth::Modrinth::with_base(Net::new().unwrap(), &format!("http://127.0.0.1:{}", mr.port));
+    let src = Sources { net: &net, modrinth: &modrinth };
+    let form = |update: Option<&str>, mirror_all| Form { update: update.map(Into::into), name: "P".into(), includes: vec!["config".into()], mirror_all, ..Default::default() };
+    for f in [form(Some("p1"), None), form(None, Some(true)), form(Some("p1"), Some(false))] {
+        publish(&src, &store, &meta.folder, f, &|_| {}).await.unwrap();
+    }
+    let sent: Vec<_> = api.seen.lock().unwrap().iter().filter(|s| s.path == "/api/packs").map(|s| serde_json::from_str::<serde_json::Value>(&s.body).unwrap()).collect();
+    let fields: Vec<_> = sent.iter().map(|b| (b.get("mirrorAll").cloned(), b.get("roles").cloned())).collect();
+    assert_eq!(fields, [(None, None), (Some(true.into()), Some("author".into())), (Some(false.into()), None)]);
+}
+
+#[tokio::test]
 async fn refuses_bad_forms_before_any_request() {
     let tmp = tempfile::tempdir().unwrap();
     let store = InstanceStore::new(tmp.path());

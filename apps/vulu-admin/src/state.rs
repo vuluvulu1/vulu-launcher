@@ -34,6 +34,16 @@ pub fn pack_roles(pack: &SharedPack) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Test paketi mi: bütün modları sunucuda, yalnız yayınlayan görür (sunucu adminlere `mirrorAll` alanını gönderir).
+pub fn is_test(pack: &SharedPack) -> bool {
+    pack.extra.get("mirrorAll").and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+/// Paketi kimlerin gördüğü.
+fn who(pack: &SharedPack, roles: &[Role]) -> String {
+    if is_test(pack) { "yalnızca sen (test paketi)".into() } else { roles_text(&pack_roles(pack), roles) }
+}
+
 pub fn roles_text(ids: &[String], roles: &[Role]) -> String {
     if ids.is_empty() {
         return "herkes".into();
@@ -57,7 +67,7 @@ pub fn rows(packs: &[SharedPack], instances: &[InstanceMeta], roles: &[Role]) ->
     packs.sort_by_key(|p| p.name.to_lowercase());
     let mut out = Vec::new();
     for p in &packs {
-        let who = roles_text(&pack_roles(p), roles);
+        let who = who(p, roles);
         // Aynı pakete bağlı birden çok instance (ör. kaynak ve launcher'dan kurulmuş kopya): her biri ayrı satır,
         // hangisinden yayınlanacağını admin seçer
         let linked: Vec<&InstanceMeta> = instances.iter().filter(|m| m.shared_pack_id.as_deref() == Some(p.id.as_str())).collect();
@@ -121,7 +131,7 @@ pub fn detail(item: &Item, packs: &[SharedPack], instances: &[InstanceMeta], rol
                 version_text(&p.mc_version, &p.loader, p.loader_version.as_deref()),
                 p.revision,
                 p.mods.len(),
-                roles_text(&pack_roles(p), roles),
+                who(p, roles),
             );
             (p.name.clone(), text)
         }
@@ -132,7 +142,7 @@ pub fn detail(item: &Item, packs: &[SharedPack], instances: &[InstanceMeta], rol
                 version_text(&p.mc_version, &p.loader, p.loader_version.as_deref()),
                 p.revision,
                 p.mods.len(),
-                roles_text(&pack_roles(p), roles),
+                who(p, roles),
             );
             (p.name.clone(), text)
         }
@@ -171,6 +181,8 @@ pub struct FormState {
     pub everyone: bool,
     /// Güncellemede roller değiştirildi mi (değişmediyse sunucudaki kalır).
     pub roles_touched: bool,
+    /// Test paketi: bütün modlar sunucuya kopyalansın.
+    pub mirror_all: bool,
     pub cover: Option<PathBuf>,
     pub logo: Option<PathBuf>,
     pub icon: Option<PathBuf>,
@@ -194,7 +206,10 @@ impl FormState {
                     on,
                     roles_on: roles.iter().map(|r| current.contains(&r.id)).collect(),
                     unknown_roles: unknown(&current, roles),
-                    everyone: current.is_empty(),
+                    // Test paketi kapatılırken kimlerin göreceği açıkça seçilmeli
+                    everyone: current.is_empty() && !is_test(p),
+                    roles_touched: is_test(p),
+                    mirror_all: is_test(p),
                     entries,
                     ..Default::default()
                 }
@@ -252,7 +267,7 @@ impl FormState {
         if includes.is_empty() {
             return Err("Pakete girecek en az bir şey seçilmeli.".into());
         }
-        let roles = if self.update.is_some() && !self.roles_touched { None } else { Some(self.chosen_roles(roles)?) };
+        let roles = if self.mirror_all || self.update.is_some() && !self.roles_touched { None } else { Some(self.chosen_roles(roles)?) };
         Ok(Form {
             update: self.update.clone(),
             name: self.name.clone(),
@@ -261,6 +276,7 @@ impl FormState {
             ram_gb: self.ram,
             includes,
             roles,
+            mirror_all: Some(self.mirror_all),
             cover: self.cover.clone(),
             logo: self.logo.clone(),
             icon: self.icon.clone(),
@@ -404,6 +420,29 @@ mod tests {
         g.remap_roles(&roles(), &new);
         assert_eq!(g.roles_on, [true, false]);
         assert_eq!(g.to_form(&new).unwrap().roles, Some(vec!["r2".to_string(), "r1".to_string()]));
+    }
+
+    #[test]
+    fn test_pack_needs_no_audience_until_it_is_opened() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("mods")).unwrap();
+        std::fs::write(d.path().join("mods/a.jar"), b"x").unwrap();
+        let mut f = FormState::new(&inst("yeni", None), d.path(), None, &roles());
+        assert!(!f.mirror_all);
+        f.mirror_all = true;
+        let form = f.to_form(&roles()).unwrap();
+        assert_eq!((form.roles, form.mirror_all), (None, Some(true)));
+
+        let mut p = pack("p1", "alfa", 1, &[]);
+        p.extra.insert("mirrorAll".into(), true.into());
+        assert!(rows(std::slice::from_ref(&p), &[], &roles())[0].sub.contains("yalnızca sen"));
+        let mut f = FormState::new(&inst("a", Some("p1")), d.path(), Some(&p), &roles());
+        assert!(f.mirror_all && !f.everyone);
+        f.mirror_all = false;
+        assert!(f.to_form(&roles()).unwrap_err().contains("Kimler görebilir"));
+        f.set_everyone(true);
+        let form = f.to_form(&roles()).unwrap();
+        assert_eq!((form.roles, form.mirror_all), (Some(vec![]), Some(false)));
     }
 
     #[test]
