@@ -317,6 +317,9 @@ export component MainWindow inherits Window {
     callback play();
     callback select(int);
     callback reorder(int, int);
+    callback pack-menu(int);
+    /// 0 oyna, 1 klasörü aç, 2 kopyala, 3 sil
+    callback pack-menu-action(int);
     callback open-modal(int);
     callback close-modal();
     /// Katman değişti (Rust durumu eşitler).
@@ -403,6 +406,8 @@ export component MainWindow inherits Window {
         cancel-play => { root.cancel-play(); }
         select(i) => { root.select(i); }
         reorder(a, b) => { root.reorder(a, b); }
+        pack-menu(i) => { root.pack-menu(i); }
+        pack-menu-action(k) => { root.pack-menu-action(k); }
         open-modal(m) => { root.open-modal(m); }
         radio-now: root.radio-now; radio-playing: root.radio-playing; volume: root.radio-level; dm-unread: root.dm-unread; friend-requests: root.friend-requests;
         radio-toggle => { root.radio-toggle(); }

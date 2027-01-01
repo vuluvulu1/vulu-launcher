@@ -545,6 +545,28 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             }
         });
     }
+    // paketin sağ tık menüsü
+    {
+        let (a, b) = (act.clone(), act.clone());
+        ui.on_pack_menu(move |i| {
+            a(&|h| {
+                h.on_pack_menu(i.max(0) as usize);
+                None
+            })
+        });
+        ui.on_pack_menu_action(move |k| match k {
+            0 => {
+                let chosen = std::cell::Cell::new(false);
+                b(&|h| h.on_menu_select().inspect(|_| chosen.set(true)));
+                if chosen.get() {
+                    b(&|h| h.on_play());
+                }
+            }
+            1 => b(&|h| h.menu_pack().map(Cmd::OpenFolder)),
+            2 => b(&|h| h.on_menu_copy()),
+            _ => b(&|h| h.on_menu_delete()),
+        });
+    }
     // özel üst bar, büyütme, tam ekran, kenardan boyutlandırma ve son boyut (kapatma tepsi kuralından geçer)
     chrome::setup(&ui, paths.data.join("pencere.json"));
     {
