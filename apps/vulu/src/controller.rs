@@ -391,6 +391,9 @@ async fn fetch_cf_covers(net: &Net, sink: &Sink, data: &std::path::Path, list: &
 }
 
 /// Sistem dosya seçicisi (Linux: XDG portalı). Kapatılırsa `None`.
+/// Silinenler Geri Dönüşüm Kutusu'na (testler kullanıcının kutusunu doldurmasın).
+const BIN: vulu_core::trash::Remove = if cfg!(test) { vulu_core::trash::Remove::Forever } else { vulu_core::trash::Remove::Bin };
+
 async fn pick_file(title: &str, filter: &str, ext: &[&str]) -> Option<std::path::PathBuf> {
     let mut d = rfd::AsyncFileDialog::new().set_title(title);
     if !ext.is_empty() {
@@ -991,8 +994,13 @@ impl Worker {
                     return;
                 }
                 let name = self.store().try_load(&folder).map(|m| m.name);
-                match self.store().delete(&folder) {
-                    Err(e) => tracing::error!("silinemedi ({folder}): {e}"),
+                let (store, f) = (self.store(), folder.clone());
+                let r = tokio::task::spawn_blocking(move || store.delete(&f, BIN)).await.unwrap_or_else(|e| Err(vulu_core::Error::Invalid(e.to_string())));
+                match r {
+                    Err(e) => {
+                        tracing::error!("silinemedi ({folder}): {e}");
+                        self.send(Update::Notice(e.to_string()));
+                    }
                     Ok(()) => {
                         vulu_core::playtime::remove(&self.paths.playtime(), &folder);
                         vulu_core::last_run::remove(&self.paths.last_run(), &folder);
@@ -1221,7 +1229,7 @@ impl Worker {
                 self.send(Update::CareModOff { files: mods.into_iter().map(|m| m.file).collect(), result });
                 self.load_content(&folder).await;
             }
-            Cmd::RemoveContent { folder, kind, file } => self.content_change(&folder, move |s, f| content::remove(s, f, kind, &file)).await,
+            Cmd::RemoveContent { folder, kind, file } => self.content_change(&folder, move |s, f| content::remove(s, f, kind, &file, BIN)).await,
             Cmd::AddLocalContent { folder, kind } => self.add_local_content(folder, kind).await,
             Cmd::CfContentSearch { folder, kind, query, sort, page } => self.cf_content_search(CfContentKey { folder, kind, query, sort, page }).await,
             Cmd::CfInstallContent { folder, id, file } => self.cf_install_content(folder, id, file).await,

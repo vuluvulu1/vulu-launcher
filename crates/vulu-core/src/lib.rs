@@ -22,6 +22,7 @@ pub mod packs;
 pub mod paths;
 pub mod settings;
 pub mod storage;
+pub mod trash;
 pub mod ui_state;
 
 pub use instances::{InstanceMeta, InstanceStore};

@@ -135,7 +135,7 @@ export component PackPanel inherits Rectangle {
                 if !root.confirm: PanelTab { text: @tr("Bilgi"); on: root.tab == 2; clicked => { root.select-tab(2); } }
                 if !root.confirm && root.cf: PanelTab { text: @tr("Sürüm"); on: root.tab == 10; clicked => { root.select-tab(10); } }
                 if root.confirm: Text {
-                    text: @tr("Klasörüyle birlikte silinsin mi? Bu geri alınamaz."); color: Theme.danger-soft; font-size: 12.5px;
+                    text: Platform.os == OperatingSystemType.windows ? @tr("Klasörüyle birlikte silinsin mi? Geri Dönüşüm Kutusu'na gider.") : @tr("Klasörüyle birlikte silinsin mi? Bu geri alınamaz."); color: Theme.danger-soft; font-size: 12.5px;
                     vertical-alignment: center; overflow: elide;
                 }
                 Rectangle { }

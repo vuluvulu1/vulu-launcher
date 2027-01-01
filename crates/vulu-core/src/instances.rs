@@ -398,10 +398,9 @@ impl InstanceStore {
     }
 
     /// Yalnız instance.json'u olan klasör silinir.
-    pub fn delete(&self, folder: &str) -> Result<()> {
+    pub fn delete(&self, folder: &str, how: crate::trash::Remove) -> Result<()> {
         self.get(folder)?;
-        let p = self.path_of(folder);
-        std::fs::remove_dir_all(&p).map_err(|e| Error::io(&p, e))
+        crate::trash::remove(&self.path_of(folder), how)
     }
 
     /// Paketi dünyaları, modları ve ayarlarıyla kopyalar; günlükler gitmez. vulu paketinin kopyası paketten bağımsızdır:
@@ -836,7 +835,7 @@ mod tests {
         assert_eq!(store.list().iter().map(|m| m.folder.as_str()).collect::<Vec<_>>(), ["Tamam"]);
         assert!(store.try_load("Yarim").is_none());
         assert!(store.get("Yarim").is_err());
-        assert!(store.delete("Yarim").is_err(), "yarım kurulum arayüzden silinemez");
+        assert!(store.delete("Yarim", crate::trash::Remove::Forever).is_err(), "yarım kurulum arayüzden silinemez");
 
         assert_eq!(store.sweep_unfinished(), ["Yarim"]);
         assert!(!store.path_of("Yarim").exists());

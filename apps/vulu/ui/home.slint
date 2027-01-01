@@ -464,7 +464,7 @@ export component HomeScreen inherits Rectangle {
                 // onay: Vazgeç, Sil'in yerinde durur; yanlışlıkla çift tıklama silmez
                 if root.menu-confirm: VerticalLayout {
                     Text {
-                        height: 64px; text: @tr("Klasörüyle birlikte silinsin mi? Bu geri alınamaz."); color: Theme.ink; font-size: 12.5px;
+                        height: 64px; text: Platform.os == OperatingSystemType.windows ? @tr("Klasörüyle birlikte silinsin mi? Geri Dönüşüm Kutusu'na gider.") : @tr("Klasörüyle birlikte silinsin mi? Bu geri alınamaz."); color: Theme.ink; font-size: 12.5px;
                         wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center;
                     }
                     MenuRow { icon: "trash"; text: @tr("Evet, klasörüyle sil"); tint: Theme.danger-soft; clicked => { root.menu-act = 3; menu-timer.running = true; menu.close(); } }

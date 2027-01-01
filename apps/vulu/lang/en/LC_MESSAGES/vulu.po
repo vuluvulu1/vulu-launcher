@@ -1035,3 +1035,6 @@ msgstr "Output of the last game you opened, and its logs."
 
 msgid "Konsolu aç"
 msgstr "Open console"
+
+msgid "Klasörüyle birlikte silinsin mi? Geri Dönüşüm Kutusu'na gider."
+msgstr "Delete it with its folder? It goes to the Recycle Bin."

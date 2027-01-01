@@ -225,7 +225,7 @@ fn rename(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// Dosyayı (açık ve kapalı kopyasıyla) ve kaydını siler. Kilitli içerik silinmez.
-pub fn remove(store: &InstanceStore, folder: &str, kind: Kind, file: &str) -> Result<()> {
+pub fn remove(store: &InstanceStore, folder: &str, kind: Kind, file: &str, how: crate::trash::Remove) -> Result<()> {
     let mut meta = writable(store, folder)?;
     let dir = store.path_of(folder);
     let base = checked_base(&dir, kind, file)?;
@@ -240,7 +240,7 @@ pub fn remove(store: &InstanceStore, folder: &str, kind: Kind, file: &str) -> Re
     for p in [&path_on, &path_off] {
         if exists(p) {
             make_writable(p);
-            std::fs::remove_file(p).map_err(|e| Error::io(p, e))?;
+            crate::trash::remove(p, how)?;
         }
     }
     let removed: Vec<String> = meta.content.iter().filter(|c| own_record(c, &c.project_id) && same(&base_of(&c.file), &base)).map(|c| c.project_id.clone()).collect();
@@ -992,6 +992,7 @@ pub(crate) async fn verify_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+    const FOREVER: crate::trash::Remove = crate::trash::Remove::Forever;
     use std::io::Write;
 
     fn zip_bytes(tag: &str) -> Vec<u8> {
@@ -1117,7 +1118,7 @@ mod tests {
         e.put(&m.folder, "config/a.jar", b"c");
         for bad in ["mods/../instance.json", "../mods/a.jar", "mods/alt/a.jar", "config/a.jar", "mods", "", "/etc/passwd", "mods\\..\\config\\a.jar", "resourcepacks/a.jar"] {
             assert!(set_enabled(&e.store, &m.folder, Kind::Mod, bad, false).is_err(), "{bad:?}");
-            assert!(remove(&e.store, &m.folder, Kind::Mod, bad).is_err(), "{bad:?}");
+            assert!(remove(&e.store, &m.folder, Kind::Mod, bad, FOREVER).is_err(), "{bad:?}");
         }
         assert!(e.has(&m.folder, "mods/a.jar") && e.has(&m.folder, "config/a.jar") && e.has(&m.folder, "instance.json"));
     }
@@ -1130,16 +1131,16 @@ mod tests {
         e.put(&m.folder, "mods/b.jar", b"b");
         e.record(&m.folder, "mods/a.jar", "A", false);
         e.record(&m.folder, "mods/b.jar", "B", false);
-        remove(&e.store, &m.folder, Kind::Mod, "mods/a.jar").unwrap();
+        remove(&e.store, &m.folder, Kind::Mod, "mods/a.jar", FOREVER).unwrap();
         assert!(!e.has(&m.folder, "mods/a.jar.disabled"));
         let left = e.store.get(&m.folder).unwrap();
         assert_eq!(left.content.iter().map(|c| c.file.as_str()).collect::<Vec<_>>(), ["mods/b.jar"], "yalnız kendi kaydı gider");
         // `.disabled` ekiyle verilen ad da çalışır; kayıtsız dosya da silinir
         e.put(&m.folder, "shaderpacks/s.zip.disabled", b"s");
-        remove(&e.store, &m.folder, Kind::Shader, "shaderpacks/s.zip.disabled").unwrap();
+        remove(&e.store, &m.folder, Kind::Shader, "shaderpacks/s.zip.disabled", FOREVER).unwrap();
         assert!(!e.has(&m.folder, "shaderpacks/s.zip.disabled"));
         // Olmayan dosya hata
-        assert!(remove(&e.store, &m.folder, Kind::Mod, "mods/yok.jar").is_err());
+        assert!(remove(&e.store, &m.folder, Kind::Mod, "mods/yok.jar", FOREVER).is_err());
     }
 
     #[test]
@@ -1159,14 +1160,14 @@ mod tests {
         assert_eq!(locked, [("mods/benim.jar", false), ("mods/ekstra.jar", true), ("mods/paket.jar", true)]);
         for f in ["mods/paket.jar", "mods/ekstra.jar"] {
             assert!(set_enabled(&e.store, &m.folder, Kind::Mod, f, false).is_err(), "{f}");
-            assert!(remove(&e.store, &m.folder, Kind::Mod, f).is_err(), "{f}");
+            assert!(remove(&e.store, &m.folder, Kind::Mod, f, FOREVER).is_err(), "{f}");
             assert!(e.has(&m.folder, f));
         }
         // Kapalı hâli de kilitli
-        assert!(remove(&e.store, &m.folder, Kind::Mod, "mods/paket.jar.disabled").is_err());
+        assert!(remove(&e.store, &m.folder, Kind::Mod, "mods/paket.jar.disabled", FOREVER).is_err());
         // Kullanıcının eklediği serbest
         set_enabled(&e.store, &m.folder, Kind::Mod, "mods/benim.jar", false).unwrap();
-        remove(&e.store, &m.folder, Kind::Mod, "mods/benim.jar").unwrap();
+        remove(&e.store, &m.folder, Kind::Mod, "mods/benim.jar", FOREVER).unwrap();
         assert!(!e.has(&m.folder, "mods/benim.jar.disabled"));
         // Kilitli dosya kapalıysa listede kapalı ve kilitli görünür
         e.put(&m.folder, "mods/paket2.jar.disabled", b"x");
@@ -1187,7 +1188,7 @@ mod tests {
         let items = list(&e.store, &m.folder).unwrap();
         assert!(items.len() == 1 && items[0].locked);
         assert!(set_enabled(&e.store, &m.folder, Kind::Mod, "mods/a.jar", false).is_err());
-        assert!(remove(&e.store, &m.folder, Kind::Mod, "mods/a.jar").is_err());
+        assert!(remove(&e.store, &m.folder, Kind::Mod, "mods/a.jar", FOREVER).is_err());
         let src = e.source_file("yeni.jar", &zip_bytes("y"));
         assert!(add_local(&e.store, &m.folder, &src, Kind::Mod).is_err());
         assert!(e.has(&m.folder, "mods/a.jar") && !e.has(&m.folder, "mods/yeni.jar"));
@@ -1854,7 +1855,7 @@ mod tests {
         assert_eq!(files_in(&e, &m.folder, "mods"), ["mod-2.jar"], "yalnız son güncelleme geri alınır");
         // modu silmek kaydı ve yedeği de siler
         upd(&e, &srv, &m.folder, 10, 3).await.unwrap();
-        remove(&e.store, &m.folder, Kind::Mod, "mods/mod-3.jar").unwrap();
+        remove(&e.store, &m.folder, Kind::Mod, "mods/mod-3.jar", FOREVER).unwrap();
         assert!(e.store.get(&m.folder).unwrap().update_history.is_empty() && files_in(&e, &m.folder, BACKUP_DIR).is_empty());
     }
 
