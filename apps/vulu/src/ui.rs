@@ -1059,20 +1059,21 @@ mod tests {
             ..Default::default()
         };
         let none = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).next().is_none();
+        let no_switch = || ElementHandle::find_by_accessible_label(&ui, "Sodium").all(|e| e.type_name().as_deref() == Some("Text"));
         ui.set_content(view(true, false));
         let toggled = Rc::new(RefCell::new(Vec::<String>::new()));
         let (t1, t2) = (toggled.clone(), toggled.clone());
         ui.on_content_toggle(move |i| t1.borrow_mut().push(format!("toggle {i}")));
         ui.on_content_remove(move |i| t2.borrow_mut().push(format!("remove {i}")));
-        el(&ui, "Aç").invoke_accessible_default_action();
+        el(&ui, "Sodium").invoke_accessible_default_action();
         el(&ui, "Sil").invoke_accessible_default_action();
         assert_eq!(*toggled.borrow(), ["toggle 0", "remove 0"]);
         el(&ui, "CurseForge'dan ekle");
         // kilitli öğe ve paket instance'ı: düğme yok
         ui.set_content(view(true, true));
-        assert!(none("Aç") && none("Sil"));
+        assert!(no_switch() && none("Sil"));
         ui.set_content(view(false, false));
-        assert!(none("Aç") && none("Sil") && none("CurseForge'dan ekle") && none("Bilgisayardan ekle"));
+        assert!(no_switch() && none("Sil") && none("CurseForge'dan ekle") && none("Bilgisayardan ekle"));
     }
 
     #[test]

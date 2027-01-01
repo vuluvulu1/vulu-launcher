@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Scroll, Empty, JobStrip, PrimaryButton, GhostButton, Chip, RowCard, Icon, Thumb, Field } from "widgets.slint";
+import { Scroll, Empty, JobStrip, PrimaryButton, GhostButton, Chip, Switch, RowCard, Icon, Thumb, Field } from "widgets.slint";
 import { CfBody, CfView } from "curseforge.slint";
 
 export struct ContentRowView {
@@ -156,7 +156,7 @@ export component ContentBody inherits VerticalLayout {
                 opacity: r.enabled ? 1 : 0.6;
                 if root.v.picking && !r.locked: TouchArea { mouse-cursor: pointer; clicked => { root.pick(i); } }
                 HorizontalLayout {
-                    padding-left: 7px; padding-right: 6px; spacing: 10px;
+                    padding-left: 7px; padding-right: 14px; spacing: 10px;
                     if root.v.picking: Rectangle {
                         width: 22px;
                         if !r.locked: PickMark { x: 4px; y: (parent.height - self.height) / 2; on: r.picked; label: r.title; toggled => { root.pick(i); } }
@@ -172,16 +172,16 @@ export component ContentBody inherits VerticalLayout {
                         background: Theme.well; border-width: 1px; border-color: Theme.line;
                         lk := Text { text: @tr("paketten"); color: Theme.muted; font-size: 12px; }
                     }
-                    if r.locked: Rectangle { width: 4px; }
                     if r.update != "" && !r.locked && !root.v.picking: GhostButton { y: 8px; height: 30px; text: @tr("Güncelle"); tint: Theme.accent-edge; enabled: root.v.can-change; clicked => { root.update(i); } }
                     if r.can-rollback && !r.locked && !root.v.picking: GhostButton { y: 8px; height: 30px; text: @tr("Geri al"); enabled: root.v.can-change; clicked => { root.rollback(i); } }
-                    if !r.locked && root.v.editable && !root.v.picking: GhostButton {
-                        y: 8px; height: 30px; text: r.enabled ? @tr("Kapat") : @tr("Aç"); enabled: root.v.can-change; clicked => { root.toggle(i); }
-                    }
                     if !r.locked && root.v.editable && !root.v.picking && r.confirm: GhostButton { y: 8px; height: 30px; text: @tr("Vazgeç"); clicked => { root.cancel-confirm(); } }
                     if !r.locked && root.v.editable && !root.v.picking: GhostButton {
                         y: 8px; height: 30px; text: r.confirm ? @tr("Emin misin? Sil") : @tr("Sil"); tint: Theme.danger-soft;
                         enabled: root.v.can-change; clicked => { root.remove(i); }
+                    }
+                    // en sağda: satırlarda hep aynı hizada
+                    if !r.locked && root.v.editable && !root.v.picking: Switch {
+                        y: 13px; label: r.title; on: r.enabled; enabled: root.v.can-change; toggled => { root.toggle(i); }
                     }
                 }
             }
