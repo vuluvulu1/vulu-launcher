@@ -6793,7 +6793,7 @@ dependencies = [
 
 [[package]]
 name = "vulu"
-version = "0.32.5"
+version = "0.33.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6838,7 +6838,7 @@ dependencies = [
 
 [[package]]
 name = "vulu-admin"
-version = "0.32.5"
+version = "0.33.0"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
@@ -6857,7 +6857,7 @@ dependencies = [
 
 [[package]]
 name = "vulu-auth"
-version = "0.32.5"
+version = "0.33.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -6880,7 +6880,7 @@ dependencies = [
 
 [[package]]
 name = "vulu-cli"
-version = "0.32.5"
+version = "0.33.0"
 dependencies = [
  "anyhow",
  "rpassword",
@@ -6895,7 +6895,7 @@ dependencies = [
 
 [[package]]
 name = "vulu-core"
-version = "0.32.5"
+version = "0.33.0"
 dependencies = [
  "chrono",
  "futures-util",
@@ -6916,7 +6916,7 @@ dependencies = [
 
 [[package]]
 name = "vulu-launch"
-version = "0.32.5"
+version = "0.33.0"
 dependencies = [
  "hex",
  "lzma-rs",
@@ -6933,7 +6933,7 @@ dependencies = [
 
 [[package]]
 name = "vulu-net"
-version = "0.32.5"
+version = "0.33.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -6952,7 +6952,7 @@ dependencies = [
 
 [[package]]
 name = "vulu-play"
-version = "0.32.5"
+version = "0.33.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -6969,7 +6969,7 @@ dependencies = [
 
 [[package]]
 name = "vulu-radio"
-version = "0.32.5"
+version = "0.33.0"
 dependencies = [
  "bytes",
  "cpal",
@@ -6985,7 +6985,7 @@ dependencies = [
 
 [[package]]
 name = "vulu-sign"
-version = "0.32.5"
+version = "0.33.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7000,7 +7000,7 @@ dependencies = [
 
 [[package]]
 name = "vulu-update"
-version = "0.32.5"
+version = "0.33.0"
 dependencies = [
  "base64 0.22.1",
  "hex",
