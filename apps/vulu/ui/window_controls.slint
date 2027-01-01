@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Icon, Tip } from "widgets.slint";
+import { Icon, Hint } from "widgets.slint";
 
 /// Üst bardaki tek düğme: sade, üstüne gelince hafif zemin; kapatmada turuncu.
 component WinButton inherits Rectangle {
@@ -20,7 +20,7 @@ component WinButton inherits Rectangle {
         tint: touch.has-hover ? (root.danger ? #1a1206 : Theme.ink-bright) : Theme.ink;
     }
     touch := TouchArea { clicked => { root.clicked(); } }
-    Tooltip { Tip { text: root.label; } }
+    Hint { text: root.label; pressed: touch.pressed; hover: touch.has-hover; }
 }
 
 /// Pencerenin küçült, büyüt ve kapat düğmeleri (Windows'un kendi başlık çubuğu yerine).

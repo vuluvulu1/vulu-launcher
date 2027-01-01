@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Scroll, PrimaryButton, GhostButton, Chip, Field, Icon, IconButton, Tip, SlimSlider, Caption } from "widgets.slint";
+import { Scroll, PrimaryButton, GhostButton, Chip, Field, Icon, IconButton, Hint, SlimSlider, Caption } from "widgets.slint";
 
 export struct RadioRow {
     name: string,
@@ -34,7 +34,7 @@ component RoundButton inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     Icon { name: root.icon; tint: root.big ? Theme.accent-ink : Theme.ink; size: root.big ? 15px : 14px; }
     t := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
-    Tooltip { Tip { text: root.label; } }
+    Hint { text: root.label; pressed: t.pressed; hover: t.has-hover; }
 }
 
 /// Radyo katmanı: üstte çalar, türler, arama ve liste.

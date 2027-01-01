@@ -1,6 +1,6 @@
 import { Wordmark } from "wordmark.slint";
 import { Theme } from "theme.slint";
-import { Scroll, Icon, IconButton, Tip, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot, Bar } from "widgets.slint";
+import { Scroll, Icon, IconButton, Hint, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot, Bar } from "widgets.slint";
 import { HomeBoxes, BoxesView } from "boxes.slint";
 
 export struct InstanceRow {
@@ -179,7 +179,7 @@ component GlassButton inherits Rectangle {
         gl := Text { visible: !root.compact; width: root.compact ? 0px : self.preferred-width; text: root.text; color: Theme.ink-bright; font-size: 14px; font-weight: 500; vertical-alignment: center; }
     }
     gt := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
-    if root.compact: Tooltip { Tip { text: root.text; } }
+    if root.compact: Hint { text: root.text; pressed: gt.pressed; hover: gt.has-hover; }
 }
 
 export component HomeScreen inherits Rectangle {
@@ -614,7 +614,7 @@ export component HomeScreen inherits Rectangle {
                     accessible-action-default => { root.radio-toggle(); }
                     Icon { name: root.radio-playing ? "pause" : "play"; tint: Theme.ink; size: 12px; x: root.radio-playing ? 9px : 10px; }
                     pt := TouchArea { clicked => { root.radio-toggle(); } mouse-cursor: pointer; }
-                    Tooltip { Tip { text: root.radio-playing ? @tr("Durdur") : @tr("Çal"); } }
+                    Hint { text: root.radio-playing ? @tr("Durdur") : @tr("Çal"); pressed: pt.pressed; hover: pt.has-hover; }
                 }
                 rn := Rectangle {
                     horizontal-stretch: 1;
