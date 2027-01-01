@@ -435,6 +435,22 @@ fn instance_row(i: &crate::state::InstanceView) -> InstanceRow {
     row
 }
 
+/// Paket listesini ve satırların yerini yazar.
+fn set_packs(ui: &MainWindow, mut rows: Vec<InstanceRow>, at: &crate::state::PackLayout) {
+    rows.iter_mut().zip(&at.rows).for_each(|(r, y)| r.y = y.unwrap_or(-1.0));
+    ui.set_instances(ModelRc::from(Rc::new(VecModel::from(rows))));
+    ui.set_packs_h(at.height);
+}
+
+/// Listede farenin altındaki paket.
+pub fn wire_packs(ui: &MainWindow) {
+    let w = ui.as_weak();
+    ui.on_pack_at(move |y| {
+        let Some(ui) = w.upgrade() else { return -1 };
+        ui.get_instances().iter().position(|r| r.y >= 0.0 && y >= r.y && y < r.y + crate::state::PACK_STEP).map_or(-1, |i| i as i32)
+    });
+}
+
 /// Arka plan resmini seçili pakete (ya da giriş ekranına) ve pencere boyutuna uydurur.
 pub fn sync_backdrop(ui: &MainWindow, h: &Home) {
     let Some((art, instances)) = crate::PATHS.with(|p| p.borrow().clone()) else { return };
@@ -466,12 +482,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_login_error(h.login_error.clone().unwrap_or_default().into());
     ui.set_account(h.account.clone().unwrap_or_default().into());
     ui.set_online(h.online);
-    let rows: Vec<InstanceRow> = h
-        .instances
-        .iter()
-        .map(instance_row)
-        .collect();
-    ui.set_instances(ModelRc::from(Rc::new(VecModel::from(rows))));
+    set_packs(ui, h.instances.iter().map(instance_row).collect(), &h.pack_layout());
     ui.set_selected(h.selected as i32);
     sync_backdrop(ui, h);
     sync_boxes(ui, h, ui.get_boxes_room());
@@ -812,6 +823,14 @@ mod tests {
         ui
     }
 
+    fn show_packs(ui: &MainWindow, names: &[&str]) {
+        let mut h = Home::default();
+        let view = |n: &&str| crate::state::InstanceView { folder: (*n).into(), name: (*n).into(), ..Default::default() };
+        h.apply(crate::state::Update::Instances(names.iter().map(view).collect()));
+        set_packs(ui, h.instances.iter().map(instance_row).collect(), &h.pack_layout());
+        wire_packs(ui);
+    }
+
     #[test]
     fn login_button_sends_credentials() {
         let ui = window();
@@ -935,11 +954,7 @@ mod tests {
     fn play_disabled_while_busy() {
         let ui = window();
         ui.set_screen(2);
-        ui.set_instances(slint::ModelRc::new(slint::VecModel::from(vec![InstanceRow {
-            name: "vulu resmi".into(),
-            meta: "26.3".into(),
-            ..Default::default()
-        }])));
+        show_packs(&ui, &["vulu resmi"]);
         let clicks = Rc::new(RefCell::new(0));
         let c = clicks.clone();
         ui.on_play(move || *c.borrow_mut() += 1);
@@ -980,12 +995,11 @@ mod tests {
         use slint::platform::{PointerEventButton, WindowEvent};
         let ui = window();
         ui.set_screen(2);
-        let rows: Vec<InstanceRow> = ["a", "b", "c"].iter().map(|n| InstanceRow { name: (*n).into(), ..Default::default() }).collect();
-        ui.set_instances(slint::ModelRc::new(slint::VecModel::from(rows)));
+        show_packs(&ui, &["a", "b", "c"]);
         let got = Rc::new(RefCell::new(Vec::<String>::new()));
         let (g1, g2) = (got.clone(), got.clone());
         ui.on_select(move |i| g1.borrow_mut().push(format!("select {i}")));
-        ui.on_reorder(move |a, b| g2.borrow_mut().push(format!("{a} -> {b}")));
+        ui.on_reorder(move |a, b| g2.borrow_mut().push(format!("{a} -> {b:.1}")));
         let first = el(&ui, "a").absolute_position();
         let at = |row: f32| slint::LogicalPosition::new(first.x + 40.0, first.y + 26.0 + row * 54.0);
         let drag = |steps: &[f32]| {
@@ -999,7 +1013,7 @@ mod tests {
         drag(&[0.0, 0.7, 1.4, 1.9]);
         drag(&[2.0, 1.0, -3.0]);
         drag(&[0.0, 9.0]);
-        assert_eq!(*got.borrow(), ["select 1", "select 1", "0 -> 2", "2 -> 0", "0 -> 2"]);
+        assert_eq!(*got.borrow(), ["select 1", "select 1", "0 -> 102.6", "2 -> 0.0", "0 -> 108.0"]);
     }
 
     #[test]
@@ -1007,8 +1021,7 @@ mod tests {
         use slint::platform::{Key, PointerEventButton as B, WindowEvent as E};
         let ui = window();
         ui.set_screen(2);
-        let rows: Vec<InstanceRow> = ["a", "b"].iter().map(|n| InstanceRow { name: (*n).into(), ..Default::default() }).collect();
-        ui.set_instances(slint::ModelRc::new(slint::VecModel::from(rows)));
+        show_packs(&ui, &["a", "b"]);
         let got = Rc::new(RefCell::new(Vec::<String>::new()));
         let (g1, g2, g3) = (got.clone(), got.clone(), got.clone());
         ui.on_select(move |i| g1.borrow_mut().push(format!("select {i}")));
@@ -1074,8 +1087,7 @@ mod tests {
         let w = ui.as_weak();
         ui.global::<crate::Keyboard>().on_fallback(move |k, r| w.unwrap().invoke_key_fallback(k, r));
         ui.window().set_size(slint::LogicalSize::new(1040.0, 640.0));
-        let packs = ["a", "b"].map(|n| crate::InstanceRow { name: n.into(), ..Default::default() });
-        ui.set_instances(slint::ModelRc::new(slint::VecModel::from(packs.to_vec())));
+        show_packs(&ui, &["a", "b"]);
         ui.set_entered(true);
         ui.set_screen(2);
         let got = Rc::new(RefCell::new(Vec::<String>::new()));
@@ -1096,10 +1108,10 @@ mod tests {
         ui.window().dispatch_event(E::WindowActiveChanged(true));
         ui.invoke_focus_keys();
         wait();
-        press(Key::UpArrow.into());
+        let w = ui.as_weak();
+        ui.on_step_pack(move |by| w.unwrap().invoke_select(w.unwrap().get_selected() + by));
         press(Key::DownArrow.into());
-        press(Key::DownArrow.into());
-        assert_eq!(took(), ["seç 1"], "listenin ucunda durur");
+        assert_eq!(took(), ["seç 1"]);
         press(Key::Return.into());
         assert_eq!(took(), ["oyna"]);
         ui.set_play_kind(2);

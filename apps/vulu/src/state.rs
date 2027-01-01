@@ -918,6 +918,16 @@ impl Console {
     }
 }
 
+/// Sol sütunda bir paketin kapladığı yer (boşluğuyla).
+pub const PACK_STEP: f32 = 54.0;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PackLayout {
+    /// `instances` sırasıyla; görünmeyen paketin yeri yok.
+    pub rows: Vec<Option<f32>>,
+    pub height: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct Home {
     /// İlk açılış: tema seçilmedi, sorulur.
@@ -1136,12 +1146,30 @@ impl Home {
         self.delete_pack(self.menu_pack()?)
     }
 
-    /// Paket sürüklenip başka yere bırakıldı; seçili paket aynı kalır.
-    pub fn on_reorder(&mut self, from: usize, to: usize) -> Option<Cmd> {
-        let to = to.min(self.instances.len().saturating_sub(1));
-        if from == to || from >= self.instances.len() {
-            return None;
+    /// Sol sütun: paketlerin yeri (görünmeyenin yok) ve listenin yüksekliği.
+    pub fn pack_layout(&self) -> PackLayout {
+        let mut l = PackLayout::default();
+        for _ in &self.instances {
+            l.rows.push(Some(l.height));
+            l.height += PACK_STEP;
         }
+        l
+    }
+
+    /// Görünen listede seçilinin önündeki ya da ardındaki paket.
+    pub fn pack_beside(&self, by: i32) -> Option<usize> {
+        let rows = self.pack_layout().rows;
+        let seen = |i: &usize| rows[*i].is_some();
+        if by < 0 { (0..self.selected.min(rows.len())).rev().find(seen) } else { (self.selected + 1..rows.len()).find(seen) }
+    }
+
+    /// Paket sürüklenip listenin `y` yüksekliğine bırakıldı; seçili paket aynı kalır.
+    pub fn on_reorder(&mut self, from: usize, y: f32) -> Option<Cmd> {
+        let rows = self.pack_layout().rows;
+        let old = (*rows.get(from)?)?;
+        let half = PACK_STEP / 2.0;
+        let passed = |r: &Option<f32>| r.is_some_and(|r| if r > old { r <= y + half } else { r < old && r >= y - half });
+        let to = if y > old { rows.iter().rposition(passed) } else { rows.iter().position(passed) }?;
         let keep = self.current().map(|c| c.folder.clone());
         let moved = self.instances.remove(from);
         self.instances.insert(to, moved);
@@ -2914,11 +2942,14 @@ mod tests {
     fn dragging_a_pack_keeps_the_selection() {
         let mut h = home(&["a", "b", "c"]);
         h.select(1);
-        assert_eq!(h.on_reorder(0, 9), Some(Cmd::SaveOrder(vec!["b".into(), "c".into(), "a".into()])));
+        assert_eq!(h.on_reorder(0, 999.0), Some(Cmd::SaveOrder(vec!["b".into(), "c".into(), "a".into()])));
         assert_eq!(h.current().unwrap().folder, "b");
-        h.on_reorder(0, 1);
+        h.on_reorder(0, 30.0);
         assert_eq!((h.selected, h.current().unwrap().folder.as_str()), (1, "b"));
-        assert!(h.on_reorder(2, 2).is_none() && h.on_reorder(5, 0).is_none());
+        assert_eq!((h.pack_beside(-1), h.pack_beside(1)), (Some(0), Some(2)));
+        h.select(2);
+        assert_eq!(h.pack_beside(1), None, "listenin ucunda durur");
+        assert!(h.on_reorder(2, 120.0).is_none() && h.on_reorder(5, 0.0).is_none());
     }
 
     #[test]

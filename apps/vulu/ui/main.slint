@@ -364,7 +364,11 @@ export component MainWindow inherits Window {
     callback register();
     callback play();
     callback select(int);
-    callback reorder(int, int);
+    callback reorder(int, length);
+    pure callback pack-at(length) -> int;
+    in property <length> packs-h;
+    /// oklarla önceki (-1) ya da sonraki (1) pakete
+    callback step-pack(int);
     callback pack-menu(int);
     /// 0 oyna, 1 klasörü aç, 2 kopyala, 3 sil
     callback pack-menu-action(int);
@@ -403,8 +407,7 @@ export component MainWindow inherits Window {
         }
         if (root.screen != 2 || !root.entered || root.instances.length == 0) { return false; }
         if (key == Key.UpArrow || key == Key.DownArrow) {
-            if (key == Key.UpArrow && root.selected > 0) { root.select(root.selected - 1); }
-            if (key == Key.DownArrow && root.selected < root.instances.length - 1) { root.select(root.selected + 1); }
+            root.step-pack(key == Key.UpArrow ? -1 : 1);
             return true;
         }
         if (key == Key.Return && !repeat && (root.play-kind == 0 || root.play-kind == 3)) { root.play(); return true; }
@@ -480,6 +483,7 @@ export component MainWindow inherits Window {
         select(i) => { keys.focus(); root.select(i); }
         hint-pack(i) => { root.hint-pack(i); }
         reorder(a, b) => { root.reorder(a, b); }
+        pack-at(y) => { return root.pack-at(y); } packs-h: root.packs-h;
         pack-menu(i) => { root.pack-menu(i); }
         pack-menu-action(k) => { root.pack-menu-action(k); }
         open-modal(m) => { root.open-modal(m); }

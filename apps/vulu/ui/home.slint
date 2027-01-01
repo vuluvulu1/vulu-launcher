@@ -17,6 +17,8 @@ export struct InstanceRow {
     /// adın yerinde gösterilecek logo
     logo: image,
     has-logo: bool,
+    /// sol sütundaki yeri; eksi: görünmüyor
+    y: length,
     /// kullanıcının seçtiği görseller
     own-icon: bool,
     own-cover: bool,
@@ -215,7 +217,11 @@ export component HomeScreen inherits Rectangle {
     callback play();
     callback cancel-play();
     callback select(int);
-    callback reorder(int, int);
+    /// paket, listenin bu yüksekliğine bırakıldı
+    callback reorder(int, length);
+    /// listenin bu yüksekliğindeki paket; yoksa -1
+    pure callback pack-at(length) -> int;
+    in property <length> packs-h;
     /// ekran göründü: parçalar kenarlardan sırayla yerine kayar
     in property <bool> arrived: true;
     /// açılışta el yazısı logonun yerine süzülürken logo gizlidir
@@ -312,8 +318,7 @@ export component HomeScreen inherits Rectangle {
             // klavyeyle seçilen paket görünür kalsın
             property <int> shown: root.selected;
             changed shown => {
-                self.content-y = clamp(self.content-y, min(0px, max(-self.shown * self.step, self.height - self.content-height)), 0px);
-                self.content-y = max(min(self.content-y, self.height - 52px - self.shown * self.step), -self.shown * self.step);
+                if (root.cur.y >= 0) { self.content-y = max(min(self.content-y, self.height - 52px - root.cur.y), -root.cur.y); }
                 self.content-y = clamp(self.content-y, min(0px, self.height - self.content-height), 0px);
             }
             // sürüklenen paket, bırakılacağı yer ve farenin listedeki görünür yeri
@@ -321,8 +326,12 @@ export component HomeScreen inherits Rectangle {
             property <bool> dragging;
             property <length> grab;
             property <length> hand;
-            property <length> ghost-y: clamp(self.hand - self.content-y - self.grab, 0px, max(0px, (root.count - 1) * self.step));
-            property <int> to: round(self.ghost-y / self.step);
+            property <length> from-y;
+            property <length> ghost-y: clamp(self.hand - self.content-y - self.grab, 0px, max(0px, root.packs-h - self.step));
+            /// sürüklenirken satırın yer açmak için kayması
+            pure function shift(y: length) -> length {
+                return y > self.from-y && y <= self.ghost-y + self.step / 2 ? -self.step : y < self.from-y && y >= self.ghost-y - self.step / 2 ? self.step : 0px;
+            }
             // kenara dayanınca liste kayar
             Timer {
                 interval: 30ms;
@@ -331,23 +340,23 @@ export component HomeScreen inherits Rectangle {
                     packs.content-y = clamp(packs.content-y + (packs.hand < 24px ? 8px : -8px), packs.height - packs.content-height, 0px);
                 }
             }
-            list := VerticalLayout {
-                spacing: 2px;
+            list := Rectangle {
+                preferred-height: root.packs-h + 36px;
                 for r[i] in root.instances: Rectangle {
-                    height: 52px;
+                    y: r.y; width: 100%; height: 52px; visible: r.y >= 0;
                     PackCard {
                         width: 100%;
                         // ötekiler sürüklenene yer açar
-                        y: !packs.dragging || i == packs.from ? 0px : i > packs.from && i <= packs.to ? -packs.step : i < packs.from && i >= packs.to ? packs.step : 0px;
+                        y: !packs.dragging || i == packs.from ? 0px : packs.shift(r.y);
                         animate y { duration: packs.dragging ? Theme.quick : 0ms; easing: ease-out; }
                         opacity: packs.dragging && i == packs.from ? 0 : 1;
                         item: r; current: i == root.selected;
-                        hover: drag.has-hover && !packs.dragging && drag.mouse-y >= i * packs.step && drag.mouse-y < i * packs.step + 52px;
+                        hover: drag.has-hover && !packs.dragging && drag.mouse-y >= r.y && drag.mouse-y < r.y + 52px;
                         clicked => { root.select(i); }
                     }
                 }
                 add := Rectangle {
-                    height: 36px; border-radius: Theme.radius;
+                    y: root.packs-h; width: 100%; height: 36px; border-radius: Theme.radius;
                     background: at.has-hover ? #ffffff0f : transparent;
                     animate background { duration: Theme.quick; }
                     accessible-role: button; accessible-label: @tr("Paket ekle");
@@ -366,11 +375,11 @@ export component HomeScreen inherits Rectangle {
                 item: root.instances[packs.from]; current: packs.from == root.selected;
                 background: Theme.card; drop-shadow-blur: 12px; drop-shadow-color: #00000080;
             }
-            property <int> over: drag.has-hover && !packs.dragging ? floor(drag.mouse-y / packs.step) : -1;
+            property <int> over: drag.has-hover && !packs.dragging ? root.pack-at(drag.mouse-y) : -1;
             changed over => { rest.stop(); if (packs.over >= 0) { rest.start(); } }
             rest := Timer { interval: 120ms; running: false; triggered => { rest.stop(); root.hint-pack(packs.over); } }
             drag := TouchArea {
-                y: 0; height: root.count * packs.step;
+                y: 0; height: root.packs-h;
                 mouse-cursor: packs.dragging ? grabbing : pointer;
                 moved => {
                     packs.hand = self.mouse-y + packs.content-y;
@@ -378,12 +387,13 @@ export component HomeScreen inherits Rectangle {
                 }
                 pointer-event(e) => {
                     if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                        packs.from = min(floor(self.mouse-y / packs.step), root.count - 1);
-                        packs.grab = self.mouse-y - packs.from * packs.step;
+                        packs.from = root.pack-at(self.mouse-y);
+                        packs.from-y = packs.from >= 0 ? root.instances[packs.from].y : 0px;
+                        packs.grab = self.mouse-y - packs.from-y;
                         packs.hand = self.mouse-y + packs.content-y;
                     } else if (e.button == PointerEventButton.right && packs.from < 0) {
-                        if (e.kind == PointerEventKind.up && self.has-hover) {
-                            self.hit = min(floor(self.mouse-y / packs.step), root.count - 1);
+                        self.hit = root.pack-at(self.mouse-y);
+                        if (e.kind == PointerEventKind.up && self.has-hover && self.hit >= 0) {
                             root.menu-name = root.instances[self.hit].name;
                             root.menu-confirm = false;
                             root.menu-x = packs.x + self.mouse-x;
@@ -392,7 +402,7 @@ export component HomeScreen inherits Rectangle {
                             menu.show();
                         }
                     } else if (e.kind != PointerEventKind.move && packs.from >= 0) {
-                        self.done = { from: packs.from, to: packs.to, moved: packs.dragging };
+                        self.done = { from: packs.from, to: packs.ghost-y, moved: packs.dragging };
                         packs.dragging = false;
                         packs.from = -1;
                         if (e.kind == PointerEventKind.up) {
@@ -400,7 +410,7 @@ export component HomeScreen inherits Rectangle {
                         }
                     }
                 }
-                property <{ from: int, to: int, moved: bool }> done;
+                property <{ from: int, to: length, moved: bool }> done;
                 property <int> hit;
             }
         }

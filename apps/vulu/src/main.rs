@@ -504,7 +504,15 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         let act = act.clone();
         let weak = ui.as_weak();
         let a = act.clone();
-        ui.on_reorder(move |from, to| a(&|h| h.on_reorder(from.max(0) as usize, to.max(0) as usize)));
+        ui.on_reorder(move |from, to| a(&|h| h.on_reorder(from.max(0) as usize, to)));
+        ui::wire_packs(&ui);
+        let w = ui.as_weak();
+        ui.on_step_pack(move |by| {
+            let next = HOME.with(|h| h.borrow().pack_beside(by));
+            if let (Some(i), Some(ui)) = (next, w.upgrade()) {
+                ui.invoke_select(i as i32);
+            }
+        });
         ui.on_select(move |i| {
             let i = i.max(0) as usize;
             // efekt kararı için seçimden önceki durum
