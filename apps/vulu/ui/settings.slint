@@ -123,7 +123,7 @@ export component SettingsBody inherits Scroll {
                 Chip { y: 5px; text: @tr("Kuantum"); on: Theme.quantum; hovered => { if (!self.on) { root.hint-theme(); } } clicked => { root.set-quantum(true); } }
             }
             SwitchRow { label: @tr("Kapatınca tepside kal"); on: root.tray; toggled(v) => { root.set-tray(v); } }
-            if root.can-notify: SwitchRow { label: @tr("Mesaj ve arkadaşlık isteği bildirimi"); on: root.notify; toggled(v) => { root.set-notify(v); } }
+            if root.can-notify: SwitchRow { label: @tr("Bildirimler (mesaj, arkadaşlık isteği, biten kurulum)"); on: root.notify; toggled(v) => { root.set-notify(v); } }
             SwitchRow { label: @tr("Paket geçişinde efekt"); on: root.pack-fx; toggled(v) => { root.set-pack-fx(v); } }
             SwitchRow { label: @tr("Beta sürümlerini de al"); on: root.beta; toggled(v) => { root.set-beta(v); } }
             Row {

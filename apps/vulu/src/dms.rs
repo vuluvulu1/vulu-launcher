@@ -19,7 +19,7 @@ use vulu_net::Net;
 
 use crate::controller::{Cmd, Sink, auth_error_text};
 use crate::messages::{Msg, t};
-use crate::notify::Note;
+use crate::notify::{Note, Opens};
 use crate::state::{Home, Modal, Screen, Update};
 use crate::{DmRow, DmView, MainWindow};
 
@@ -202,13 +202,20 @@ impl Home {
         if self.screen != Screen::Home {
             return None;
         }
+        if let Opens::Pack(folder) = &n.opens {
+            if let Some(i) = self.instances.iter().position(|v| v.folder == *folder) {
+                self.select(i);
+                return Some(Cmd::Select(folder.clone()));
+            }
+            return None;
+        }
         self.dm.toast = None;
         let load = if self.modal != Modal::Community { self.on_modal(Modal::Community) } else { None };
-        match &n.dm {
-            Some(from) => {
+        match &n.opens {
+            Opens::Dm(from) => {
                 self.on_dm_open(from);
             }
-            None => {
+            _ => {
                 self.on_dm_back();
                 self.on_community_tab(1);
             }
@@ -300,7 +307,7 @@ impl Home {
                         continue;
                     }
                     *d.unread.entry(from.clone()).or_default() += 1;
-                    self.notes.push(Note { title: from.clone(), body: line.text.clone(), dm: Some(from.clone()) });
+                    self.notes.push(Note { title: from.clone(), body: line.text.clone(), opens: Opens::Dm(from.clone()) });
                     d.toast = Some((from, line.text));
                     d.toast_at = Some(std::time::Instant::now());
                     d.toast_rev += 1;

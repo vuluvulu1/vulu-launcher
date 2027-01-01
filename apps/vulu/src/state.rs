@@ -2662,6 +2662,17 @@ impl Home {
     }
 
     fn apply_job(&mut self, install: bool, j: JobUpdate) {
+        // kurulum bitti: launcher önde değilse Windows bildirimi çıkar (main.rs)
+        if install && let Some(title) = self.install.as_ref().map(|j| j.title.clone()) {
+            let note = match &j {
+                JobUpdate::Done { folder } => Some((t(Msg::NoteInstalled).to_string(), folder.clone())),
+                JobUpdate::Failed(e) => Some((t(Msg::NoteNotInstalled).replace("{}", e), String::new())),
+                _ => None,
+            };
+            if let Some((body, folder)) = note {
+                self.notes.push(crate::notify::Note { title, body, opens: crate::notify::Opens::Pack(folder) });
+            }
+        }
         let (job, error) = if install { (&mut self.install, &mut self.install_error) } else { (&mut self.job, &mut self.job_error) };
         match j {
             JobUpdate::Progress { text, pct } => {
@@ -2899,6 +2910,30 @@ mod tests {
         assert!(h.on_cancel_play().is_none(), "açık oyun buradan kapatılmaz");
         assert!(matches!(h.take_followup(), Some(Cmd::SaveBoot { ref folder, .. }) if folder == "a"));
         assert!(h.take_followup().is_none() && h.boot.is_none());
+    }
+
+    #[test]
+    fn finished_install_leaves_a_note_that_opens_the_pack() {
+        use crate::notify::Opens;
+        let mut h = home(&["a", "b"]);
+        h.on_install("p1");
+        h.apply(Update::Install(JobUpdate::Cancelled));
+        assert!(h.notes.is_empty(), "iptal bildirilmez");
+        h.on_install("p1");
+        h.apply(Update::Install(JobUpdate::Failed("disk dolu".into())));
+        assert!(h.notes[0].body.contains("disk dolu"));
+        let failed = h.notes.remove(0);
+        assert!(h.on_note(&failed).is_none() && h.selected == 0);
+        h.on_install("p1");
+        h.apply(Update::Install(JobUpdate::Done { folder: "b".into() }));
+        let done = h.notes.remove(0);
+        assert_eq!(done.opens, Opens::Pack("b".into()));
+        h.selected = 0;
+        assert!(matches!(h.on_note(&done), Some(Cmd::Select(f)) if f == "b"));
+        assert_eq!((h.selected, h.modal), (1, Modal::None), "Topluluk açılmaz");
+        // mod işi bildirilmez
+        h.apply(Update::Job(JobUpdate::Failed("x".into())));
+        assert!(h.notes.is_empty());
     }
 
     #[test]

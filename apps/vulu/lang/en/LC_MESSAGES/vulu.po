@@ -805,9 +805,6 @@ msgstr "Remove friend"
 msgid "Arkadaşlıktan çıkarılsın mı?"
 msgstr "Remove this friend?"
 
-msgid "Mesaj ve arkadaşlık isteği bildirimi"
-msgstr "Notify me of messages and friend requests"
-
 msgid "{} arkadaşlık isteği"
 msgstr "{} friend request(s)"
 
@@ -1038,3 +1035,6 @@ msgstr "Open console"
 
 msgid "Klasörüyle birlikte silinsin mi? Geri Dönüşüm Kutusu'na gider."
 msgstr "Delete it with its folder? It goes to the Recycle Bin."
+
+msgid "Bildirimler (mesaj, arkadaşlık isteği, biten kurulum)"
+msgstr "Notifications (messages, friend requests, finished installs)"

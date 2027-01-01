@@ -1,14 +1,22 @@
-//! Windows bildirimi: launcher önde değilken gelen mesaj ve arkadaşlık isteği. Ek paket yok; bildirim alanı simgesinin
+//! Windows bildirimi: launcher önde değilken gelen mesaj, arkadaşlık isteği ve biten kurulum. Ek paket yok; bildirim alanı simgesinin
 //! balonu kullanılır (Windows 10/11 bunu olağan bildirim olarak gösterir, oyun tam ekranken kendisi susturur).
 //! Simge yalnız bildirim dururken vardır. Linux'ta bildirim yok.
 
-/// Gösterilecek bildirim ve tıklanınca açılacak yer.
+/// Bildirime tıklanınca açılacak yer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opens {
+    Dm(String),
+    Friends,
+    /// Kurulan paketin klasörü; kurulamadıysa boş, yalnız pencere öne gelir.
+    Pack(String),
+}
+
+/// Gösterilecek bildirim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     pub title: String,
     pub body: String,
-    /// Mesajsa yazan kişi; arkadaşlık isteğinde yok.
-    pub dm: Option<String>,
+    pub opens: Opens,
 }
 
 #[cfg(windows)]
@@ -25,6 +33,8 @@ pub fn show(_: Note, _: Box<dyn Fn(Note)>) {}
 #[cfg(windows)]
 mod windows {
     use super::Note;
+    #[cfg(test)]
+    use super::Opens;
     use std::cell::{Cell, RefCell};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -156,13 +166,13 @@ mod windows {
         #[ignore = "ekranda bildirim çıkarır"]
         fn real_note_is_shown_and_click_opens_it() {
             let opened = std::rc::Rc::new(RefCell::new(None));
-            let note = || Note { title: "vulu".into(), body: "Bildirim denemesi".into(), dm: Some("ali".into()) };
+            let note = || Note { title: "vulu".into(), body: "Bildirim denemesi".into(), opens: Opens::Dm("ali".into()) };
             let o = opened.clone();
             show(note(), Box::new(move |n| *o.borrow_mut() = Some(n)));
             let to = host().unwrap();
             // SAFETY: kendi penceremize ileti (tıklama).
             unsafe { SendMessageW(to, EVENT, 0, NIN_BALLOONUSERCLICK as LPARAM) };
-            assert_eq!(opened.borrow().as_ref().and_then(|n| n.dm.clone()).as_deref(), Some("ali"));
+            assert_eq!(opened.borrow().as_ref().map(|n| n.opens.clone()), Some(Opens::Dm("ali".into())));
             show(note(), Box::new(|_| {}));
             let end = std::time::Instant::now() + std::time::Duration::from_secs(4);
             while std::time::Instant::now() < end {

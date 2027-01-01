@@ -10,7 +10,7 @@ use vulu_net::ping::ServerStatus;
 
 use crate::controller::Cmd;
 use crate::messages::{Msg, t};
-use crate::notify::Note;
+use crate::notify::{Note, Opens};
 use crate::state::{Home, Join, Modal, Screen};
 use crate::{ChatRow, CommunityView, MainWindow, PersonRow, ServerRow, ServersView};
 
@@ -315,7 +315,7 @@ impl Home {
         let c = &mut self.community;
         if let Some(known) = &c.known_requests {
             for n in friends.incoming.iter().filter(|n| !known.contains(n)) {
-                self.notes.push(Note { title: t(Msg::FriendRequest).into(), body: t(Msg::FriendRequestFrom).replace("{}", n), dm: None });
+                self.notes.push(Note { title: t(Msg::FriendRequest).into(), body: t(Msg::FriendRequestFrom).replace("{}", n), opens: Opens::Friends });
             }
         }
         c.known_requests = Some(friends.incoming.clone());
@@ -676,11 +676,11 @@ mod tests {
         h.apply_community(list(&["eski", "yeni"]));
         h.apply_community(list(&["eski", "yeni"]));
         assert_eq!(h.notes.len(), 1);
-        assert!(h.notes[0].body.contains("yeni") && h.notes[0].dm.is_none());
+        assert!(h.notes[0].body.contains("yeni") && h.notes[0].opens == Opens::Friends);
         let n = h.notes.remove(0);
         h.on_note(&n);
         assert_eq!((h.modal, h.community.tab), (Modal::Community, 1));
-        h.on_note(&Note { title: "ali".into(), body: "selam".into(), dm: Some("ali".into()) });
+        h.on_note(&Note { title: "ali".into(), body: "selam".into(), opens: Opens::Dm("ali".into()) });
         assert_eq!(h.dm.peer.as_deref(), Some("ali"));
     }
 
