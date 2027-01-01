@@ -17,7 +17,7 @@ mod menu_art;
 mod messages;
 mod modes;
 mod notify;
-mod orbital;
+mod light;
 mod boxes;
 mod pack_info;
 mod setup;
@@ -269,10 +269,14 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     select_backend();
     // Açılış penceresi önce: imza yazılırken çekirdek hazırlanır
     let splash = SplashWindow::new()?;
-    splash.show()?;
+    // Kuantum'un açılışı ana pencerenin içindedir; imza vulu temasınındır
+    let light_opening = Settings::load_or_default(&paths.settings()).quantum_theme();
+    if !light_opening {
+        splash.show()?;
+    }
     // İmza: pencere ekrana gelince (ilk kare çizilene kadar kısa bir bekleme) kalem yazmaya başlar; her karede iz güncellenir
     let signing = slint::Timer::default();
-    {
+    if !light_opening {
         let sw = splash.as_weak();
         let sig = signature::Signature::new();
         let ink = std::rc::Rc::new(slint::VecModel::from(vec![0.0f32; signature_paths::LETTERS.len()]));
@@ -325,7 +329,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         h.radio.saved_station = st.radio_station.clone();
         h.radio.volume = Settings::load_or_default(&paths.settings()).music_volume();
         h.settings = SettingsForm::from_settings(&Settings::load_or_default(&paths.settings()));
-        orbital::set(h.settings.quantum);
+        light::set(h.settings.quantum);
         h.ask_theme = !h.settings.theme_chosen;
         apply_language(&h.settings.language);
         discord::start(h.settings.discord);
@@ -1234,7 +1238,23 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
-        ui.on_set_quantum(move |v| act(&|h| h.on_theme(v)));
+        let weak = ui.as_weak();
+        ui.on_set_quantum(move |v| {
+            let apply = || act(&|h| h.on_theme(v));
+            match weak.upgrade() {
+                Some(ui) => {
+                    let setting_on = HOME.with(|h| h.borrow().settings.pack_fx);
+                    let weak = ui.as_weak();
+                    let end = move || {
+                        if let Some(ui) = weak.upgrade() {
+                            HOME.with(|h| ui::sync_fx(&ui, &h.borrow()));
+                        }
+                    };
+                    fx::trigger::on_theme(&ui, v, setting_on, apply, end);
+                }
+                None => apply(),
+            }
+        });
     }
     {
         let act = act.clone();
@@ -1297,7 +1317,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 let _ = slint::quit_event_loop();
             } else {
                 tracing::info!("pencere tepsiye gizlendi");
-                fx::trigger::keep_ready(false);
+                fx::trigger::keep_ready(false, false);
                 // tepside Discord'da görünmesin (oyun açıksa "oynuyor" kalır)
                 discord::send(discord::DMsg::Hidden(true));
             }
@@ -1307,7 +1327,9 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     startup_probe(&splash, &ui, started);
     // Devir: çekirdek hazır olunca (en az MIN_SPLASH, en geç MAX_SPLASH) açılış söner, ana pencere kayarak gelir
     let handoff = slint::Timer::default();
-    {
+    if light_opening {
+        play_light_opening(&ui, &handoff, install_exe.clone().filter(|_| pending_health))?;
+    } else {
         let sw = splash.as_weak();
         let uw = ui.as_weak();
         let mut leaving = false;
@@ -1327,17 +1349,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                     ui.set_entered(false);
                     let _ = ui.show();
                     window_shown(&ui);
-                    // pencere göründü: birkaç sn ayakta kalırsa yeni sürüm sağlıklı sayılır
-                    if health.is_some() {
-                        HEALTH_PENDING.with(|p| p.set(true));
-                    }
-                    if let Some(exe) = health {
-                        slint::Timer::single_shot(HEALTH_AFTER_SHOW, move || {
-                            // zamanlayıcı işaretledi: çıkışta yinelenmez (sonradan yerine konan sürümün yedeği silinmesin)
-                            HEALTH_PENDING.with(|p| p.set(false));
-                            vulu_update::swap::mark_healthy(&exe);
-                        });
-                    }
+                    health_after_show(health);
                     let uw2 = uw.clone();
                     slint::Timer::single_shot(Duration::from_millis(30), move || {
                         if let Some(ui) = uw2.upgrade() {
@@ -1374,6 +1386,94 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         // başlatılamazsa yedek hemen geri konur ve eski sürüm açılır (yeni sürümün on_start'a ulaşması beklenmez)
         return modes::restart_or_rollback(exe, &old, &new, &|flag, value| restart_with(exe, flag, value));
     }
+    Ok(())
+}
+
+/// Pencere göründü: birkaç sn ayakta kalırsa yeni sürüm sağlıklı sayılır.
+fn health_after_show(health: Option<std::path::PathBuf>) {
+    let Some(exe) = health else { return };
+    HEALTH_PENDING.with(|p| p.set(true));
+    slint::Timer::single_shot(HEALTH_AFTER_SHOW, move || {
+        // zamanlayıcı işaretledi: çıkışta yinelenmez (sonradan yerine konan sürümün yedeği silinmesin)
+        HEALTH_PENDING.with(|p| p.set(false));
+        vulu_update::swap::mark_healthy(&exe);
+    });
+}
+
+/// Kuantum temasının açılışı: pencere karanlıkta tek bir ışık çizgisiyle görünür; çekirdek, arka plan ve ekran kartı
+/// hazır olunca çizgi açılıp ekranı kurar. Ekran kartı yoksa ya da animasyonlar kapalıysa çizgi söner.
+fn play_light_opening(ui: &MainWindow, timer: &slint::Timer, health: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    ui.set_opening(true);
+    ui.show()?;
+    window_shown(ui);
+    health_after_show(health);
+    let (setting_on, key) = HOME.with(|h| {
+        let h = h.borrow();
+        (h.settings.pack_fx, h.saved.clone().unwrap_or_else(|| "vulu-giris-1".into()))
+    });
+    let light = Arc::new(std::sync::OnceLock::new());
+    if fx::trigger::prepare_opening(setting_on) {
+        let (light, size) = (light.clone(), ui.window().size());
+        std::thread::spawn(move || light.set(backdrop::opening_light(&key, (size.width.max(1), size.height.max(1)))).is_ok());
+    }
+    let (weak, shown) = (ui.as_weak(), Instant::now());
+    let mut done = false;
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(30), move || {
+        let Some(ui) = weak.upgrade().filter(|_| !done) else { return };
+        let screen = READY.with(|r| r.get()).is_some() && ui.get_backdrop().size().width > 0;
+        let gpu = fx::trigger::opening_ready().map(|g| g && light.get().is_some());
+        let step = splash::line_step(shown.elapsed(), screen, gpu);
+        if step == splash::LineStep::Wait {
+            return;
+        }
+        done = true;
+        tracing::info!(?step, ms = shown.elapsed().as_millis() as u64, "Kuantum açılışı");
+        let mut played = false;
+        if step == splash::LineStep::Play
+            && let Some(light) = light.get()
+        {
+            // çizginin altındaki ekranın görüntüsü: pencerede bir kare bile görünmez
+            ui.set_opening_hidden(true);
+            let under = ui.window().take_snapshot();
+            ui.set_opening_hidden(false);
+            let end = {
+                let weak = weak.clone();
+                move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_opening(false);
+                        HOME.with(|h| ui::sync_fx(&ui, &h.borrow()));
+                    }
+                }
+            };
+            played = under.is_ok_and(|u| fx::trigger::play_opening(&ui, light.clone(), u, end));
+        }
+        let weak = weak.clone();
+        if played {
+            // efekt penceresi üstte: arada değişen ekran efekte yeniden verilir, sonra çizgi kalkar. İkisi ayrı turda:
+            // görüntü almak çizicinin "değişti" işaretlerini siler, aynı turda kalkan çizgi ekranda kalırdı.
+            slint::Timer::single_shot(Duration::from_millis(500), move || {
+                let Some(ui) = weak.upgrade() else { return };
+                ui.set_opening_hidden(true);
+                fx::trigger::refresh_screen(&ui);
+                ui.set_opening_hidden(false);
+                let weak = ui.as_weak();
+                slint::Timer::single_shot(Duration::from_millis(60), move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_opening(false);
+                    }
+                });
+            });
+        } else {
+            fx::trigger::cancel_opening();
+            ui.set_opening_leaving(true);
+            slint::Timer::single_shot(Duration::from_millis(450), move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_opening(false);
+                    HOME.with(|h| ui::sync_fx(&ui, &h.borrow()));
+                }
+            });
+        }
+    });
     Ok(())
 }
 

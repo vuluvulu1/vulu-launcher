@@ -1,0 +1,22 @@
+/// Kuantum açılışının ilk anı: karanlıkta gergin bir ışık çizgisi. Ekran kartı hazır olunca `fx/kuantum.wgsl` buradan
+/// devralır; hazır olmazsa bu örtü söner ve ekran görünür.
+export component LightLine inherits Rectangle {
+    /// söner
+    in property <bool> leaving;
+    property <float> grow: 0;
+    init => { root.grow = 1; }
+    animate grow { duration: 520ms; easing: ease-out; }
+    background: #020204;
+    opacity: root.leaving ? 0 : 1;
+    animate opacity { duration: 420ms; easing: ease-in-out; }
+    // arkasındaki ekrana tıklanmasın
+    TouchArea { }
+    Rectangle {
+        x: 0; width: parent.width * root.grow; clip: true;
+        for l in [{ h: 90px, a: 0.025 }, { h: 46px, a: 0.035 }, { h: 22px, a: 0.07 }, { h: 10px, a: 0.16 }, { h: 4px, a: 0.35 }, { h: 1.5px, a: 0.8 }]: Rectangle {
+            x: 0; width: root.width; height: l.h; y: root.height * 0.42 - self.height / 2;
+            opacity: l.a;
+            background: @linear-gradient(90deg, #6f9fd8 0%, #b9e0ff 50%, #8f86d8 100%);
+        }
+    }
+}

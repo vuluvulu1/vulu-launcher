@@ -385,25 +385,16 @@ export component Thumb inherits Rectangle {
 /// İlerleme çizgisi: oranı biliniyorsa dolar, bilinmiyorsa (`pct` < 0) kayan parça.
 export component Bar inherits Rectangle {
     in property <int> pct: -1;
-    height: 4px; border-radius: 2px; clip: true; background: Theme.quantum ? transparent : Theme.rule;
+    height: 4px; border-radius: 2px; clip: true; background: Theme.rule;
     accessible-role: progress-indicator;
     accessible-value: root.pct >= 0 ? root.pct : "";
-    // Kuantum: çubuk kesikli dolar; süresi bilinmeyen işte dalga paketi geçer
-    property <int> steps: Theme.quantum ? floor(root.width / 6px) : 0;
-    property <float> packet: root.pct < 0 && Theme.quantum ? Math.mod(animation-tick() / 1600ms, 1) * 1.4 - 0.2 : 0;
-    for i in root.steps: Rectangle {
-        property <float> off: i / root.steps - root.packet;
-        x: i * 6px; width: 4px; border-radius: 1px;
-        background: root.pct >= 0 ? ((i + 1) * 100 <= root.pct * root.steps ? Theme.accent : Theme.rule)
-            : Theme.accent.with-alpha(0.16 + 0.84 * max(0, 1 - self.off * self.off * 50));
-    }
-    if root.pct >= 0 && !Theme.quantum: Rectangle {
-        x: 0; width: parent.width * min(root.pct, 100) / 100; background: Theme.accent;
+    if root.pct >= 0: Rectangle {
+        x: 0; width: parent.width * min(root.pct, 100) / 100; background: Theme.quantum ? @linear-gradient(90deg, #7fb4ff 0%, #d6ecff 100%) : Theme.accent;
         animate width { duration: 200ms; }
     }
-    if root.pct < 0 && !Theme.quantum: Rectangle {
+    if root.pct < 0: Rectangle {
         x: (parent.width + self.width) * Math.mod(animation-tick() / 1600ms, 1) - self.width;
-        width: parent.width * 0.35; background: Theme.accent;
+        width: parent.width * 0.35; background: Theme.quantum ? @linear-gradient(90deg, #7fb4ff 0%, #d6ecff 100%) : Theme.accent;
     }
 }
 

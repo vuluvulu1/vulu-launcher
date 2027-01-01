@@ -437,7 +437,7 @@ pub fn sync_backdrop(ui: &MainWindow, h: &Home) {
         }
         _ => crate::backdrop::Scene::Door,
     };
-    crate::backdrop::sync(ui, scene, art, instances, h.settings.pack_fx);
+    crate::backdrop::sync(ui, scene, art, instances);
 }
 
 /// Paket geçişi efektinin ekran kartı: pencere açık, vulu paketi var ve oyun açık değilken hazır tutulur.
@@ -448,7 +448,13 @@ pub fn sync_fx(ui: &MainWindow, h: &Home) {
         && h.play != PlayButton::InGame
         && h.instances.len() > 1
         && h.instances.iter().any(|i| i.shared_pack);
-    crate::fx::trigger::keep_ready(want);
+    // tema seçimi önündeyken geçiş efekti hazır beklesin
+    let theme_soon = ui.window().is_visible()
+        && h.settings.pack_fx
+        && !h.settings.quantum
+        && h.play != PlayButton::InGame
+        && (h.ask_theme || h.modal == Modal::Settings);
+    crate::fx::trigger::keep_ready(want, theme_soon);
 }
 
 /// Durumu pencereye yazar.
@@ -649,7 +655,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     if h.ask_theme && !ui.get_ask_theme() {
         let pic = |p: image::RgbImage| slint::Image::from_rgb8(slint::SharedPixelBuffer::clone_from_slice(p.as_raw(), p.width(), p.height()));
         ui.set_ask_plain(pic(crate::scenery::paint("vulu-giris-1", 560, 320)));
-        ui.set_ask_quantum(pic(crate::orbital::paint("paket-2", 560, 320)));
+        ui.set_ask_quantum(pic(crate::light::paint("paket-2", 560, 320)));
     } else if !h.ask_theme && ui.get_ask_theme() {
         ui.set_ask_plain(slint::Image::default());
         ui.set_ask_quantum(slint::Image::default());

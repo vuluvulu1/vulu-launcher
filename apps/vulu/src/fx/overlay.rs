@@ -1,4 +1,4 @@
-//! Efekt penceresi (tasarım §2, §3): koridor, launcher'ın iç alanının tam üstünde açılan geçici, kenarsız bir
+//! Efekt penceresi (tasarım §2, §3): efekt, launcher'ın iç alanının tam üstünde açılan geçici, kenarsız bir
 //! winit penceresinde, `gpu::Gpu` ile çizilir.
 //!
 //! - Pencere Slint'in winit olay döngüsünde `invoke_from_active_event_loop` ile açılır; olaylarını `Handler`
@@ -23,9 +23,8 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
 use super::gpu::{self, FxError, Gpu};
+use super::trigger::Effect;
 
-/// Koridorun süresi (sn); bu andan sonra pencere kapanır.
-const CORRIDOR_SECS: f32 = 3.9;
 /// Odak ne ana pencerede ne efekt penceresinde kalırsa bu kadar beklenip efekt bitirilir
 /// (odak iki pencere arasında geçerken arada bir an hiçbiri odaklı değildir).
 const FOCUS_GRACE: Duration = Duration::from_millis(50);
@@ -34,6 +33,7 @@ const FOCUS_GRACE: Duration = Duration::from_millis(50);
 pub struct Overlay {
     /// Bu oynatmanın kimliği: geç gelen olay döngüsü işleri ve zamanlayıcılar eski oynatmaya dokunmasın.
     session: u64,
+    effect: Effect,
     /// Ana (launcher) penceresi; odak ona döner. Testteki sahte kurulumda yok.
     main: Option<Arc<Window>>,
     main_id: Option<WindowId>,
@@ -71,7 +71,7 @@ pub fn overlay_rect(
 /// Efekti başlatır: `old` ana pencerenin şimdiki görüntüsü (fiziksel piksel). Pencere olay döngüsünün bir sonraki
 /// turunda açılır. Isınmış bir `Gpu` yoksa, zaten oynuyorsa ya da ana pencereye erişilemezse `Err` döner; o zaman
 /// `on_end` çağrılmaz (çağıran sade geçişe düşer). `Ok` dönerse `on_end` efekt bitince tam bir kez çağrılır.
-pub fn start(main: &slint::Window, old: SharedPixelBuffer<Rgba8Pixel>, on_end: Box<dyn FnOnce()>) -> Result<(), FxError> {
+pub fn start(main: &slint::Window, effect: Effect, old: SharedPixelBuffer<Rgba8Pixel>, on_end: Box<dyn FnOnce()>) -> Result<(), FxError> {
     if is_playing() {
         return Err(FxError::Surface("efekt zaten oynuyor".into()));
     }
@@ -79,13 +79,14 @@ pub fn start(main: &slint::Window, old: SharedPixelBuffer<Rgba8Pixel>, on_end: B
     if !HOOKED.with(Cell::get) {
         return Err(FxError::Surface("olay işleyicisi takılı değil".into()));
     }
-    if !gpu::installed() {
+    if !gpu::installed(effect.kit()) {
         return Err(FxError::Device("ekran kartı hazır değil".into()));
     }
     let main_window = main_winit_window(main).ok_or_else(|| FxError::Surface("ana pencereye erişilemedi".into()))?;
     let inner_pos = main_window.inner_position().map_err(|e| FxError::Surface(format!("ana pencere konumu: {e}")))?;
     let rect = overlay_rect(inner_pos, main_window.inner_size());
-    let g = gpu::warm()?;
+    let g = gpu::warm(effect.kit())?;
+    g.set_play(effect.mode(), main.scale_factor());
     g.set_frames(&old, None);
 
     let session = SESSION.with(|s| {
@@ -96,6 +97,7 @@ pub fn start(main: &slint::Window, old: SharedPixelBuffer<Rgba8Pixel>, on_end: B
     STATE.with(|s| {
         *s.borrow_mut() = Some(Overlay {
             session,
+            effect,
             main_id: Some(main_window.id()),
             main: Some(main_window),
             rect,
@@ -171,6 +173,7 @@ fn fake_start(on_end: Box<dyn FnOnce()>) {
     STATE.with(|s| {
         *s.borrow_mut() = Some(Overlay {
             session: 0,
+            effect: Effect::Corridor,
             main: None,
             main_id: None,
             rect: (PhysicalPosition::new(0, 0), PhysicalSize::new(1, 1)),
@@ -216,16 +219,16 @@ fn open(el: &ActiveEventLoop, session: u64) {
     let prepared = STATE.with(|s| {
         let s = s.borrow();
         let st = s.as_ref().filter(|st| st.session == session && st.window.is_none())?;
-        Some((st.rect, st.main.clone(), st.gpu.clone()))
+        Some((st.rect, st.main.clone(), st.gpu.clone(), st.effect.span().0))
     });
     // arada durduysa (ya da yeni bir oynatma başladıysa) bir şey yapma
-    let Some((rect, main, Some(g))) = prepared else {
+    let Some((rect, main, Some(g), from)) = prepared else {
         return;
     };
     match create(el, rect, main.as_deref(), &g) {
         Ok((window, surface)) => {
             let size = window.inner_size();
-            if let Err(e) = g.render(&surface, (size.width, size.height), 0.0) {
+            if let Err(e) = g.render(&surface, (size.width, size.height), from) {
                 drop(surface);
                 drop(window);
                 fail(e);
@@ -359,7 +362,7 @@ fn focus_changed(role: Role, focused: bool) {
             s.borrow().as_ref().is_some_and(|st| st.session == session && !st.main_focused && !st.overlay_focused)
         });
         if lost {
-            tracing::debug!("paket geçişi efekti: odak başka uygulamaya geçti");
+            tracing::info!("efekt bitti: odak başka uygulamaya geçti");
             stop();
         }
     });
@@ -373,8 +376,9 @@ fn redraw() {
         let (Some(w), Some(surface), Some(g), Some(started)) = (&st.window, &st.surface, &st.gpu, st.started) else {
             return None;
         };
-        let t = started.elapsed().as_secs_f32();
-        if t >= CORRIDOR_SECS {
+        let (from, to) = st.effect.span();
+        let t = from + started.elapsed().as_secs_f32();
+        if t >= to {
             return Some(Ok(false));
         }
         let size = w.inner_size();
@@ -422,6 +426,7 @@ impl CustomApplicationHandler for Handler {
             }
             Role::Main => {
                 if main_event_ends(event) {
+                    tracing::info!(?event, "efekt bitti: ana pencere değişti");
                     stop();
                     return EventResult::Propagate;
                 }

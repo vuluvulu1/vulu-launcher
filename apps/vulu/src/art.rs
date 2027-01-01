@@ -229,12 +229,12 @@ pub fn store_jpeg(img: &image::RgbImage, file: &Path) -> anyhow::Result<()> {
 
 /// Resmi olmayan paketin küçük görseli: aynı manzaranın küçüğü (bir kez çizilir).
 pub fn scenery_image(key: &str, w: u32, h: u32) -> slint::Image {
-    let quantum = crate::orbital::on();
-    let k = format!("{}:{w}x{h}:{key}", if quantum { "orb" } else { "scn" });
+    let quantum = crate::light::on();
+    let k = format!("{}:{w}x{h}:{key}", if quantum { "isik" } else { "scn" });
     if let Some(i) = ICONS.with(|m| m.borrow().get(&k).cloned().flatten()) {
         return i;
     }
-    let p = if quantum { crate::orbital::paint(key, w, h) } else { crate::scenery::paint(key, w, h) };
+    let p = if quantum { crate::light::paint(key, w, h) } else { crate::scenery::paint(key, w, h) };
     let img = slint::Image::from_rgb8(slint::SharedPixelBuffer::clone_from_slice(p.as_raw(), w, h));
     ICONS.with(|m| m.borrow_mut().insert(k, Some(img.clone())));
     img

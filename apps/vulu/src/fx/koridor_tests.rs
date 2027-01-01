@@ -1,7 +1,7 @@
 //! Koridor shader'ı, yazı maskesi ve kabartma ön geçişi testleri.
 
 use super::emboss::emboss;
-use super::{KORIDOR_WGSL, MASK_PNG};
+use super::{KORIDOR_WGSL, KUANTUM_WGSL, MASK_PNG};
 
 fn parse() -> naga::Module {
     naga::front::wgsl::parse_str(KORIDOR_WGSL).unwrap_or_else(|e| panic!("{}", e.emit_to_string(KORIDOR_WGSL)))
@@ -16,6 +16,18 @@ fn koridor_wgsl_validates() {
     let names: Vec<&str> = module.entry_points.iter().map(|e| e.name.as_str()).collect();
     assert!(names.contains(&"vs_main"), "{names:?}");
     assert!(names.contains(&"fs_main"), "{names:?}");
+}
+
+#[test]
+fn kuantum_wgsl_validates_and_shares_the_params_size() {
+    let module = naga::front::wgsl::parse_str(KUANTUM_WGSL).unwrap_or_else(|e| panic!("{}", e.emit_to_string(KUANTUM_WGSL)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(KUANTUM_WGSL)));
+    let params = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("Params")).expect("Params yok").1;
+    let naga::TypeInner::Struct { members, span } = &params.inner else { panic!("Params yapı değil") };
+    let at = |n: &str| members.iter().find(|m| m.name.as_deref() == Some(n)).map(|m| m.offset);
+    assert_eq!((at("t"), at("scale"), at("mode"), at("dpi"), *span), (Some(8), Some(12), Some(20), Some(24), 48));
 }
 
 #[test]

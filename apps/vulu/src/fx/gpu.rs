@@ -20,7 +20,16 @@ use std::time::Instant;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 use wgpu::util::DeviceExt as _;
 
-use super::{KORIDOR_WGSL, MASK_PNG};
+use super::{KORIDOR_WGSL, KUANTUM_WGSL, MASK_PNG, YAZI_PNG};
+
+/// Bir temanın efekt takımı: gölgelendiricisi ve yazı dokusu. Aynı anda yalnız biri ekran kartında durur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kit {
+    /// vulu: malikâne koridoru.
+    Koridor,
+    /// Kuantum: ışık heykeli ve açılış.
+    Kuantum,
+}
 
 /// Isınmada ölçülen kare zamanı (koridorun en pahalı anı: yazı ve meşaleler).
 const MEASURE_T: f32 = 2.0;
@@ -141,11 +150,11 @@ type Pending = Arc<(Mutex<Option<Result<Gpu, FxError>>>, Condvar)>;
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
 
 /// Tekili verir; yoksa oluşturur (arka planda kuruluyorsa onu bekler) ve en pahalı kareyi ölçer.
-pub fn warm() -> Result<Rc<Gpu>, FxError> {
+pub fn warm(kit: Kit) -> Result<Rc<Gpu>, FxError> {
     if !available() {
         return Err(FxError::Device("bu oturumda kullanılamaz".into()));
     }
-    if let Some(g) = SLOT.with(|s| s.borrow().clone()) {
+    if let Some(g) = SLOT.with(|s| s.borrow().clone()).filter(|g| g.kit == kit) {
         return Ok(g);
     }
     let pending = PENDING.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -155,25 +164,26 @@ pub fn warm() -> Result<Rc<Gpu>, FxError> {
             let mut guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
             loop {
                 if let Some(r) = guard.take() {
-                    break r;
+                    // tema arada değiştiyse gelen takım işe yaramaz
+                    break if r.as_ref().is_ok_and(|g| g.kit != kit) { Gpu::new(kit) } else { r };
                 }
                 guard = cv.wait(guard).unwrap_or_else(PoisonError::into_inner);
             }
         }
-        None => Gpu::new(),
+        None => Gpu::new(kit),
     };
     install(result)
 }
 
 /// Tekil kurulu mu (bekletmeden). `overlay::start` buna bakar; kurulu değilse engelleyici `warm()` yoluna girilmez.
-pub fn installed() -> bool {
-    available() && SLOT.with(|s| s.borrow().is_some())
+pub fn installed(kit: Kit) -> bool {
+    available() && SLOT.with(|s| s.borrow().as_ref().is_some_and(|g| g.kit == kit))
 }
 
 /// Bütün `Gpu`yu bir işçi iş parçacığında kurar, sonra arayüz iş parçacığındaki tekile koyar.
 /// Zaten hazırsa ya da kuruluyorsa bir şey yapmaz. Slint olay döngüsü gerektirir (testlerde çağrılmaz).
-pub fn warm_in_background() {
-    if !available() || SLOT.with(|s| s.borrow().is_some()) {
+pub fn warm_in_background(kit: Kit) {
+    if !available() || installed(kit) {
         return;
     }
     let p: Pending = {
@@ -188,7 +198,7 @@ pub fn warm_in_background() {
     let worker = p.clone();
     let spawned = std::thread::Builder::new().name("fx-gpu-isinma".into()).spawn(move || {
         // wgpu içinde panik olursa `warm()` sonsuza dek beklemesin
-        let r = std::panic::catch_unwind(Gpu::new).unwrap_or_else(|_| Err(FxError::Device("ısınmada panik".into())));
+        let r = std::panic::catch_unwind(move || Gpu::new(kit)).unwrap_or_else(|_| Err(FxError::Device("ısınmada panik".into())));
         *worker.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(r);
         worker.1.notify_all();
         let _ = slint::invoke_from_event_loop(move || {
@@ -262,6 +272,29 @@ fn scale_for(gpu_ms: Option<f32>, size: (u32, u32)) -> f32 {
     pick_scale(gpu_ms.map(|ms| ms * (size.0 as f32 * size.1 as f32) / measured))
 }
 
+/// Takımın iki dokusu (ikisi de `w`×`h`): koridorda yazı maskesi ve kabartması, Kuantum'da el yazısı (ikincisi boş).
+struct Art {
+    mask: Vec<u8>,
+    emboss: Vec<u8>,
+    w: u32,
+    h: u32,
+}
+
+fn art(kit: Kit) -> Result<Art, FxError> {
+    match kit {
+        Kit::Koridor => {
+            let (mask, w, h) = decode_mask()?;
+            let emboss = super::emboss::emboss(&mask, w, h);
+            Ok(Art { mask, emboss, w, h })
+        }
+        Kit::Kuantum => {
+            let img = image::load_from_memory(YAZI_PNG).map_err(|e| FxError::Device(format!("yazı: {e}")))?.to_rgba8();
+            let (w, h) = img.dimensions();
+            Ok(Art { mask: img.into_raw(), emboss: Vec::new(), w, h })
+        }
+    }
+}
+
 fn decode_mask() -> Result<(Vec<u8>, u32, u32), FxError> {
     let img = image::load_from_memory(MASK_PNG).map_err(|e| FxError::Device(format!("maske: {e}")))?;
     let l = img.to_luma8();
@@ -269,14 +302,16 @@ fn decode_mask() -> Result<(Vec<u8>, u32, u32), FxError> {
     Ok((l.into_raw(), w, h))
 }
 
-/// Shader'ın tek biçimli arabelleği (48 bayt): res@0, t@8, scale@12, mask_aspect@16, _pad@32.
-fn params_bytes(res: (u32, u32), t: f32, scale: f32, mask_aspect: f32) -> [u8; 48] {
+/// Shader'ın tek biçimli arabelleği (48 bayt): res@0, t@8, scale@12, mask_aspect@16, mode@20, dpi@24.
+fn params_bytes(res: (u32, u32), t: f32, scale: f32, mask_aspect: f32, (mode, dpi): (u32, f32)) -> [u8; 48] {
     let mut f = [0f32; 12];
     f[0] = res.0 as f32;
     f[1] = res.1 as f32;
     f[2] = t;
     f[3] = scale;
     f[4] = mask_aspect;
+    f[5] = mode as f32;
+    f[6] = dpi;
     let mut out = [0u8; 48];
     for (i, v) in f.iter().enumerate() {
         out[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
@@ -292,6 +327,9 @@ struct Inter {
 }
 
 pub struct Gpu {
+    kit: Kit,
+    /// Takımın hangi efekti çizilecek ve pencerenin ölçeği.
+    play: Cell<(u32, f32)>,
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
@@ -330,14 +368,13 @@ pub struct Gpu {
 
 impl Gpu {
     /// Maskeyi çözer, kabartmayı üretir, cihazı kurar ve ölçer. İşlemci kopyaları yüklemeden sonra bırakılır.
-    fn new() -> Result<Gpu, FxError> {
+    fn new(kit: Kit) -> Result<Gpu, FxError> {
         let started = Instant::now();
-        let (mask, w, h) = decode_mask()?;
-        let emb = super::emboss::emboss(&mask, w, h);
+        let art = art(kit)?;
         let cpu_ms = started.elapsed().as_secs_f32() * 1000.0;
-        let g = Gpu::build(&mask, &emb, w, h)?;
+        let g = Gpu::build(kit, &art)?;
         tracing::info!(
-            "paket geçişi efekti: ekran kartı hazır ({:?}), {:.0} ms (işlemci {:.0} ms), çizim {:?} ms → ölçek {}",
+            "{kit:?} efektleri: ekran kartı hazır ({:?}), {:.0} ms (işlemci {:.0} ms), çizim {:?} ms → ölçek {}",
             g.adapter.get_info().backend,
             started.elapsed().as_secs_f32() * 1000.0,
             cpu_ms,
@@ -347,7 +384,8 @@ impl Gpu {
         Ok(g)
     }
 
-    fn build(mask: &[u8], emb: &[u8], w: u32, h: u32) -> Result<Gpu, FxError> {
+    fn build(kit: Kit, art: &Art) -> Result<Gpu, FxError> {
+        let (w, h) = (art.w, art.h);
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = if cfg!(windows) {
             wgpu::Backends::DX12
@@ -388,13 +426,21 @@ impl Gpu {
             // varsayılan işleyici panikler; burada efekt biter, uygulama sürer
             device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
                 tracing::error!("paket geçişi efekti: wgpu hatası: {e}");
+                #[cfg(test)]
+                eprintln!("wgpu hatası: {e}");
                 lost.store(true, Ordering::Relaxed);
             }));
         }
 
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("koridor"),
-            source: wgpu::ShaderSource::Wgsl(KORIDOR_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(
+                match kit {
+                    Kit::Koridor => KORIDOR_WGSL,
+                    Kit::Kuantum => KUANTUM_WGSL,
+                }
+                .into(),
+            ),
         });
         let blit_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("büyütme"),
@@ -485,11 +531,18 @@ impl Gpu {
                 )
                 .create_view(&Default::default())
         };
-        let mask_view = upload("maske", wgpu::TextureFormat::R8Unorm, (w, h), mask);
-        let emboss_view = upload("kabartma", wgpu::TextureFormat::Rgba8Unorm, (w, h), emb);
         let blank = upload("boş", FRAME_FORMAT, (1, 1), &[0, 0, 0, 255]);
+        let (mask_view, emboss_view) = match kit {
+            Kit::Koridor => (
+                upload("maske", wgpu::TextureFormat::R8Unorm, (w, h), &art.mask),
+                upload("kabartma", wgpu::TextureFormat::Rgba8Unorm, (w, h), &art.emboss),
+            ),
+            Kit::Kuantum => (upload("yazı", wgpu::TextureFormat::Rgba8Unorm, (w, h), &art.mask), blank.clone()),
+        };
 
         let mut g = Gpu {
+            kit,
+            play: Cell::new((1, 1.0)),
             instance,
             adapter,
             device,
@@ -524,6 +577,11 @@ impl Gpu {
         g.scale.set(scale_for(g.gpu_ms, MEASURE_SIZE));
         g.check_lost()?;
         Ok(g)
+    }
+
+    /// Çizilecek efekt (gölgelendiricideki `mode`) ve pencerenin ölçeği.
+    pub fn set_play(&self, mode: u32, dpi: f32) {
+        self.play.set((mode, dpi));
     }
 
     /// Pencere yüzeyi bu örnekle oluşturulur (`instance().create_surface(...)`).
@@ -751,7 +809,7 @@ impl Gpu {
         let max = self.device.limits().max_texture_dimension_2d;
         let s = |v: u32| ((v as f32 * scale).round() as u32).clamp(1, max);
         let small = (s(size.0), s(size.1));
-        self.queue.write_buffer(&self.params, 0, &params_bytes(small, t, scale, self.mask_aspect));
+        self.queue.write_buffer(&self.params, 0, &params_bytes(small, t, scale, self.mask_aspect, self.play.get()));
         let bind = self.bind_group();
         let (inter_view, inter_bind) = self.inter(small);
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("koridor") });
@@ -805,7 +863,7 @@ impl Gpu {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        self.queue.write_buffer(&self.params, 0, &params_bytes((w, h), MEASURE_T, 1.0, self.mask_aspect));
+        self.queue.write_buffer(&self.params, 0, &params_bytes((w, h), MEASURE_T, 1.0, self.mask_aspect, self.play.get()));
         let pipeline = self.pipeline();
         let bind = self.bind_group();
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ölçüm") });
@@ -921,13 +979,16 @@ mod tests {
 
     /// Maske + kabartma işlemcide bir kez (hata ayıklama derlemesinde kabartma birkaç saniye sürer).
     fn test_gpu() -> Option<Gpu> {
-        static DATA: OnceLock<(Vec<u8>, Vec<u8>, u32, u32)> = OnceLock::new();
-        let (m, e, w, h) = DATA.get_or_init(|| {
-            let (m, w, h) = decode_mask().expect("maske");
-            let e = super::super::emboss::emboss(&m, w, h);
-            (m, e, w, h)
-        });
-        match Gpu::build(m, e, *w, *h) {
+        static DATA: OnceLock<Art> = OnceLock::new();
+        built(Gpu::build(Kit::Koridor, DATA.get_or_init(|| art(Kit::Koridor).expect("maske"))))
+    }
+
+    fn kuantum_gpu() -> Option<Gpu> {
+        built(Gpu::build(Kit::Kuantum, &art(Kit::Kuantum).expect("yazı")))
+    }
+
+    fn built(g: Result<Gpu, FxError>) -> Option<Gpu> {
+        match g {
             Ok(g) => Some(g),
             Err(FxError::NoAdapter) => {
                 eprintln!("ekran kartı adaptörü yok; test atlandı");
@@ -1000,6 +1061,23 @@ mod tests {
     }
 
     #[test]
+    fn kuantum_effects_start_dark_or_old_and_end_on_the_new_image() {
+        let Some(g) = kuantum_gpu() else { return };
+        eprintln!("Kuantum: {:?}, çizim {:?} ms (1080p)", g.adapter.get_info().name, g.measured_ms());
+        g.set_frames(&solid(64, 40, [255, 0, 0]), Some(&solid(64, 40, [0, 0, 255])));
+        let blue = |px: &[u8]| share(px, |p| p[2] > 200 && p[0] < 60);
+        g.set_play(1, 1.0);
+        assert!(share(&draw_offscreen(&g, 64, 40, 0.0), |p| p[0] > 200 && p[2] < 60) >= 0.95, "heykel eski ekranla başlar");
+        assert!(blue(&draw_offscreen(&g, 64, 40, 4.3)) >= 0.95, "heykel yeni ekranla biter");
+        g.set_play(2, 0.0625);
+        assert!(share(&draw_offscreen(&g, 64, 40, 0.0), |p| p[0] < 30 && p[2] < 30) >= 0.9, "açılış karanlıktan başlar");
+        assert!(blue(&draw_offscreen(&g, 64, 40, 3.0)) >= 0.95, "açılış ekranla biter");
+        g.set_play(3, 1.0);
+        assert!(share(&draw_offscreen(&g, 64, 40, 0.0), |p| p[0] > 200 && p[2] < 60) >= 0.9, "geçiş eski temayla başlar");
+        assert!(blue(&draw_offscreen(&g, 64, 40, 2.5)) >= 0.95, "geçiş yeni temayla biter");
+    }
+
+    #[test]
     fn offscreen_last_frame_is_new_image() {
         last_frame_is_new(None);
     }
@@ -1050,7 +1128,7 @@ mod tests {
         let r = g.encode(&tex.create_view(&Default::default()), fmt, (8, 8), 1.0);
         assert!(matches!(r, Err(FxError::Lost)), "{:?}", r.err());
         assert!(!available());
-        assert!(warm().is_err(), "başarısızlıktan sonra bir daha denenmez");
+        assert!(warm(Kit::Koridor).is_err(), "başarısızlıktan sonra bir daha denenmez");
     }
 
     #[test]
@@ -1116,7 +1194,7 @@ mod tests {
     fn warm_reuses_and_releases() {
         assert!(available());
         let started = Instant::now();
-        let a = match warm() {
+        let a = match warm(Kit::Koridor) {
             Ok(g) => g,
             Err(FxError::NoAdapter) => {
                 eprintln!("ekran kartı adaptörü yok; test atlandı");
@@ -1124,7 +1202,7 @@ mod tests {
             }
             Err(e) => panic!("{e:?}"),
         };
-        let b = warm().expect("ikinci ısınma");
+        let b = warm(Kit::Koridor).expect("ikinci ısınma");
         assert!(Rc::ptr_eq(&a, &b), "tekil yeniden kullanılır");
         assert!([1.0, 0.75, 0.5].contains(&a.scale()));
         eprintln!(

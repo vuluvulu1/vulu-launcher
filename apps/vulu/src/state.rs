@@ -1679,7 +1679,7 @@ impl Home {
     /// Tema seçildi (ilk açılıştaki soru ya da ayarlar).
     pub fn on_theme(&mut self, quantum: bool) -> Option<Cmd> {
         self.ask_theme = false;
-        crate::orbital::set(quantum);
+        crate::light::set(quantum);
         self.on_settings(|f| {
             f.quantum = quantum;
             f.theme_chosen = true;

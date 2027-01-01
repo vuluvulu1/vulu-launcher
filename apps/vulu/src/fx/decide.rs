@@ -2,8 +2,8 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FxKind {
-    /// 3,9 sn'lik "vulu exclusive" koridor efekti.
-    Corridor,
+    /// Temanın "vulu exclusive" efekti.
+    Exclusive,
     /// 0,3 sn'lik sade geçiş.
     Plain,
     /// Hiç efekt yok.
@@ -31,7 +31,7 @@ pub struct FxInput<'a> {
     pub playing: bool,
 }
 
-/// Kural sırası: önce `None` koşulları, sonra `Plain`, en son `Corridor`.
+/// Kural sırası: önce `None` koşulları, sonra `Plain`, en son `Exclusive`.
 pub fn decide(i: &FxInput) -> FxKind {
     let Some(next) = i.next else { return FxKind::None };
     if i.prev == Some(next) || !i.user_initiated || !i.window_visible {
@@ -40,7 +40,7 @@ pub fn decide(i: &FxInput) -> FxKind {
     if !i.next_shared || !i.setting_on || !i.os_animations || !i.gpu_available || i.playing {
         return FxKind::Plain;
     }
-    FxKind::Corridor
+    FxKind::Exclusive
 }
 
 #[cfg(test)]
@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn shared_new_pack_plays_corridor() {
-        assert_eq!(decide(&base()), FxKind::Corridor);
+        assert_eq!(decide(&base()), FxKind::Exclusive);
     }
 
     #[test]

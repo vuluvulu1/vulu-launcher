@@ -35,14 +35,6 @@ export component PackIcon inherits Rectangle {
     if !root.item.has-icon: Text { text: root.item.initial; font-size: root.height * 0.44; font-weight: 700; color: #ffffff; accessible-role: none; }
 }
 
-/// Kuantum temasının işareti: durum yazımındaki ⟩.
-component Ket inherits Path {
-    viewbox-width: 6; viewbox-height: 28;
-    stroke: Theme.accent; stroke-width: 1.5px; stroke-line-cap: round; fill: transparent;
-    commands: "M1 1L5 14L1 27";
-    accessible-role: none;
-}
-
 /// Sol sütundaki paket satırı. Fareyi listenin üstündeki tek alan izler (sürükleyerek sıralama).
 component PackCard inherits Rectangle {
     in property <InstanceRow> item;
@@ -51,16 +43,15 @@ component PackCard inherits Rectangle {
     callback clicked();
     height: 52px;
     border-radius: Theme.radius;
-    background: root.current ? #ffffff1f : root.hover ? #ffffff0f : transparent;
+    background: root.current && Theme.quantum ? @linear-gradient(100deg, #ffffff33 0%, #96cdff18 60%, #bea0ff26 100%) : root.current ? #ffffff1f : root.hover ? #ffffff0f : transparent;
+    border-width: root.current && Theme.quantum ? 1px : 0px; border-color: #ffffff2b;
     animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.item.name;
     accessible-item-selected: root.current;
     accessible-action-default => { root.clicked(); }
-    // seçili satır: solda ince turuncu çizgi
-    if root.current: Rectangle { x: 0; y: 14px; width: 2px; height: parent.height - 28px; border-radius: 1px; background: Theme.accent; }
-    // Kuantum: seçili paket bir durumdur, |paket⟩
-    if root.current && Theme.quantum: Ket { x: parent.width - 11px; y: 12px; width: 6px; height: parent.height - 24px; }
+    // seçili satır: solda ince turuncu çizgi (Kuantum'da cam zemin)
+    if root.current && !Theme.quantum: Rectangle { x: 0; y: 14px; width: 2px; height: parent.height - 28px; border-radius: 1px; background: Theme.accent; }
     HorizontalLayout {
         padding-left: 9px; padding-right: 10px; spacing: 10px;
         PackIcon { item: root.item; y: (parent.height - self.height) / 2; }
@@ -82,14 +73,15 @@ export component PlayButton inherits Rectangle {
     property <bool> active: root.kind == 0 || root.kind == 3;
     property <bool> hot: root.active && touch.has-hover;
     width: 230px; height: 54px;
-    border-radius: Theme.radius-lg;
+    border-radius: Theme.radius-play;
     clip: true;
-    background: root.kind == 0 ? (touch.pressed ? Theme.accent-lo : root.hot ? Theme.accent-hi : Theme.accent)
+    background: root.kind == 0 && Theme.quantum ? (touch.pressed ? @linear-gradient(105deg, #dcebf8 0%, #a9d8ff 60%, #a49ce8 100%) : @linear-gradient(105deg, #ffffff 0%, #e3f2ff 32%, #a9d8ff 66%, #b9b2ff 100%))
+        : root.kind == 0 ? (touch.pressed ? Theme.accent-lo : root.hot ? Theme.accent-hi : Theme.accent)
         : root.kind == 3 ? (root.hot ? #2a2a2ce6 : Theme.glass-hi.with-alpha(0.9))
         : Theme.glass-hi.with-alpha(0.9);
     border-width: root.kind == 3 ? 1px : 0px; border-color: Theme.danger.with-alpha(0.7);
     animate background { duration: Theme.quick; }
-    if Theme.quantum && root.kind == 0: Rectangle { background: @linear-gradient(180deg, #ffffff4d 0%, #ffffff00 55%); }
+    if Theme.quantum && root.hot && root.kind == 0: Rectangle { background: #ffffff4d; }
     accessible-role: button;
     accessible-label: @tr("Oyna");
     // düğmenin o anki hali (Tekrar dene, Oyunda, Hazırlanıyor)
@@ -155,7 +147,8 @@ component GlassButton inherits Rectangle {
     in property <bool> compact;
     callback clicked();
     height: 54px; width: root.compact ? 54px : gl.preferred-width + 58px;
-    border-radius: Theme.radius-lg;
+    border-radius: Theme.radius-play;
+    border-width: Theme.quantum ? 1px : 0px; border-color: Theme.pane-edge;
     background: gt.pressed ? #ffffff38 : gt.has-hover ? #ffffff2b : #ffffff1a;
     animate background { duration: Theme.quick; }
     accessible-role: button; accessible-label: root.text;
@@ -261,9 +254,7 @@ export component HomeScreen inherits Rectangle {
     side := Rectangle {
         x: 0; y: 0; width: root.side-w; height: root.height;
         Rectangle { x: parent.width - 1px; width: 1px; background: #ffffff14; }
-        if Theme.quantum: Rectangle { x: 18px; y: 18px; width: 1.5px; height: 20px; background: Theme.accent; }
-        if Theme.quantum: Ket { x: 26px + mark.width + 5px; y: 17px; width: 6px; height: 22px; }
-        mark := Wordmark { x: Theme.quantum ? 26px : 16px; y: 11px; width: 64px; ink: Theme.ink-bright; }
+        Wordmark { x: 16px; y: 11px; width: 64px; ink: Theme.quantum ? @linear-gradient(100deg, #ffffff 0%, #d6ecff 55%, #cfc4ff 100%) : Theme.ink-bright; }
         Heading { x: 18px; y: 50px; height: 14px; text: @tr("PAKETLER"); }
         packs := Flickable {
             x: 10px; y: 72px; width: parent.width - 20px; height: parent.height - self.y - 58px - root.install-h - root.job-h;

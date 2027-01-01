@@ -2,45 +2,50 @@
 // vulu teması: sade koyu gri zemin, açık gri yazı, tek turuncu vurgu. Süs yok: degrade, parlama, çift çerçeve kullanılmaz.
 // Görünüm değişiklikleri buradan. (Adlar Kütüphane'den kaldı: paper = zemin, card = kart, ink = yazı, rule = çizgi.)
 export global Theme {
-    /// Kuantum teması: mavi-siyah zemin, Çerenkov mavisi vurgu. Rust ayardan yazar.
+    /// Kuantum teması: siyaha yakın zemin, ışık beyazı ve açık mavi vurgu, cam kutular. Rust ayardan yazar.
     in-out property <bool> quantum: false;
-    out property <color> paper: root.quantum ? #080d18 : #141414;
-    out property <color> paper-deep: root.quantum ? #060a13 : #0f0f0f;
+    out property <color> paper: root.quantum ? #07080f : #141414;
+    out property <color> paper-deep: root.quantum ? #05060b : #0f0f0f;
     /// sol sütun ve alt şerit
-    out property <color> side: root.quantum ? #070b15 : #101010;
+    out property <color> side: root.quantum ? #06080e : #101010;
     /// katman kartı
-    out property <color> raised: root.quantum ? #0c1423 : #181818;
-    out property <color> card: root.quantum ? #121d30 : #1e1e1e;
+    out property <color> raised: root.quantum ? #0d1019 : #181818;
+    out property <color> card: root.quantum ? #161a26 : #1e1e1e;
     /// alanların içi
-    out property <color> well: root.quantum ? #070c17 : #121212;
-    out property <color> ink: root.quantum ? #dfe8f2 : #e6e6e6;
-    out property <color> ink-bright: root.quantum ? #f3f8fd : #f4f4f4;
-    out property <color> ink-soft: root.quantum ? #b0c0d2 : #bdbdbd;
-    out property <color> muted: root.quantum ? #7c8ea4 : #8a8a8a;
-    out property <color> faint: root.quantum ? #47586e : #565656;
+    out property <color> well: root.quantum ? #080a11 : #121212;
+    out property <color> ink: root.quantum ? #e9eef6 : #e6e6e6;
+    out property <color> ink-bright: root.quantum ? #ffffff : #f4f4f4;
+    out property <color> ink-soft: root.quantum ? #c9d3e2 : #bdbdbd;
+    out property <color> muted: root.quantum ? #8d98ab : #8a8a8a;
+    out property <color> faint: root.quantum ? #4d566a : #565656;
     /// resmin (buzlu cam) üstündeki ikincil yazı
-    out property <color> dim: root.quantum ? #9fb1c5 : #ababae;
-    out property <color> accent: root.quantum ? #5ccdff : #e8973a;
-    out property <color> accent-hi: root.quantum ? #86dbff : #f0a54d;
-    out property <color> accent-lo: root.quantum ? #38b2ea : #d4852b;
+    out property <color> dim: root.quantum ? #a3afc2 : #ababae;
+    out property <color> accent: root.quantum ? #a9d8ff : #e8973a;
+    out property <color> accent-hi: root.quantum ? #d6ecff : #f0a54d;
+    out property <color> accent-lo: root.quantum ? #8cc4f5 : #d4852b;
     /// vurgu rengindeki yazı ve simgeler (koyu zemin üstünde)
-    out property <color> accent-edge: root.quantum ? #86dbff : #f0a54d;
-    out property <color> accent-soft: root.quantum ? #5ccdff1f : #e8973a1f;
+    out property <color> accent-edge: root.quantum ? #c6e6ff : #f0a54d;
+    out property <color> accent-soft: root.quantum ? #a9d8ff24 : #e8973a1f;
     /// dolu vurgu düğmesinin üstündeki yazı
-    out property <color> accent-ink: root.quantum ? #04131d : #1a1007;
-    out property <color> rule: root.quantum ? #21314a : #2c2c2c;
-    out property <color> line: root.quantum ? #182539 : #242424;
+    out property <color> accent-ink: root.quantum ? #0a0d16 : #1a1007;
+    out property <color> rule: root.quantum ? #262c3d : #2c2c2c;
+    out property <color> line: root.quantum ? #1b2030 : #242424;
     out property <color> danger: #d0614a;
     out property <color> danger-soft: #e07a63;
     out property <color> ok: #7fb069;
     /// resmin üstündeki koyu cam (kutular, giriş kartı) ve hazırlanan Oyna düğmesi
-    out property <color> glass: root.quantum ? #08101e : #101012;
-    out property <color> glass-hi: root.quantum ? #122034 : #1c1c1e;
+    out property <color> glass: root.quantum ? #0a0c16 : #101012;
+    out property <color> glass-hi: root.quantum ? #1d2232 : #1c1c1e;
+    /// resmin üstündeki kutuların zemini ve kenarı (Kuantum: ışığı geçiren cam)
+    out property <brush> pane: root.quantum ? @linear-gradient(160deg, #343b52a8 0%, #10131fa0 45%, #1a2136a8 100%) : root.glass.with-alpha(0.82);
+    out property <color> pane-edge: root.quantum ? #ffffff2b : transparent;
+    /// büyük düğmelerin köşesi
+    out property <length> radius-play: root.quantum ? 27px : 10px;
     out property <color> scrim: #000000b3;
     // konsol (Windows: Consolas)
     in-out property <string> mono: "Noto Sans Mono";
-    out property <length> radius: root.quantum ? 8px : 6px;
-    out property <length> radius-lg: root.quantum ? 14px : 10px;
+    out property <length> radius: root.quantum ? 11px : 6px;
+    out property <length> radius-lg: root.quantum ? 16px : 10px;
     out property <duration> quick: 120ms;
     out property <duration> slow: 240ms;
 }

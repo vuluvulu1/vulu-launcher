@@ -39,13 +39,13 @@ thread_local! {
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Sahne ya da pencere boyutu değiştiyse resmi arka planda hazırlatır; hazır olunca eskisinin üstünde belirir.
-pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf, effects: bool) {
+pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf) {
     let px = ui.window().size();
     // pencere daha gösterilmediyse ya da simge durumundaysa: görünce yeniden istenir
     if px.width < 200 || px.height < 200 {
         return;
     }
-    let key = Key { scene, quantum: crate::orbital::on(), size: (px.width, px.height) };
+    let key = Key { scene, quantum: crate::light::on(), size: (px.width, px.height) };
     let same_scene = LAST.with(|l| {
         let mut l = l.borrow_mut();
         if l.as_ref() == Some(&key) {
@@ -58,11 +58,6 @@ pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf,
     let Some(same_scene) = same_scene else { return };
     let seq = SEQ.fetch_add(1, Ordering::AcqRel) + 1;
     let (weak, scale) = (ui.as_weak(), ui.window().scale_factor());
-    // Kuantum: eski resim yenisine nokta nokta çöker (piksel tamponu paylaşılır, kopyalanmaz)
-    let old = (!same_scene && key.quantum && effects && crate::fx::sys::os_animations_enabled())
-        .then(|| ui.get_backdrop().to_rgb8())
-        .flatten()
-        .filter(|b| (b.width(), b.height()) == key.size);
     let run = move || {
         // boyut sürüklenirken her ara boyut için çalışmasın
         if same_scene {
@@ -80,24 +75,6 @@ pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf,
             return;
         }
         let (w, h) = out.dimensions();
-        if let Some(old) = old {
-            use crate::orbital::Collapse;
-            let c = Collapse::new(w, h, scale);
-            for n in 1..=Collapse::FRAMES {
-                if SEQ.load(Ordering::Acquire) != seq {
-                    return;
-                }
-                let t = std::time::Instant::now();
-                let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(&c.frame(old.as_bytes(), out.as_raw(), w, n), w, h);
-                let _ = weak.upgrade_in_event_loop(move |ui| {
-                    if SEQ.load(Ordering::Acquire) == seq {
-                        ui.set_backdrop(slint::Image::from_rgb8(buf));
-                    }
-                });
-                std::thread::sleep(Duration::from_millis(Collapse::EVERY_MS).saturating_sub(t.elapsed()));
-            }
-            return;
-        }
         let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(out.as_raw(), w, h);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if SEQ.load(Ordering::Acquire) != seq {
@@ -161,9 +138,9 @@ fn source(scene: &Scene, art: &Path, instances: &Path, quantum: bool) -> Option<
             folder.as_str()
         }
     };
-    // olasılık bulutu çabuk çizilir: diskte yer tutmaz
+    // ışık çabuk çizilir: diskte yer tutmaz
     if quantum {
-        return Some(crate::orbital::paint(key, 1600, 900));
+        return Some(crate::light::paint(key, 1600, 900));
     }
     let file = crate::art::scenery_file(art, key);
     if let Some(img) = open(&file) {
@@ -181,18 +158,29 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Kaynağı `w`×`h`'yi dolduracak biçimde ortadan kırpar, küçültür ve karartmaları işler.
-fn compose(src: &RgbImage, (w, h): (u32, u32), scale: f32, door: bool, quantum: bool) -> RgbImage {
+/// Kaynağın `w`×`h` oranındaki orta parçası.
+fn cover(src: &RgbImage, (w, h): (u32, u32)) -> RgbImage {
     let (sw, sh) = src.dimensions();
     let k = (sw as f32 / w as f32).min(sh as f32 / h as f32);
     let (cw, ch) = (((w as f32 * k) as u32).clamp(1, sw), ((h as f32 * k) as u32).clamp(1, sh));
-    let crop = imageops::crop_imm(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch).to_image();
+    imageops::crop_imm(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch).to_image()
+}
+
+/// Kuantum açılışındaki ışık: seçili paketin arka planındaki demet, pencerenin oranında, karartmasız.
+pub fn opening_light(key: &str, size: (u32, u32)) -> SharedPixelBuffer<slint::Rgba8Pixel> {
+    let img = image::DynamicImage::ImageRgb8(cover(&crate::light::paint(key, 1600, 900), size)).to_rgba8();
+    SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height())
+}
+
+/// Kaynağı `w`×`h`'yi dolduracak biçimde ortadan kırpar, küçültür ve karartmaları işler.
+fn compose(src: &RgbImage, (w, h): (u32, u32), scale: f32, door: bool, quantum: bool) -> RgbImage {
+    let crop = cover(src, (w, h));
     // buzlu cam: çok küçültülüp geri büyütülen kopya (sol sütun ve alt şerit)
     let tiny = imageops::resize(&crop, (w / 28).max(2), (h / 28).max(2), FilterType::Triangle);
     let frost = imageops::resize(&tiny, w, h, FilterType::Triangle);
     let mut out = imageops::resize(&crop, w, h, FilterType::Triangle);
     let (side, bar) = (SIDE * scale, h as f32 - BAR * scale);
-    let ink: [f32; 3] = if quantum { [6.0, 10.0, 19.0] } else { [11.0, 11.0, 13.0] };
+    let ink: [f32; 3] = if quantum { [6.0, 8.0, 14.0] } else { [11.0, 11.0, 13.0] };
     for (y, row) in out.enumerate_rows_mut() {
         let ny = y as f32 / h as f32;
         let (bottom, top) = (0.74 * smooth(0.42, 0.95, ny), 0.42 * (1.0 - smooth(0.0, 0.15, ny)));
@@ -209,13 +197,6 @@ fn compose(src: &RgbImage, (w, h): (u32, u32), scale: f32, door: bool, quantum: 
             };
             for i in 0..3 {
                 p.0[i] = (f32::from(from.0[i]) * (1.0 - dark) + ink[i] * dark) as u8;
-            }
-            // sol sütun ve alt şerit: çok hafif girişim deseni
-            if quantum && !door && (fx < side || y as f32 >= bar) {
-                let k = crate::orbital::fringe(fx, y as f32, scale);
-                for (v, c) in p.0.iter_mut().zip(crate::orbital::PLUS) {
-                    *v = (f32::from(*v) * (1.0 - k) + c * k) as u8;
-                }
             }
         }
     }

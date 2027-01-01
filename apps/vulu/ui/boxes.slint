@@ -92,7 +92,8 @@ component HomeBox inherits Rectangle {
     property <bool> copied;
     property <string> copy: root.v.copy;
     changed copy => { root.copied = false; }
-    border-radius: Theme.radius-lg; background: Theme.glass.with-alpha(0.82); clip: true;
+    border-radius: Theme.radius-lg; background: Theme.pane; clip: true;
+    border-width: Theme.quantum ? 1px : 0px; border-color: Theme.pane-edge;
     accessible-role: groupbox; accessible-label: Names.name(root.kind);
 
     HorizontalLayout {
@@ -259,7 +260,7 @@ export component HomeBoxes inherits Rectangle {
         }
     }
     if root.v.edit && !root.v.pick && !root.v.any: Rectangle {
-        y: 0; height: 60px; border-radius: Theme.radius-lg; background: Theme.glass.with-alpha(0.82);
+        y: 0; height: 60px; border-radius: Theme.radius-lg; background: Theme.pane;
         Note { height: 60px; text: @tr("Kutu yok. Aşağıdan seçebilirsin."); }
     }
 

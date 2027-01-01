@@ -27,6 +27,8 @@ import { ThemeAsk } from "theme_ask.slint";
 import { UninstallWindow } from "uninstall.slint";
 export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow, PackGameView, InfoRow, BoxesView, BoxPlace, ModRow, PairRow }
 
+import { LightLine } from "light_line.slint";
+
 export component MainWindow inherits Window {
     title: "vulu";
     icon: @image-url("../../../crates/vulu-update/assets/vulu.png");
@@ -64,6 +66,10 @@ export component MainWindow inherits Window {
     in-out property <int> modal;
     /// pencere gösterilince true: içerik aşağıdan kayarak belirir
     in property <bool> entered: true;
+    /// Kuantum açılışının çizgisi ekranı örter; `hidden`: ekranın görüntüsü alınırken, `leaving`: sönerken
+    in property <bool> opening;
+    in property <bool> opening-hidden;
+    in property <bool> opening-leaving;
     /// kurulum bitti: parçacık patlaması (Rust bir süre sonra sıfırlar)
     in property <bool> celebrate;
     // paket ekle
@@ -726,6 +732,10 @@ export component MainWindow inherits Window {
             busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
             choose(u) => { root.update-choice(u); }
         }
+    }
+
+    if root.opening: LightLine {
+        visible: !root.opening-hidden; leaving: root.opening-leaving;
     }
 
     if root.ask-theme: ThemeAsk {

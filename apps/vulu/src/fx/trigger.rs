@@ -1,25 +1,64 @@
-//! Seçimi efekte bağlayan ince katman: karar girdisini kurar, koridoru ya da sade geçişi başlatır,
+//! Seçimi efekte bağlayan ince katman: karar girdisini kurar, temanın efektini ya da sade geçişi başlatır,
 //! fare bir vulu paketinin üstüne gelince ekran kartını önceden ısıtır.
 
 use std::time::Duration;
 
 use super::decide::{FxInput, FxKind, decide};
 
-/// Bugünkü tema. Tema seçimi gelince ayardan okunur.
-pub const THEME: &str = "vulu";
+/// Açık tema.
+pub fn theme() -> &'static str {
+    if crate::light::on() { "kuantum" } else { "vulu" }
+}
 
 /// Yeni karenin alınma gecikmesi: arka plan resmi (backdrop.rs) hazırlanıp belirsin.
 const NEW_FRAME_AFTER: Duration = Duration::from_millis(700);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
+    /// vulu temasının vulu paketi geçişi: malikâne koridoru.
     Corridor,
+    /// Kuantum temasının vulu paketi geçişi: dönen ışık heykeli.
+    Sculpture,
+    /// Kuantum temasının açılışı.
+    Opening,
+    /// Kuantum temasına geçiş: iki tema üst üste durur, ölçülünce yenisine çöker.
+    Superposition,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+impl Effect {
+    pub fn kit(self) -> super::gpu::Kit {
+        match self {
+            Effect::Corridor => super::gpu::Kit::Koridor,
+            Effect::Sculpture | Effect::Opening | Effect::Superposition => super::gpu::Kit::Kuantum,
+        }
+    }
+
+    /// Takımın gölgelendiricisindeki `mode`.
+    pub fn mode(self) -> u32 {
+        match self {
+            Effect::Corridor | Effect::Sculpture => 1,
+            Effect::Opening => 2,
+            Effect::Superposition => 3,
+        }
+    }
+
+    /// Oynatılan zaman aralığı (sn). Açılışın başındaki çizgiyi ekran kartı hazırlanırken arayüz çizer (`light_line.slint`).
+    pub fn span(self) -> (f32, f32) {
+        match self {
+            Effect::Corridor => (0.0, 3.9),
+            Effect::Sculpture => (0.0, 4.3),
+            Effect::Opening => (0.5, 3.0),
+            Effect::Superposition => (0.0, 2.5),
+        }
+    }
 }
 
 /// Temanın vulu paketine geçişte oynattığı efekt (§8). Yeni tema kendi efektini buraya ekler.
 pub fn effect_for_theme(theme: &str) -> Option<Effect> {
     match theme {
         "vulu" => Some(Effect::Corridor),
+        "kuantum" => Some(Effect::Sculpture),
         _ => None,
     }
 }
@@ -60,7 +99,7 @@ pub fn build_input<'a>(p: &'a Pick, e: Env) -> FxInput<'a> {
 /// Karar + tema eşlemesi: tema koridor vermiyorsa sade.
 pub fn kind_for(p: &Pick, e: Env, theme: &str) -> FxKind {
     match decide(&build_input(p, e)) {
-        FxKind::Corridor if effect_for_theme(theme).is_none() => FxKind::Plain,
+        FxKind::Exclusive if effect_for_theme(theme).is_none() => FxKind::Plain,
         k => k,
     }
 }
@@ -73,7 +112,16 @@ mod live {
     use slint::ComponentHandle;
 
     fn gpu_ready() -> bool {
-        gpu::available() && gpu::installed()
+        effect_for_theme(theme()).is_some_and(|e| gpu::installed(e.kit()))
+    }
+
+    /// Gereken ekran kartı takımını arka planda kurar: tema birazdan değişebilecekse Kuantum'unkini, yoksa temanınkini.
+    fn warm() {
+        if THEME_SOON.get() {
+            gpu::warm_in_background(Effect::Superposition.kit());
+        } else if let Some(e) = effect_for_theme(theme()) {
+            gpu::warm_in_background(e.kit());
+        }
     }
 
     /// Kullanıcı bir pakete tıkladı. `apply` seçimi uygular ve arayüzü yazar.
@@ -86,19 +134,19 @@ mod live {
             window_visible: w.is_visible() && !w.is_minimized(),
             playing: overlay::is_playing(),
         };
-        let kind = kind_for(&p, env, THEME);
+        let kind = kind_for(&p, env, theme());
         // ekran kartı henüz hazır değilse bu sefer sade; bir sonrakine hazırlansın
         if p.next_shared && p.setting_on && gpu::available() && !env.gpu_ready {
-            gpu::warm_in_background();
+            warm();
         }
         tracing::info!(?kind, gpu_hazir = env.gpu_ready, "paket geçişi");
-        let old = if kind == FxKind::Corridor { w.take_snapshot().ok() } else { None };
+        let old = if kind == FxKind::Exclusive { w.take_snapshot().ok() } else { None };
         apply();
-        match (kind, old) {
-            (FxKind::Corridor, Some(old)) => {
-                let started = overlay::start(w, old, Box::new(|| {}));
+        match (kind, old.zip(effect_for_theme(theme()))) {
+            (FxKind::Exclusive, Some((old, effect))) => {
+                let started = overlay::start(w, effect, old, Box::new(|| {}));
                 if let Err(e) = &started {
-                    tracing::warn!(?e, "koridor başlatılamadı");
+                    tracing::warn!(?e, "paket geçişi efekti başlatılamadı");
                 }
                 if started.is_ok() {
                     let weak = ui.as_weak();
@@ -116,7 +164,7 @@ mod live {
                     plain(ui);
                 }
             }
-            (FxKind::Corridor, None) | (FxKind::Plain, _) => plain(ui),
+            (FxKind::Exclusive, None) | (FxKind::Plain, _) => plain(ui),
             (FxKind::None, _) => {}
         }
     }
@@ -127,12 +175,104 @@ mod live {
 
     /// Ekran kartı efekt oynayabilecekken hazır tutulur (kurulması saniyeler sürer; gerekince kurmaya başlansa ilk geçiş kaçar),
     /// gerekmiyorken (pencere gizli, oyun açık, ayar kapalı, vulu paketi yok) bırakılır.
-    pub fn keep_ready(want: bool) {
-        if !want || effect_for_theme(THEME).is_none() {
+    /// `theme_soon`: tema seçimi açık (ayarlar ya da ilk açılış sorusu), Kuantum'a geçilebilir.
+    pub fn keep_ready(want: bool, theme_soon: bool) {
+        THEME_SOON.set(theme_soon);
+        if want || theme_soon || HOLD.get() {
+            warm();
+        } else {
             gpu::release();
-        } else if gpu::available() && !gpu::installed() {
-            gpu::warm_in_background();
         }
+    }
+
+    thread_local! {
+        /// Açılış ya da tema geçişi başlamak üzere (açılışta oynarken de): ekran kartı bırakılmaz.
+        static HOLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static THEME_SOON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Tema seçildi. Kuantum'a geçerken ekran kartı hazırsa iki tema üst üste oynar; değilse yalnız uygulanır.
+    pub fn on_theme(ui: &MainWindow, quantum: bool, setting_on: bool, apply: impl FnOnce(), on_end: impl FnOnce() + 'static) {
+        let w = ui.window();
+        let play = quantum
+            && !crate::light::on()
+            && setting_on
+            && sys::os_animations_enabled()
+            && gpu::installed(Effect::Superposition.kit())
+            && w.is_visible()
+            && !w.is_minimized()
+            && !overlay::is_playing();
+        let old = if play { w.take_snapshot().ok() } else { None };
+        // uygulanan tema ekran kartını bıraktırır; efekt başlayana dek tutulur
+        HOLD.set(old.is_some());
+        apply();
+        let Some(old) = old else { return };
+        let started = overlay::start(w, Effect::Superposition, old, Box::new(on_end));
+        HOLD.set(false);
+        match started {
+            Ok(()) => {
+                let weak = ui.as_weak();
+                slint::Timer::single_shot(NEW_FRAME_AFTER, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        refresh_screen(&ui);
+                    }
+                });
+            }
+            Err(e) => tracing::warn!("tema geçişi oynatılamadı: {e}"),
+        }
+    }
+
+    /// Kuantum açılışı oynatılabilir mi (animasyonlar açık, ekran kartı yolu var); öyleyse ekran kartı hazırlanmaya başlar.
+    pub fn prepare_opening(setting_on: bool) -> bool {
+        let can = setting_on && sys::os_animations_enabled() && gpu::available();
+        HOLD.set(can);
+        if can {
+            gpu::warm_in_background(Effect::Opening.kit());
+        }
+        can
+    }
+
+    /// Ekran kartı hazır (`Some(true)`), hazırlanıyor (`Some(false)`) ya da açılış oynatılamaz (`None`).
+    pub fn opening_ready() -> Option<bool> {
+        (HOLD.get() && gpu::available()).then(|| gpu::installed(Effect::Opening.kit()))
+    }
+
+    /// Açılışı ana pencerenin üstünde oynatır: `light` temanın ışığı, `screen` launcher'ın ekranı. Başlamazsa `false`.
+    pub fn play_opening(
+        ui: &MainWindow,
+        light: slint::SharedPixelBuffer<slint::Rgba8Pixel>,
+        screen: slint::SharedPixelBuffer<slint::Rgba8Pixel>,
+        on_end: impl FnOnce() + 'static,
+    ) -> bool {
+        let end = Box::new(move || {
+            HOLD.set(false);
+            on_end();
+        });
+        match overlay::start(ui.window(), Effect::Opening, light, end) {
+            Ok(()) => {
+                overlay::set_new(screen);
+                true
+            }
+            Err(e) => {
+                tracing::warn!("açılış oynatılamadı: {e}");
+                HOLD.set(false);
+                false
+            }
+        }
+    }
+
+    /// Açılış sürerken launcher'ın ekranı yenilenir (paketler ve resim bu arada gelmiş olabilir).
+    pub fn refresh_screen(ui: &MainWindow) {
+        if overlay::is_playing()
+            && let Ok(new) = ui.window().take_snapshot()
+        {
+            overlay::set_new(new);
+        }
+    }
+
+    /// Açılıştan vazgeçildi.
+    pub fn cancel_opening() {
+        HOLD.set(false);
     }
 
     /// Çıkışta: efekt durur, ekran kartı main bitmeden bırakılır. İş parçacığı yerellerinin yıkımına kalırsa
@@ -144,7 +284,7 @@ mod live {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-pub use live::{keep_ready, on_select, shutdown};
+pub use live::{cancel_opening, keep_ready, on_select, on_theme, opening_ready, play_opening, prepare_opening, refresh_screen, shutdown};
 
 /// Ekran kartı yolu olmayan platformlar: her zaman sade.
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -155,10 +295,33 @@ pub fn on_select(ui: &crate::MainWindow, p: Pick, apply: impl FnOnce()) {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-pub fn keep_ready(_want: bool) {}
+pub fn keep_ready(_want: bool, _theme_soon: bool) {}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn on_theme(_ui: &crate::MainWindow, _quantum: bool, _setting_on: bool, apply: impl FnOnce(), _on_end: impl FnOnce() + 'static) {
+    apply();
+}
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn shutdown() {}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+mod no_opening {
+    type Buf = slint::SharedPixelBuffer<slint::Rgba8Pixel>;
+    pub fn prepare_opening(_setting_on: bool) -> bool {
+        false
+    }
+    pub fn opening_ready() -> Option<bool> {
+        None
+    }
+    pub fn play_opening(_ui: &crate::MainWindow, _light: Buf, _screen: Buf, _on_end: impl FnOnce() + 'static) -> bool {
+        false
+    }
+    pub fn refresh_screen(_ui: &crate::MainWindow) {}
+    pub fn cancel_opening() {}
+}
+#[cfg(not(any(windows, target_os = "linux")))]
+pub use no_opening::*;
 
 #[cfg(test)]
 mod tests {
@@ -173,14 +336,15 @@ mod tests {
     }
 
     #[test]
-    fn theme_mapping_vulu_is_corridor_other_is_none() {
+    fn each_theme_has_its_own_effect() {
         assert_eq!(effect_for_theme("vulu"), Some(Effect::Corridor));
+        assert_eq!(effect_for_theme("kuantum"), Some(Effect::Sculpture));
         assert_eq!(effect_for_theme("neon"), None);
     }
 
     #[test]
     fn shared_pack_with_ready_gpu_is_corridor() {
-        assert_eq!(kind_for(&pick(), env(), "vulu"), FxKind::Corridor);
+        assert_eq!(kind_for(&pick(), env(), "vulu"), FxKind::Exclusive);
     }
 
     #[test]
