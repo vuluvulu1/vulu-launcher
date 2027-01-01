@@ -916,6 +916,8 @@ pub struct Home {
     pub modal: Modal,
     pub console: Console,
     pub console_open: bool,
+    /// Oyunu en son başlatılan paket: açık oyun ve konsoldaki çıktı onundur.
+    pub played: String,
     pub job: Option<Job>,
     pub job_error: Option<String>,
     /// Yeni paket kurulumu (`job` ile aynı anda sürebilir).
@@ -1026,6 +1028,7 @@ impl Default for Home {
             modal: Modal::None,
             console: Console::default(),
             console_open: false,
+            played: String::new(),
             job: None,
             job_error: None,
             install: None,
@@ -1130,6 +1133,17 @@ impl Home {
         Some(Cmd::SaveOrder(self.instances.iter().map(|v| v.folder.clone()).collect()))
     }
 
+    /// Son başlatılan paketin adı (silindiyse boş).
+    pub fn played_name(&self) -> &str {
+        self.instances.iter().find(|v| v.folder == self.played).map_or("", |v| v.name.as_str())
+    }
+
+    /// Açık oyun şu an bakılan paketin değilse onun adı.
+    pub fn in_game_elsewhere(&self) -> Option<&str> {
+        let here = self.current().is_some_and(|c| c.folder == self.played);
+        (self.play == PlayButton::InGame && !here).then(|| self.played_name()).filter(|n| !n.is_empty())
+    }
+
     fn game_active(&self) -> bool {
         matches!(self.play, PlayButton::Busy { .. } | PlayButton::InGame)
     }
@@ -1146,6 +1160,7 @@ impl Home {
         }
         self.modal = Modal::None;
         self.play = PlayButton::Busy { stage: Stage::Java, pct: None };
+        self.played = folder.clone();
         Some(Cmd::Play { folder, update, join: self.join_to.take() })
     }
 
@@ -2402,7 +2417,10 @@ impl Home {
                 self.packs_error.clear();
             }
             Update::PacksFailed(e) => self.packs_error = e,
-            Update::Boot { folder, usual } => self.boot = Some(Boot { folder, usual, since: std::time::Instant::now(), done: None }),
+            Update::Boot { folder, usual } => {
+                self.played = folder.clone();
+                self.boot = Some(Boot { folder, usual, since: std::time::Instant::now(), done: None });
+            }
             Update::Announcement(a) => self.announcement = a,
             Update::Profile(p) => {
                 self.profile = Some(p);
@@ -2822,6 +2840,18 @@ mod tests {
         h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));
         assert_eq!(h.play, PlayButton::Play);
         assert!(!h.console_open);
+    }
+
+    #[test]
+    fn open_game_is_named_while_looking_at_another_pack() {
+        let mut h = home(&["a", "b"]);
+        h.on_play();
+        h.apply(Update::Play(Event::Started));
+        assert_eq!(h.in_game_elsewhere(), None, "kendi paketinde yalnız Oyunda");
+        h.select(1);
+        assert_eq!(h.in_game_elsewhere(), Some("a"));
+        h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));
+        assert_eq!((h.in_game_elsewhere(), h.played_name()), (None, "a"), "konsoldaki çıktı onun");
     }
 
     #[test]

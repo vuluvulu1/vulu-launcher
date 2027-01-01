@@ -110,11 +110,11 @@ export component PlayButton inherits Rectangle {
     accessible-action-default => { if (root.active) { root.clicked(); } }
 
     HorizontalLayout {
-        alignment: center; spacing: 10px;
+        alignment: center; spacing: 10px; padding-left: 14px; padding-right: 14px;
         if root.kind == 0: Icon { name: "play"; tint: Theme.accent-ink; size: 16px; y: (parent.height - self.height) / 2; }
         label := Text {
             text: root.kind == 0 || root.kind == 4 ? @tr("Oyna") : root.kind == 1 ? @tr("Hazırlanıyor") : root.text;
-            font-weight: 700; vertical-alignment: center;
+            font-weight: 700; vertical-alignment: center; overflow: elide;
             font-size: root.kind == 0 ? 18px : 14px;
             letter-spacing: root.kind == 0 ? 0.4px : 0px;
             color: root.kind == 0 ? Theme.accent-ink

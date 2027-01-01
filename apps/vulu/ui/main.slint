@@ -61,6 +61,8 @@ export component MainWindow inherits Window {
     in property <int> play-kind;
     in property <string> play-text: "OYNA";
     in property <string> play-status;
+    /// konsoldaki çıktının paketi
+    in property <string> console-pack;
     in property <float> play-progress: -1;
     /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu, 9 yedekler, 10 CurseForge sürümleri, 11 içerik, 12 bakım, 13 topluluk, 14 sunucular, 15 radyo, 16 paket ayarları
     in-out property <int> modal;
@@ -574,6 +576,7 @@ export component MainWindow inherits Window {
             busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
             job-active: root.job-active; job-text: root.job-text; job-pct: root.job-pct; verify-msg: root.verify-msg; verify-ok: root.verify-ok;
             verify => { root.verify-instance(); }
+            console => { root.open-modal(6); }
             cancel-job => { root.cancel-job(); }
         }
         if root.modal == 11: ContentBody {
@@ -683,7 +686,7 @@ export component MainWindow inherits Window {
         } }
     Modal { open: root.modal == 5; title: @tr("Duyuru"); card-height: root.ann-text == "" ? 160px : 320px; close => { root.close-modal(); }
         AnnounceBody { text: root.ann-text; author: root.ann-author; date: root.ann-date; } }
-    Modal { open: root.modal == 6; title: @tr("Konsol"); card-width: 760px; card-height: 480px; close => { root.close-modal(); }
+    Modal { open: root.modal == 6; title: @tr("Konsol"); subtitle: root.console-pack; card-width: 760px; card-height: 480px; close => { root.close-modal(); }
         ConsoleBody {
             text: root.console-text; open: root.modal == 6; open-logs => { root.open-logs(); }
             share-state: root.share-state; share-text: root.share-text;

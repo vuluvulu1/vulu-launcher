@@ -38,6 +38,7 @@ export component PackInfoBody inherits VerticalLayout {
     in property <string> verify-msg;
     in property <bool> verify-ok;
     callback verify();
+    callback console();
     callback cancel-job();
     callback open-folder();
     property <bool> copied;
@@ -75,6 +76,10 @@ export component PackInfoBody inherits VerticalLayout {
                         clicked => { clip.select-all(); clip.copy(); clip.clear-selection(); root.copied = true; }
                     }
                     GhostButton { y: (parent.height - self.height) / 2; height: 28px; text: @tr("Klasörü aç"); clicked => { root.open-folder(); } }
+                }
+                Row {
+                    label: @tr("Konsol"); hint: @tr("Son açılan oyunun çıktısı ve günlükler.");
+                    GhostButton { y: (parent.height - self.height) / 2; height: 28px; text: @tr("Konsolu aç"); clicked => { root.console(); } }
                 }
                 Row {
                     last: true; label: @tr("Dosyaları doğrula"); hint: @tr("Eksik ya da bozuk dosyaları yeniden indirir; dünyalara ve ayarlara dokunmaz.");

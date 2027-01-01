@@ -696,7 +696,11 @@ pub fn render(ui: &MainWindow, h: &Home) {
         }
         m.set((console, skin));
     });
-    let (kind, text, status, progress) = play_view(&h.play);
+    let (kind, mut text, status, progress) = play_view(&h.play);
+    if let Some(name) = h.in_game_elsewhere() {
+        text = format!("{text}: {name}");
+    }
+    ui.set_console_pack(h.played_name().into());
     ui.set_play_kind(kind);
     ui.set_play_text(text.into());
     ui.set_play_status(status.into());

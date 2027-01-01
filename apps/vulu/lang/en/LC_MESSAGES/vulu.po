@@ -1029,3 +1029,9 @@ msgstr "The plain vulu theme."
 
 msgid "Kuantum teması, daha süslü."
 msgstr "The Quantum theme, fancier."
+
+msgid "Son açılan oyunun çıktısı ve günlükler."
+msgstr "Output of the last game you opened, and its logs."
+
+msgid "Konsolu aç"
+msgstr "Open console"
