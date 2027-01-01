@@ -268,9 +268,6 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     select_backend();
     // Açılış penceresi önce: imza yazılırken çekirdek hazırlanır
     let splash = SplashWindow::new()?;
-    if cfg!(windows) {
-        splash.global::<Theme>().set_serif("Georgia".into());
-    }
     splash.show()?;
     // İmza: pencere ekrana gelince (ilk kare çizilene kadar kısa bir bekleme) kalem yazmaya başlar; her karede iz güncellenir
     let signing = slint::Timer::default();
@@ -310,7 +307,6 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     *shown.lock().unwrap() = Some(ui.as_weak());
     ui.set_version(vulu_core::VERSION.into());
     if cfg!(windows) {
-        ui.global::<Theme>().set_serif("Georgia".into());
         ui.global::<Theme>().set_mono("Consolas".into());
     }
     PATHS.with(|p| *p.borrow_mut() = Some((art::dir(&paths.data), paths.instances())));

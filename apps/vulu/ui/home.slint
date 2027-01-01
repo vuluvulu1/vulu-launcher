@@ -1,3 +1,4 @@
+import { Wordmark } from "wordmark.slint";
 import { Theme } from "theme.slint";
 import { Icon, IconButton, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot, Bar } from "widgets.slint";
 import { HomeBoxes, BoxesView } from "boxes.slint";
@@ -249,7 +250,7 @@ export component HomeScreen inherits Rectangle {
     side := Rectangle {
         x: 0; y: 0; width: root.side-w; height: root.height;
         Rectangle { x: parent.width - 1px; width: 1px; background: #ffffff14; }
-        Text { x: 18px; y: 12px; height: 30px; text: "vulu"; font-family: Theme.serif; font-size: 21px; font-weight: 600; color: Theme.ink-bright; vertical-alignment: center; }
+        Wordmark { x: 16px; y: 11px; width: 64px; ink: Theme.ink-bright; }
         Heading { x: 18px; y: 50px; height: 14px; text: @tr("PAKETLER"); }
         packs := Flickable {
             x: 10px; y: 72px; width: parent.width - 20px; height: parent.height - self.y - 58px - root.install-h - root.job-h;

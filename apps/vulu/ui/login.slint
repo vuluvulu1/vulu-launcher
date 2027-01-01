@@ -1,3 +1,4 @@
+import { Wordmark } from "wordmark.slint";
 import { Theme } from "theme.slint";
 import { Field, PrimaryButton, Link } from "widgets.slint";
 
@@ -17,7 +18,7 @@ export component LoginCard inherits Rectangle {
         drop-shadow-blur: 32px; drop-shadow-color: #00000090; drop-shadow-offset-y: 10px;
         col := VerticalLayout {
             padding: 28px; padding-top: 26px; spacing: 10px;
-            Text { text: "vulu"; font-family: Theme.serif; font-size: 34px; font-weight: 600; color: Theme.ink-bright; horizontal-alignment: center; }
+            Rectangle { height: 56px; Wordmark { x: (parent.width - self.width) / 2; width: 108px; ink: Theme.ink-bright; } }
             Text { text: @tr("Giriş yap, oyna."); color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
             Rectangle { height: 8px; }
             Field { label: @tr("Kullanıcı adı"); placeholder: @tr("kullanıcı adın"); text <=> root.user; accepted => { if (root.user != "" && root.pass != "") { root.login(root.user, root.pass); } } }

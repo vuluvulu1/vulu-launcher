@@ -1,6 +1,7 @@
 # Açılıştaki el yazısı imzayı üretir:
 #   apps/vulu/src/signature_paths.rs  harf yolları + kuyruk (kalemin izlediği rota, Rust'ta parça parça çizilir)
 #   apps/vulu/ui/signature.slint      harflerin mürekkep dolguları, kalem izi ve kalem ucu
+#   apps/vulu/ui/wordmark.slint      sol üstteki ve giriş kartındaki el yazısı "vulu" (sitedeki kısa logoyla aynı)
 # Kaynak: eski C# launcher'ın Shared/ScriptTitle.Letters.cs dosyası (Great Vibes harfleri, yol olarak).
 # Kullanım (repo kökünden):
 #   python3 tools/imza/uret.py ~/proje/vulu-launcher-legacy/Shared/ScriptTitle.Letters.cs
@@ -63,3 +64,17 @@ export component Signature inherits Rectangle {{
 }}
 '''
 open('apps/vulu/ui/signature.slint', 'w').write(slint)
+
+# Kısa logo: ilk dört harf tek yolda, sitedeki `Wordmark.jsx` ile aynı kesim
+short = ' '.join(letters[:4])
+open('apps/vulu/ui/wordmark.slint', 'w').write(f'''// Üretildi: tools/imza/uret.py (Great Vibes harfleri, sitedeki logoyla aynı). Elle düzenlemeyin.
+/// El yazısı "vulu". Genişlik verilir, yükseklik orandan gelir; rengi tema verir.
+export component Wordmark inherits Rectangle {{
+    in property <brush> ink;
+    height: self.width * 670 / 1320;
+    accessible-role: image; accessible-label: "vulu";
+    Path {{ width: root.width; height: root.height; viewbox-x: -3; viewbox-y: -650; viewbox-width: 1320; viewbox-height: 670;
+        fill: root.ink;
+        commands: "{short}"; }}
+}}
+''')
