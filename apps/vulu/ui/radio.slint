@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Scroll, PrimaryButton, GhostButton, Chip, Field, Icon, IconButton, Hint, SlimSlider, Caption } from "widgets.slint";
+import { Scroll, PrimaryButton, GhostButton, Chip, Field, Icon, IconButton, Hint, SlimSlider, Caption, TabStop, Keyboard } from "widgets.slint";
 
 export struct RadioRow {
     name: string,
@@ -35,6 +35,7 @@ component RoundButton inherits Rectangle {
     Icon { name: root.icon; tint: root.big ? Theme.accent-ink : Theme.ink; size: root.big ? 15px : 14px; }
     t := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
     Hint { text: root.label; pressed: t.pressed; hover: t.has-hover; }
+    TabStop { radius: root.width / 2; act => { root.clicked(); } }
 }
 
 /// Radyo katmanı: üstte çalar, türler, arama ve liste.
@@ -79,7 +80,7 @@ export component RadioBody inherits VerticalLayout {
         Rectangle { }
     }
     Field {
-        placeholder: @tr("Ara…"); text <=> root.query;
+        placeholder: @tr("Ara…"); finder: Keyboard.modal == 15; text <=> root.query;
         changed text => { root.search(self.text); }
     }
     if root.v.loading: Text { text: @tr("Yükleniyor…"); color: Theme.muted; font-size: 13px; }
@@ -101,6 +102,7 @@ export component RadioBody inherits VerticalLayout {
                     Text { text: r.detail; color: r.current ? Theme.accent : Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; max-width: 200px; }
                 }
                 rt := TouchArea { clicked => { root.pick(i); } mouse-cursor: pointer; }
+                TabStop { act => { root.pick(i); } }
                 IconButton {
                     x: parent.width - 34px; y: 3px; width: 28px; height: 28px;
                     icon: r.star ? "star-on" : "star"; tint: r.star ? Theme.accent : Theme.muted;

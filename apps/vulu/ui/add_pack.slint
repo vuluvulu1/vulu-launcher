@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Scroll, Bar, JobStrip, PrimaryButton, GhostButton, Icon, RowCard, Thumb } from "widgets.slint";
+import { Scroll, Bar, JobStrip, PrimaryButton, GhostButton, Icon, RowCard, Thumb, TabStop } from "widgets.slint";
 import { CfBody, CfView } from "curseforge.slint";
 import { CreateBody, CreateView } from "create_instance.slint";
 
@@ -86,6 +86,7 @@ component SourceCard inherits Rectangle {
         }
     }
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    TabStop { radius: 10px; act => { root.clicked(); } }
 }
 
 /// Bilgisayardaki paketi alma: ne seçileceği ve dosya seçici.

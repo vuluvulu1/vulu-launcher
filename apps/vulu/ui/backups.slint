@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Scroll, Empty, JobStrip, PrimaryButton, GhostButton, RowCard, Icon } from "widgets.slint";
+import { Scroll, Empty, JobStrip, PrimaryButton, GhostButton, RowCard, Icon, TabStop } from "widgets.slint";
 
 export struct WorldRow {
     name: string,
@@ -71,6 +71,7 @@ export component BackupsBody inherits VerticalLayout {
                         Text { text: w.deleted ? @tr("dünya silinmiş") : w.size; color: w.deleted ? Theme.danger : Theme.muted; font-size: 12px; }
                     }
                     wt := TouchArea { clicked => { root.select-world(i); } mouse-cursor: pointer; }
+                    TabStop { act => { root.select-world(i); } }
                 }
             }
         }

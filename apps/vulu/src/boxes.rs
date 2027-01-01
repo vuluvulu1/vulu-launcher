@@ -423,6 +423,9 @@ impl Home {
 
     pub fn on_box_search(&mut self) {
         let b = &mut self.boxes;
+        if !b.kinds.contains(&Kind::Mods) {
+            return;
+        }
         (b.search, b.filter) = (!b.search, String::new());
     }
 

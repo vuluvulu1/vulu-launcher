@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { Keyboard } from "widgets.slint";
 import { Icon } from "icons.slint";
 import { WindowControls, DialogBar } from "window_controls.slint";
 import { LoginCard } from "login.slint";
@@ -28,6 +29,8 @@ export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView,
 
 import { LightLine } from "light_line.slint";
 import { PaperOpening } from "paper.slint";
+
+export { Keyboard }
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -65,7 +68,7 @@ export component MainWindow inherits Window {
     in property <string> console-pack;
     in property <float> play-progress: -1;
     /// 0 yok, 1 paket ekle, 2 instance, 3 ayarlar, 4 hesap, 5 duyuru, 6 konsol, 7 elle indirme, 8 güncelleme sorusu, 9 yedekler, 10 CurseForge sürümleri, 11 içerik, 12 bakım, 13 topluluk, 14 sunucular, 15 radyo, 16 paket ayarları
-    in-out property <int> modal;
+    in-out property <int> modal <=> Keyboard.modal;
     /// pencere gösterilince true: içerik aşağıdan kayarak belirir
     in property <bool> entered: true;
     /// Kuantum açılışının çizgisi ekranı örter; `hidden`: ekranın görüntüsü alınırken, `leaving`: sönerken
@@ -379,7 +382,28 @@ export component MainWindow inherits Window {
 
     public function focus-keys() { keys.focus(); }
     open-modal(m) => { root.modal = m; keys.focus(); root.modal-changed(m); }
-    close-modal => { root.modal = 0; root.modal-changed(0); }
+    close-modal => { root.modal = 0; keys.focus(); root.modal-changed(0); }
+    changed screen => { if (root.screen == 2) { keys.focus(); } }
+    /// Ctrl+F: açık sayfanın araması; ana ekranda Modlar kutusununki
+    public function find() {
+        if (root.screen == 2 && root.modal == 0) { if (!root.boxes.search) { root.boxes-search(); } }
+        else { Keyboard.find += 1; }
+    }
+    // Esc katmanı kapatır; ana ekranda yukarı/aşağı paket seçer, Enter oynatır
+    public function key-fallback(key: string, repeat: bool) -> bool {
+        if (root.modal != 0) {
+            if (key == Key.Escape) { root.close-modal(); return true; }
+            return false;
+        }
+        if (root.screen != 2 || !root.entered || root.instances.length == 0) { return false; }
+        if (key == Key.UpArrow || key == Key.DownArrow) {
+            if (key == Key.UpArrow && root.selected > 0) { root.select(root.selected - 1); }
+            if (key == Key.DownArrow && root.selected < root.instances.length - 1) { root.select(root.selected + 1); }
+            return true;
+        }
+        if (key == Key.Return && !repeat && (root.play-kind == 0 || root.play-kind == 3)) { root.play(); return true; }
+        return false;
+    }
 
     // ── arka plan resmi: her ekranın altında ──
     property <float> bg-fade: 1;
@@ -447,7 +471,7 @@ export component MainWindow inherits Window {
         dismiss-install-error => { root.dismiss-install-error(); }
         play => { root.play(); }
         cancel-play => { root.cancel-play(); }
-        select(i) => { root.select(i); }
+        select(i) => { keys.focus(); root.select(i); }
         hint-pack(i) => { root.hint-pack(i); }
         reorder(a, b) => { root.reorder(a, b); }
         pack-menu(i) => { root.pack-menu(i); }
@@ -461,7 +485,7 @@ export component MainWindow inherits Window {
         boxes-resized => { root.boxes-resized(); }
         boxes-edit(on) => { root.boxes-edit(on); }
         boxes-pick(on) => { root.boxes-pick(on); }
-        boxes-search => { root.boxes-search(); }
+        boxes-search => { keys.focus(); root.boxes-search(); }
         boxes-filter(q) => { root.boxes-filter(q); }
         box-toggle(i) => { root.box-toggle(i); }
         box-grab(y) => { root.box-grab(y); }
@@ -518,15 +542,8 @@ export component MainWindow inherits Window {
 
     // Tıklamayla odak almaz: bütün ekranı kapladığı için odağı yokken ilk tıklamayı yutardı.
     keys := FocusScope {
-        focus-on-click: false;
-        // yalnız katman açıkken Esc'i yakalar
-        key-pressed(e) => {
-            if (root.modal != 0 && e.text == Key.Escape) {
-                root.close-modal();
-                return accept;
-            }
-            return reject;
-        }
+        focus-on-click: false; focus-on-tab-navigation: false;
+        key-pressed(e) => { return root.key-fallback(e.text, e.repeat) ? accept : reject; }
     }
 
     Modal { open: root.modal == 1; title: @tr("Paket ekle"); card-width: 760px; card-height: 500px; close => { root.close-modal(); }

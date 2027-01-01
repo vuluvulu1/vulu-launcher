@@ -483,6 +483,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             let _ = tx.send(Cmd::Login { user: u.trim().to_string(), pass: p.to_string() });
         });
     }
+    {
+        let w = ui.as_weak();
+        ui.global::<Keyboard>().on_fallback(move |key, repeat| w.upgrade().is_some_and(|ui| ui.invoke_key_fallback(key, repeat)));
+    }
     ui.on_register(|| controller::open_url("https://vuluvulu.com.tr/kayit"));
     {
         let act = act.clone();

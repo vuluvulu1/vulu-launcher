@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Scroll, Link, JobStrip, PrimaryButton, GhostButton, Chip, Tile, Icon, RowCard, IconButton } from "widgets.slint";
+import { Scroll, Link, JobStrip, PrimaryButton, GhostButton, Chip, Tile, Icon, RowCard, IconButton, TabStop } from "widgets.slint";
 import { InstanceRow, PackIcon } from "home.slint";
 
 export struct ManualRow {
@@ -32,6 +32,7 @@ component PanelTab inherits Rectangle {
     }
     Rectangle { y: parent.height - 2px; height: 2px; background: root.on ? Theme.accent : transparent; animate background { duration: Theme.quick; } }
     t := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    TabStop { act => { root.clicked(); } }
 }
 
 /// Paket paneli: kapak şeridinde simge, ad ve RAM; altında sekmeler (İçerik, Dünyalar, Ayarlar, Bilgi, Sürüm). Sekme, açık

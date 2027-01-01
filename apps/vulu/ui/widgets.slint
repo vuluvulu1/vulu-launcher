@@ -2,6 +2,35 @@ import { Theme } from "theme.slint";
 import { Icon } from "icons.slint";
 export { Icon }
 
+/// Klavyeyle kullanım: düğmelerin işlemediği tuşlar ve Ctrl+F buradan dağılır.
+export global Keyboard {
+    /// açık katman (0: ana ekran); ana ekranın düğmeleri katmanın altındayken Tab'la gezilmez
+    in-out property <int> modal;
+    /// her Ctrl+F'te bir artar: açık sayfanın arama alanı odağı alır
+    in-out property <int> find;
+    /// (tuş, basılı tutuluyor) → işlendi mi; main.rs bunu `key-fallback`e bağlar
+    callback fallback(string, bool) -> bool;
+}
+
+/// Düğmeyi Tab'la gezilir yapar: Enter ya da boşluk basar, odaktayken çevresi çizilir. Fareyle tıklamak odak vermez.
+export component TabStop inherits FocusScope {
+    /// ana ekranda duran düğme
+    in property <bool> home;
+    in property <bool> active: true;
+    in property <length> radius: Theme.radius;
+    callback act();
+    focus-on-click: false;
+    enabled: root.active && !(root.home && Keyboard.modal != 0);
+    key-pressed(e) => {
+        if (e.text == Key.Return || e.text == Key.Space) {
+            if (!e.repeat) { root.act(); }
+            return accept;
+        }
+        return Keyboard.fallback(e.text, e.repeat) ? accept : reject;
+    }
+    if root.has-focus: Rectangle { border-width: 2px; border-color: Theme.ink-bright; border-radius: root.radius; }
+}
+
 /// Küçük yuvarlak işaret (okunmamış, güncelleme var).
 export component Dot inherits Rectangle {
     in property <color> tint: Theme.accent;
@@ -41,6 +70,10 @@ export component Field inherits Rectangle {
     in-out property <string> text;
     callback accepted();
     callback edited(string);
+    /// Ctrl+F bu alana gelir
+    in property <bool> finder;
+    property <int> find: Keyboard.find;
+    changed find => { if (root.finder) { input.focus(); input.select-all(); } }
     // etiketsiz alan (yalnız yer tutucu) daha alçak
     height: root.label == "" ? 36px : 58px;
     VerticalLayout {
@@ -74,6 +107,8 @@ export component Field inherits Rectangle {
 
 /// Ana eylem: dolu turuncu düğme, koyu yazı.
 export component PrimaryButton inherits Rectangle {
+    /// ana ekranda duruyor (bkz. `TabStop`)
+    in property <bool> home;
     in property <string> text;
     in property <string> icon;
     in property <bool> enabled: true;
@@ -99,6 +134,7 @@ export component PrimaryButton inherits Rectangle {
         }
     }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
+    TabStop { home: root.home; active: root.enabled; act => { root.clicked(); } }
 }
 
 /// İkincil eylem: düz kart zemini, ince kenar; `tint` metin rengi (tehlikeli işler için Theme.danger-soft).
@@ -127,6 +163,7 @@ export component GhostButton inherits Rectangle {
         label := Text { text: root.text; color: root.tint; font-size: 13px; vertical-alignment: center; }
     }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
+    TabStop { active: root.enabled; act => { root.clicked(); } }
 }
 
 component Tip inherits Rectangle {
@@ -152,6 +189,8 @@ export component Hint inherits Rectangle {
 
 /// Simge düğmesi (`icon`: Icon adı). `solid`: yarı saydam koyu zemin (resim üstünde okunur kalsın).
 export component IconButton inherits Rectangle {
+    /// ana ekranda duruyor (bkz. `TabStop`)
+    in property <bool> home;
     in property <string> icon;
     in property <string> label;
     in property <bool> dot: false;
@@ -172,10 +211,13 @@ export component IconButton inherits Rectangle {
     if root.dot: Dot { x: parent.width - 11px; y: 5px; }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: pointer; }
     Hint { text: root.label; pressed: touch.pressed; hover: touch.has-hover; }
+    TabStop { home: root.home; active: root.enabled; act => { root.clicked(); } }
 }
 
 /// Simge + yazı düğmesi (üst gezinme).
 export component Pill inherits Rectangle {
+    /// ana ekranda duruyor (bkz. `TabStop`)
+    in property <bool> home;
     in property <string> text;
     in property <string> icon;
     in property <bool> enabled: true;
@@ -201,6 +243,7 @@ export component Pill inherits Rectangle {
     }
     if root.dot: Dot { x: parent.width - 9px; y: 3px; }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: pointer; }
+    TabStop { home: root.home; active: root.enabled; act => { root.clicked(); } }
 }
 
 export component Link inherits Text {
@@ -211,6 +254,7 @@ export component Link inherits Text {
     accessible-label: self.text;
     accessible-action-default => { root.clicked(); }
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    TabStop { act => { root.clicked(); } }
 }
 
 /// Seçim çipi (RAM, dil, Java türü, aç/kapa, sekmeler).
@@ -228,6 +272,7 @@ export component Chip inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     label := Text { text: root.text; color: root.on ? Theme.accent-edge : Theme.ink-soft; font-size: 12px; font-weight: root.on ? 600 : 400; }
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; changed has-hover => { if (self.has-hover) { root.hovered(); } } }
+    TabStop { act => { root.clicked(); } }
 }
 
 /// Küçük sayı alanı (oyun penceresi boyutu); her değişiklikte `edited`.
@@ -281,10 +326,13 @@ export component Check inherits Rectangle {
         clicked => { root.checked = !root.checked; root.toggled(root.checked); }
         mouse-cursor: pointer;
     }
+    TabStop { active: root.enabled; act => { root.checked = !root.checked; root.toggled(root.checked); } }
 }
 
 /// İnce kaydırıcı (ses düzeyi). Değer 0–100; sürüklerken ve tıklayınca `changed`.
 export component SlimSlider inherits Rectangle {
+    /// ana ekranda duruyor (bkz. `TabStop`)
+    in property <bool> home;
     in property <float> value;
     in property <string> label;
     callback changed(float);
@@ -329,12 +377,13 @@ export component SlimSlider inherits Rectangle {
     // klavye: sol/sağ ok 5'er, Home/End uçlara. Tıklamayı kendine almaz: üstte durduğu için kaydırıcı hiç basılmazdı.
     keys := FocusScope {
         focus-on-click: false;
+        enabled: !(root.home && Keyboard.modal != 0);
         key-pressed(e) => {
             if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.changed(max(0, root.value - 5)); return accept; }
             if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.changed(min(100, root.value + 5)); return accept; }
             if (e.text == Key.Home) { root.changed(0); return accept; }
             if (e.text == Key.End) { root.changed(100); return accept; }
-            reject
+            return Keyboard.fallback(e.text, e.repeat) ? accept : reject;
         }
     }
     // odak halkası
@@ -369,6 +418,7 @@ export component Tile inherits Rectangle {
         Text { text: root.note; color: Theme.muted; font-size: 12px; overflow: elide; }
     }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
+    TabStop { active: root.enabled; radius: 10px; act => { root.clicked(); } }
 }
 
 /// Küçük bölüm başlığı (BÜYÜK HARF, açık aralıklı).
@@ -471,6 +521,7 @@ export component Switch inherits Rectangle {
         animate x { duration: Theme.quick; easing: ease-out; }
     }
     touch := TouchArea { enabled: root.enabled; clicked => { root.toggled(!root.on); } mouse-cursor: root.enabled ? pointer : default; }
+    TabStop { active: root.enabled; radius: 11px; act => { root.toggled(!root.on); } }
 }
 
 /// Boş sayfa: ortada simge, ne olduğu ve ne yapılacağı.

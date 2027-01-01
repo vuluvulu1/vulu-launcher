@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Scroll, Empty, PrimaryButton, GhostButton, Chip, Link, Field, Icon, RowCard, Caption, Thumb, IconButton } from "widgets.slint";
+import { Scroll, Empty, PrimaryButton, GhostButton, Chip, Link, Field, Icon, RowCard, Caption, Thumb, IconButton, TabStop } from "widgets.slint";
 
 export struct PersonRow {
     name: string,
@@ -343,6 +343,7 @@ export component ServersBody inherits VerticalLayout {
                             }
                         }
                         st := TouchArea { clicked => { root.select(i); } mouse-cursor: pointer; }
+                        TabStop { act => { root.select(i); } }
                     }
                 }
             }

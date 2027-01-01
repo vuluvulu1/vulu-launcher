@@ -92,7 +92,7 @@ export component ContentBody inherits VerticalLayout {
         Chip { y: 3px; text: @tr("Shader'lar"); on: root.v.tab == 2; clicked => { root.tab(2); } }
         Rectangle { }
         if !root.v.cf-open && !root.v.empty: Field {
-            width: 200px; height: 34px; placeholder: @tr("Ara"); text <=> root.filter; edited(q) => { root.filter-edited(q); }
+            width: 200px; height: 34px; finder: true; placeholder: @tr("Ara"); text <=> root.filter; edited(q) => { root.filter-edited(q); }
         }
         if !root.v.cf-open && !root.v.empty && root.v.editable && !root.v.picking: GhostButton {
             text: @tr("Seç"); enabled: root.v.can-change; clicked => { root.pick-mode(true); }

@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Scroll, JobStrip, PrimaryButton, GhostButton, Chip, Field, Icon, Thumb } from "widgets.slint";
+import { Scroll, JobStrip, PrimaryButton, GhostButton, Chip, Field, Icon, Thumb, TabStop, Keyboard } from "widgets.slint";
 
 export struct CfRow {
     name: string,
@@ -75,7 +75,7 @@ export component CfBody inherits VerticalLayout {
 
     if !root.v.detail-open: HorizontalLayout {
         spacing: 6px; height: 36px;
-        q := Field { placeholder: root.content-mode ? @tr("Ara") : @tr("Modpack ara"); accepted => { root.search(q.text, root.content-mode ? "" : mc.text); } }
+        q := Field { finder: Keyboard.modal == (root.content-mode ? 11 : 1); placeholder: root.content-mode ? @tr("Ara") : @tr("Modpack ara"); accepted => { root.search(q.text, root.content-mode ? "" : mc.text); } }
         mc := Field { width: root.content-mode ? 0px : 90px; visible: !root.content-mode; placeholder: "1.20.1"; accepted => { root.search(q.text, root.content-mode ? "" : mc.text); } }
         PrimaryButton { width: 76px; icon: "search"; text: @tr("Ara"); clicked => { root.search(q.text, root.content-mode ? "" : mc.text); } }
     }
@@ -136,6 +136,7 @@ export component CfBody inherits VerticalLayout {
                 }
                 }
                 row-touch := TouchArea { enabled: !root.content-mode; clicked => { root.open(i); } mouse-cursor: pointer; }
+                TabStop { active: !root.content-mode; act => { root.open(i); } }
             }
         }
     }
@@ -176,6 +177,7 @@ export component CfBody inherits VerticalLayout {
                     if f.manual: Text { text: @tr("elle indirilir"); color: Theme.danger-soft; font-size: 12px; vertical-alignment: center; }
                 }
                 vtouch := TouchArea { clicked => { root.select-file(i); } mouse-cursor: pointer; }
+                TabStop { radius: 7px; act => { root.select-file(i); } }
             }
         }
     }

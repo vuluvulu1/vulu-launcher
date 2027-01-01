@@ -1063,6 +1063,70 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_reaches_packs_play_search_and_buttons() {
+        use slint::platform::{Key, WindowEvent as E};
+        let ui = window();
+        let w = ui.as_weak();
+        ui.global::<crate::Keyboard>().on_fallback(move |k, r| w.unwrap().invoke_key_fallback(k, r));
+        ui.window().set_size(slint::LogicalSize::new(1040.0, 640.0));
+        let packs = ["a", "b"].map(|n| crate::InstanceRow { name: n.into(), ..Default::default() });
+        ui.set_instances(slint::ModelRc::new(slint::VecModel::from(packs.to_vec())));
+        ui.set_entered(true);
+        ui.set_screen(2);
+        let got = Rc::new(RefCell::new(Vec::<String>::new()));
+        let (g1, g2, g3, w) = (got.clone(), got.clone(), got.clone(), ui.as_weak());
+        ui.on_select(move |i| {
+            w.unwrap().set_selected(i);
+            g1.borrow_mut().push(format!("seç {i}"));
+        });
+        ui.on_play(move || g2.borrow_mut().push("oyna".into()));
+        ui.on_modal_changed(move |m| g3.borrow_mut().push(format!("katman {m}")));
+        let wait = || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(600));
+        let press = |k: slint::SharedString| {
+            ui.window().dispatch_event(E::KeyPressed { text: k.clone() });
+            ui.window().dispatch_event(E::KeyReleased { text: k });
+            wait();
+        };
+        let took = || std::mem::take(&mut *got.borrow_mut());
+        ui.window().dispatch_event(E::WindowActiveChanged(true));
+        ui.invoke_focus_keys();
+        wait();
+        press(Key::UpArrow.into());
+        press(Key::DownArrow.into());
+        press(Key::DownArrow.into());
+        assert_eq!(took(), ["seç 1"], "listenin ucunda durur");
+        press(Key::Return.into());
+        assert_eq!(took(), ["oyna"]);
+        ui.set_play_kind(2);
+        press(Key::Return.into());
+        assert!(took().is_empty(), "oyun açıkken Enter bir şey yapmaz");
+        // Tab ilk düğmeye gelir, Enter ona basar; oklar paket seçmeyi sürdürür
+        press(Key::Tab.into());
+        press(Key::UpArrow.into());
+        press(Key::Return.into());
+        assert_eq!(took(), ["seç 0", "katman 1"], "sıradaki ilk düğme: Paket ekle");
+        // katman açıkken alttaki ana ekran gezilmez, oklar paket seçmez, Esc kapatır
+        press(Key::DownArrow.into());
+        for _ in 0..40 {
+            press(Key::Tab.into());
+        }
+        assert!(took().is_empty());
+        press(Key::Escape.into());
+        assert_eq!(took(), ["katman 0"]);
+        // Ctrl+F açık sayfanın arama alanına gelir
+        ui.invoke_open_modal(11);
+        ui.set_content(ContentView { can_change: true, ..Default::default() });
+        let typed = Rc::new(RefCell::new(String::new()));
+        let t = typed.clone();
+        ui.on_content_search(move |q| *t.borrow_mut() = q.into());
+        wait();
+        ui.invoke_find();
+        wait();
+        press("s".into());
+        assert_eq!(*typed.borrow(), "s");
+    }
+
+    #[test]
     fn content_layer_buttons_follow_the_view() {
         let ui = window();
         ui.set_screen(2);

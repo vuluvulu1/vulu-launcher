@@ -86,17 +86,24 @@ pub fn setup(ui: &MainWindow, file: PathBuf) {
             ui.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
         }
     });
-    // F11 odak nerede olursa olsun çalışır; Esc yalnız açık katman yokken tam ekrandan çıkarır
+    // F11, Ctrl+F ve katmanı kapatan Esc odak nerede olursa olsun çalışır; katman yokken Esc tam ekrandan çıkarır
+    let ctrl = Cell::new(false);
     let w = ui.as_weak();
     ui.window().on_winit_window_event(move |_, ev| {
+        if let WindowEvent::ModifiersChanged(m) = ev {
+            let m = m.state();
+            ctrl.set(m.control_key() && !m.alt_key());
+        }
         let WindowEvent::KeyboardInput { event, .. } = ev else { return EventResult::Propagate };
         if event.state != ElementState::Pressed || event.repeat {
             return EventResult::Propagate;
         }
         let Some(ui) = w.upgrade() else { return EventResult::Propagate };
         let full = ui.window().is_fullscreen();
-        match event.logical_key {
+        match &event.logical_key {
             Key::Named(NamedKey::F11) => set_fullscreen(&ui, !full),
+            Key::Character(c) if ctrl.get() && c.eq_ignore_ascii_case("f") => ui.invoke_find(),
+            Key::Named(NamedKey::Escape) if ui.get_modal() != 0 => ui.invoke_close_modal(),
             Key::Named(NamedKey::Escape) if full && ui.get_modal() == 0 => set_fullscreen(&ui, false),
             _ => return EventResult::Propagate,
         }
