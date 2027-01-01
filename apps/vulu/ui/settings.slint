@@ -93,7 +93,7 @@ export component SettingsBody inherits Scroll {
             Row {
                 label: @tr("Varsayılan RAM"); hint: root.ram-warning; hint-error: true;
                 Chip { y: (parent.height - self.height) / 2; text: @tr("Paketin önerdiği"); on: root.ram == 0; clicked => { root.set-ram(0); } }
-                for gb in [4, 8, 12, 16]: Chip { y: (parent.height - self.height) / 2; text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
+                for gb in [4, 6, 8, 12, 16]: Chip { y: (parent.height - self.height) / 2; text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
             }
             Row {
                 label: "Java"; hint: root.java-custom ? root.java-path : "";

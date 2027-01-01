@@ -133,7 +133,7 @@ pub(crate) fn save_json<T: Serialize>(path: &Path, v: &T) -> Result<()> {
 }
 
 /// Seçilebilir RAM (GB) ve seçenekte olmayan değerin en yakın küçüğe inmesi (C# `PackCatalog.FitRam`).
-pub const RAM_OPTIONS_GB: [u32; 4] = [4, 8, 12, 16];
+pub const RAM_OPTIONS_GB: [u32; 5] = [4, 6, 8, 12, 16];
 
 pub fn fit_ram(gb: u32) -> u32 {
     if RAM_OPTIONS_GB.contains(&gb) {
@@ -153,7 +153,7 @@ mod tests {
         let back = serde_json::to_value(&s).unwrap();
         assert_eq!(back["theme"], "neon");
         assert_eq!(back["uiScale"], 1.25);
-        assert_eq!((fit_ram(8), fit_ram(10), fit_ram(2), fit_ram(64)), (8, 8, 4, 16));
+        assert_eq!((fit_ram(6), fit_ram(7), fit_ram(8), fit_ram(10), fit_ram(2), fit_ram(64)), (6, 6, 8, 8, 4, 16));
     }
 
     #[test]

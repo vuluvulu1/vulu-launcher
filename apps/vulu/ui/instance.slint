@@ -121,7 +121,7 @@ export component PackPanel inherits Rectangle {
                             Text { text: @tr("Bellek"); color: Theme.ink-soft; font-size: 12px; vertical-alignment: center; }
                             Rectangle { width: 4px; }
                             Chip { text: @tr("Genel ayar ({} GB)", root.default-ram > 0 ? root.default-ram : 4); on: root.ram == 0; clicked => { root.set-ram(0); } }
-                            for gb in [4, 8, 12, 16]: Chip { text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
+                            for gb in [4, 6, 8, 12, 16]: Chip { text: @tr("{} GB", gb); on: root.ram == gb; clicked => { root.set-ram(gb); } }
                         }
                     }
                 }
