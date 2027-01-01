@@ -66,7 +66,7 @@ export component Field inherits Rectangle {
                 edited => { root.edited(self.text); }
             }
             if root.text == "" && !input.has-focus: Text {
-                x: 12px; text: root.placeholder; color: Theme.faint; font-size: 14px; vertical-alignment: center;
+                x: 12px; text: root.placeholder; color: Theme.muted; font-size: 14px; vertical-alignment: center;
             }
         }
     }
@@ -237,7 +237,7 @@ export component NumberField inherits Rectangle {
         accessible-label: root.label;
         edited => { root.edited(self.text); }
     }
-    if root.text == "" && !input.has-focus: Text { text: @tr("oto"); color: Theme.faint; font-size: 12px; }
+    if root.text == "" && !input.has-focus: Text { text: @tr("oto"); color: Theme.muted; font-size: 12px; }
 }
 
 /// Onay kutusu (kurulum ve kaldırma pencereleri).
@@ -355,7 +355,7 @@ export component Tile inherits Rectangle {
         // sabit genişlikli simge dikey yerleşimi daraltmasın diye ayrı kutuda
         Rectangle { height: 18px; Icon { x: 0; name: root.icon; tint: Theme.ink-soft; size: 18px; } }
         Text { text: root.title; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
-        Text { text: root.note; color: Theme.muted; font-size: 11px; overflow: elide; }
+        Text { text: root.note; color: Theme.muted; font-size: 12px; overflow: elide; }
     }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
 }

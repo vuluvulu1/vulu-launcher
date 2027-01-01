@@ -165,12 +165,12 @@ export component ContentBody inherits VerticalLayout {
                     VerticalLayout {
                         alignment: center; spacing: 1px; horizontal-stretch: 1;
                         Text { text: r.title; color: r.enabled ? Theme.ink : Theme.muted; font-size: 13px; overflow: elide; }
-                        Text { text: r.update != "" ? r.meta + " · " + r.update : r.meta; color: r.update != "" ? Theme.accent-edge : Theme.muted; font-size: 11px; overflow: elide; }
+                        Text { text: r.update != "" ? r.meta + " · " + r.update : r.meta; color: r.update != "" ? Theme.accent-edge : Theme.muted; font-size: 12px; overflow: elide; }
                     }
                     if r.locked: Rectangle {
                         width: lk.preferred-width + 18px; height: 22px; y: (parent.height - self.height) / 2; border-radius: 11px;
                         background: Theme.well; border-width: 1px; border-color: Theme.line;
-                        lk := Text { text: @tr("paketten"); color: Theme.muted; font-size: 11px; }
+                        lk := Text { text: @tr("paketten"); color: Theme.muted; font-size: 12px; }
                     }
                     if r.locked: Rectangle { width: 4px; }
                     if r.update != "" && !r.locked && !root.v.picking: GhostButton { y: 8px; height: 30px; text: @tr("Güncelle"); tint: Theme.accent-edge; enabled: root.v.can-change; clicked => { root.update(i); } }

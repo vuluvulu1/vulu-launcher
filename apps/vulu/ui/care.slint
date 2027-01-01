@@ -42,8 +42,8 @@ export component CareBody inherits VerticalLayout {
                     VerticalLayout {
                         spacing: 2px;
                         Text { text: r.title; color: Theme.ink; font-size: 13px; font-weight: 700; wrap: word-wrap; }
-                        if r.detail != "": Text { text: r.detail; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
-                        if r.fix != "": Text { text: r.fix; color: Theme.accent-edge; font-size: 11px; wrap: word-wrap; }
+                        if r.detail != "": Text { text: r.detail; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                        if r.fix != "": Text { text: r.fix; color: Theme.accent-edge; font-size: 12px; wrap: word-wrap; }
                     }
                     if r.install: GhostButton { icon: "download"; text: @tr("Kur"); enabled: !root.busy; clicked => { root.install(i); } }
                     if r.turn-off: GhostButton { text: @tr("Modu kapat"); enabled: !root.busy; clicked => { root.mod-off(i); } }

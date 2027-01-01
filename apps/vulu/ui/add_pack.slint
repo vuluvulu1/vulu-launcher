@@ -42,7 +42,7 @@ component PackCardBig inherits Rectangle {
         y: 100px; height: parent.height - 100px;
         padding-left: 12px; padding-right: 10px; padding-top: 22px; padding-bottom: 10px; spacing: 2px;
         Text { text: root.p.name; color: Theme.ink-bright; font-size: 13.5px; font-weight: 700; overflow: elide; }
-        Text { text: root.mine ? root.job-text : root.p.meta; color: Theme.muted; font-size: 11px; overflow: elide; }
+        Text { text: root.mine ? root.job-text : root.p.meta; color: Theme.muted; font-size: 12px; overflow: elide; }
         if root.mine: Bar { pct: root.job-pct; }
         Rectangle { }
         HorizontalLayout {
@@ -82,7 +82,7 @@ component SourceCard inherits Rectangle {
         VerticalLayout {
             spacing: 1px; alignment: center;
             Text { text: root.title; color: root.active ? Theme.ink-bright : Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
-            Text { text: root.soon ? @tr("yakında") : root.note; color: Theme.muted; font-size: 11px; overflow: elide; }
+            Text { text: root.soon ? @tr("yakında") : root.note; color: Theme.muted; font-size: 12px; overflow: elide; }
         }
     }
     touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }

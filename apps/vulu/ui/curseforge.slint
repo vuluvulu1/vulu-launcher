@@ -21,7 +21,7 @@ export struct CfFileRow {
 component KindTag inherits Text {
     in property <int> kind;
     text: root.kind == 1 ? @tr("beta") : root.kind == 2 ? @tr("alpha") : "";
-    color: Theme.muted; font-size: 11px; vertical-alignment: center;
+    color: Theme.muted; font-size: 12px; vertical-alignment: center;
 }
 
 /// CurseForge ekranının görünümü (Rust `ui::render` doldurur).
@@ -79,7 +79,7 @@ export component CfBody inherits VerticalLayout {
     }
     if !root.v.detail-open && !root.content-mode: HorizontalLayout {
         spacing: 4px; height: 28px;
-        Text { text: @tr("Yükleyici"); color: Theme.muted; font-size: 11px; vertical-alignment: center; width: 60px; }
+        Text { text: @tr("Yükleyici"); color: Theme.muted; font-size: 12px; vertical-alignment: center; width: 60px; }
         Chip { text: @tr("Hepsi"); on: root.v.loader == 0; clicked => { root.set-loader(0); } }
         Chip { text: "Forge"; on: root.v.loader == 1; clicked => { root.set-loader(1); } }
         Chip { text: "NeoForge"; on: root.v.loader == 2; clicked => { root.set-loader(2); } }
@@ -89,7 +89,7 @@ export component CfBody inherits VerticalLayout {
     }
     if !root.v.detail-open: HorizontalLayout {
         spacing: 4px; height: 28px;
-        Text { text: @tr("Sıralama"); color: Theme.muted; font-size: 11px; vertical-alignment: center; width: 60px; }
+        Text { text: @tr("Sıralama"); color: Theme.muted; font-size: 12px; vertical-alignment: center; width: 60px; }
         Chip { text: @tr("Popüler"); on: root.v.sort == 0; clicked => { root.set-sort(0); } }
         Chip { text: @tr("İndirme"); on: root.v.sort == 1; clicked => { root.set-sort(1); } }
         Chip { text: @tr("Yeni"); on: root.v.sort == 2; clicked => { root.set-sort(2); } }
@@ -120,12 +120,12 @@ export component CfBody inherits VerticalLayout {
                     HorizontalLayout {
                         spacing: 8px;
                         Text { text: r.name; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
-                        Text { text: r.meta; color: Theme.muted; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                        Text { text: r.meta; color: Theme.muted; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
                         if root.content-mode: PrimaryButton {
                             width: 60px; height: 28px; text: @tr("Kur"); enabled: root.v.can-install; clicked => { root.install-row(i); }
                         }
                     }
-                    Text { text: r.summary; color: Theme.muted; font-size: 11px; overflow: elide; }
+                    Text { text: r.summary; color: Theme.muted; font-size: 12px; overflow: elide; }
                 }
                 }
                 row-touch := TouchArea { enabled: !root.content-mode; clicked => { root.open(i); } mouse-cursor: pointer; }
@@ -144,11 +144,11 @@ export component CfBody inherits VerticalLayout {
         GhostButton { icon: "left"; text: @tr("Geri"); clicked => { root.back(); } }
         Text { text: root.v.detail-name; color: Theme.ink-bright; font-size: 17px; font-weight: 600; vertical-alignment: center; overflow: elide; }
     }
-    if root.v.detail-open && root.v.detail-note != "": Text { text: root.v.detail-note; color: Theme.danger-soft; font-size: 11px; wrap: word-wrap; }
+    if root.v.detail-open && root.v.detail-note != "": Text { text: root.v.detail-note; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
     if root.v.detail-open: Scroll {
         height: 74px;
         content-height: desc.preferred-height;
-        desc := Text { width: parent.width; text: root.v.detail-text; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
+        desc := Text { width: parent.width; text: root.v.detail-text; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
     }
     if root.v.detail-open: Scroll {
         vertical-stretch: 1;
@@ -164,9 +164,9 @@ export component CfBody inherits VerticalLayout {
                 HorizontalLayout {
                     padding-left: 8px; padding-right: 8px; spacing: 8px;
                     Text { text: f.name; color: Theme.ink; font-size: 12px; vertical-alignment: center; overflow: elide; }
-                    Text { text: f.mc; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                    Text { text: f.mc; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                     KindTag { kind: f.kind; }
-                    if f.manual: Text { text: @tr("elle indirilir"); color: Theme.danger-soft; font-size: 11px; vertical-alignment: center; }
+                    if f.manual: Text { text: @tr("elle indirilir"); color: Theme.danger-soft; font-size: 12px; vertical-alignment: center; }
                 }
                 vtouch := TouchArea { clicked => { root.select-file(i); } mouse-cursor: pointer; }
             }
@@ -206,9 +206,9 @@ export component CfVersionsBody inherits VerticalLayout {
                 HorizontalLayout {
                     padding-left: 8px; padding-right: 6px; spacing: 8px;
                     Text { text: f.name; color: Theme.ink; font-size: 12px; vertical-alignment: center; overflow: elide; }
-                    Text { text: f.mc; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                    Text { text: f.mc; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                     KindTag { kind: f.kind; }
-                    if f.manual: Text { text: @tr("elle indirilir"); color: Theme.danger-soft; font-size: 11px; vertical-alignment: center; }
+                    if f.manual: Text { text: @tr("elle indirilir"); color: Theme.danger-soft; font-size: 12px; vertical-alignment: center; }
                     GhostButton { y: 4px; height: 28px; text: @tr("Bu sürüme geç"); enabled: root.v.enabled && !f.manual; clicked => { root.choose(i); } }
                 }
             }

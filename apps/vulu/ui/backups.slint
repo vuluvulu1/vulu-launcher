@@ -68,7 +68,7 @@ export component BackupsBody inherits VerticalLayout {
                     VerticalLayout {
                         padding-left: 10px; padding-right: 8px; alignment: center; spacing: 1px;
                         Text { text: w.name; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
-                        Text { text: w.deleted ? @tr("dünya silinmiş") : w.size; color: w.deleted ? Theme.danger : Theme.muted; font-size: 11px; }
+                        Text { text: w.deleted ? @tr("dünya silinmiş") : w.size; color: w.deleted ? Theme.danger : Theme.muted; font-size: 12px; }
                     }
                     wt := TouchArea { clicked => { root.select-world(i); } mouse-cursor: pointer; }
                 }
@@ -108,7 +108,7 @@ export component BackupsBody inherits VerticalLayout {
                             VerticalLayout {
                                 alignment: center; spacing: 1px; horizontal-stretch: 1;
                                 Text { text: b.when; color: Theme.ink; font-size: 13px; }
-                                Text { text: b.detail; color: Theme.muted; font-size: 11px; overflow: elide; }
+                                Text { text: b.detail; color: Theme.muted; font-size: 12px; overflow: elide; }
                             }
                             if root.confirm-file != b.file: GhostButton {
                                 y: (parent.height - self.height) / 2; height: 30px;
@@ -144,7 +144,7 @@ export component BackupsBody inherits VerticalLayout {
         spacing: 8px; height: 30px;
         Text {
             text: root.enabled || root.busy ? "" : @tr("Oyun açıkken ya da başka iş sürerken yedekleme kapalı.");
-            color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
+            color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
         }
         GhostButton { height: 30px; icon: "folder"; text: @tr("Yedek klasörü"); clicked => { root.open-folder(); } }
     }

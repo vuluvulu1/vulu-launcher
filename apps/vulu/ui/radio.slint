@@ -98,12 +98,12 @@ export component RadioBody inherits VerticalLayout {
                     padding-left: 10px; padding-right: 40px; spacing: 8px;
                     if r.current: Icon { name: "music"; tint: Theme.accent; size: 14px; y: (parent.height - self.height) / 2; }
                     Text { text: r.name; color: r.current ? Theme.ink-bright : Theme.ink; font-size: 13px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                    Text { text: r.detail; color: r.current ? Theme.accent : Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 200px; }
+                    Text { text: r.detail; color: r.current ? Theme.accent : Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; max-width: 200px; }
                 }
                 rt := TouchArea { clicked => { root.pick(i); } mouse-cursor: pointer; }
                 IconButton {
                     x: parent.width - 34px; y: 3px; width: 28px; height: 28px;
-                    icon: r.star ? "star-on" : "star"; tint: r.star ? Theme.accent : Theme.faint;
+                    icon: r.star ? "star-on" : "star"; tint: r.star ? Theme.accent : Theme.muted;
                     label: r.star ? @tr("Favorilerden çıkar") : @tr("Favorilere ekle");
                     clicked => { root.star(i); }
                 }

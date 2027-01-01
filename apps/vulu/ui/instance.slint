@@ -27,7 +27,7 @@ component PanelTab inherits Rectangle {
         }
         if root.badge != "": Rectangle {
             y: (parent.height - 18px) / 2; height: 18px; width: bt.preferred-width + 14px; border-radius: 9px; background: Theme.card;
-            bt := Text { text: root.badge; color: Theme.muted; font-size: 10.5px; }
+            bt := Text { text: root.badge; color: Theme.muted; font-size: 11px; }
         }
     }
     Rectangle { y: parent.height - 2px; height: 2px; background: root.on ? Theme.accent : transparent; animate background { duration: Theme.quick; } }
@@ -110,7 +110,7 @@ export component PackPanel inherits Rectangle {
                         alignment: end; padding-right: 32px;
                         Rectangle {
                             height: 20px; width: rw.preferred-width + 16px; border-radius: 6px; background: Theme.glass.with-alpha(0.85);
-                            rw := Text { text: root.ram-warning; color: Theme.danger-soft; font-size: 11px; vertical-alignment: center; }
+                            rw := Text { text: root.ram-warning; color: Theme.danger-soft; font-size: 12px; vertical-alignment: center; }
                         }
                     }
                     // resmin üstünde okunsun diye kendi koyu zemininde
@@ -196,8 +196,8 @@ export component ManualBody inherits VerticalLayout {
                         VerticalLayout {
                             alignment: center; spacing: 1px; horizontal-stretch: 1; min-width: 0;
                             Text { text: f.title; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
-                            Text { text: f.file; color: Theme.muted; font-size: 11px; overflow: elide; }
-                            if f.status != "": Text { text: f.status; color: Theme.accent; font-size: 11px; overflow: elide; }
+                            Text { text: f.file; color: Theme.muted; font-size: 12px; overflow: elide; }
+                            if f.status != "": Text { text: f.status; color: Theme.accent; font-size: 12px; overflow: elide; }
                         }
                         GhostButton { width: 150px; y: (parent.height - self.height) / 2; icon: "globe"; text: @tr("Tarayıcıda aç"); clicked => { root.open-url(f.url); } }
                     }
@@ -249,7 +249,7 @@ export component UpdateBody inherits VerticalLayout {
                     }
                     Text { text: r.title; color: r.kind == 2 ? Theme.muted : Theme.ink; font-size: 12.5px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0; }
                     if r.detail != "": Text {
-                        text: r.detail; color: Theme.muted; font-size: 11px; vertical-alignment: center; horizontal-alignment: right;
+                        text: r.detail; color: Theme.muted; font-size: 12px; vertical-alignment: center; horizontal-alignment: right;
                         overflow: elide; max-width: 190px; horizontal-stretch: 0;
                     }
                 }

@@ -54,7 +54,7 @@ export component CreateBody inherits VerticalLayout {
     if root.name-only: Rectangle { vertical-stretch: 1; }
     if !root.name-only: HorizontalLayout {
         spacing: 4px; height: 28px;
-        Text { text: @tr("Yükleyici"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+        Text { text: @tr("Yükleyici"); color: Theme.muted; font-size: 12px; vertical-alignment: center; }
         Chip { text: "Vanilla"; on: root.v.loader == 0; clicked => { root.pick-loader(0); } }
         Chip { text: "Fabric"; on: root.v.loader == 1; clicked => { root.pick-loader(1); } }
         Chip { text: "Forge"; on: root.v.loader == 2; clicked => { root.pick-loader(2); } }
@@ -68,7 +68,7 @@ export component CreateBody inherits VerticalLayout {
             spacing: 2px; horizontal-stretch: 3; min-width: 0; preferred-width: 0;
             HorizontalLayout {
                 spacing: 4px; height: 28px;
-                Text { text: @tr("Minecraft sürümü"); color: Theme.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                Text { text: @tr("Minecraft sürümü"); color: Theme.muted; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                 Chip { text: @tr("Yayın"); on: root.v.kind == 0; clicked => { root.pick-kind(0); } }
                 Chip { text: "Snapshot"; on: root.v.kind == 1; clicked => { root.pick-kind(1); } }
                 Chip { text: @tr("Alfa ve beta"); on: root.v.kind == 2; clicked => { root.pick-kind(2); } }
@@ -91,7 +91,7 @@ export component CreateBody inherits VerticalLayout {
         }
         if root.v.loader != 0: VerticalLayout {
             spacing: 2px; horizontal-stretch: 2; min-width: 0; preferred-width: 0;
-            Text { height: 28px; text: @tr("Yükleyici sürümü"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+            Text { height: 28px; text: @tr("Yükleyici sürümü"); color: Theme.muted; font-size: 12px; vertical-alignment: center; }
             Scroll {
                 content-height: ll.preferred-height;
                 ll := VerticalLayout {
@@ -103,7 +103,7 @@ export component CreateBody inherits VerticalLayout {
     }
     if root.editing && !root.name-only: Text {
         text: @tr("Sürüm değişince modlar uyumsuz kalabilir. Daha eski bir sürüme dönmek dünyaları bozabilir; önce yedek al.");
-        color: Theme.muted; font-size: 11.5px; wrap: word-wrap;
+        color: Theme.muted; font-size: 12px; wrap: word-wrap;
     }
     if root.v.status != "": Text {
         text: root.v.status; color: root.v.error ? Theme.danger-soft : Theme.muted; font-size: 12px; wrap: word-wrap;

@@ -34,7 +34,7 @@ export component ConsoleBody inherits VerticalLayout {
                 width: parent.width;
                 text: root.text == "" ? @tr("Henüz çıktı yok.") : root.text;
                 read-only: true; single-line: false; wrap: word-wrap;
-                font-family: Theme.mono; font-size: 11px; color: root.text == "" ? Theme.muted : Theme.ink;
+                font-family: Theme.mono; font-size: 12px; color: root.text == "" ? Theme.muted : Theme.ink;
                 accessible-label: @tr("Konsol");
             }
         }
@@ -56,7 +56,7 @@ export component ConsoleBody inherits VerticalLayout {
             text: root.share-text; read-only: true; single-line: true; color: Theme.accent; font-size: 12px;
             horizontal-stretch: 1; accessible-label: @tr("Günlük bağlantısı");
         }
-        Text { text: root.link-copied ? @tr("Panoya kopyalandı ✓") : ""; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+        Text { text: root.link-copied ? @tr("Panoya kopyalandı ✓") : ""; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
     }
     HorizontalLayout {
         spacing: 8px; alignment: end;
