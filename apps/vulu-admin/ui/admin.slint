@@ -134,7 +134,7 @@ export component AdminWindow inherits Window {
                 drop-shadow-blur: 30px; drop-shadow-color: #00000090; drop-shadow-offset-y: 10px;
                 VerticalLayout {
                     padding: 26px; spacing: 10px;
-                    Text { text: "vulu Admin"; font-family: Theme.serif; font-size: 28px; font-weight: 600; color: Theme.ink-bright; horizontal-alignment: center; }
+                    Text { text: "vulu Admin"; font-size: 28px; font-weight: 600; color: Theme.ink-bright; horizontal-alignment: center; }
                     Text { text: "Giriş launcher'la ortaktır; admin hesabı gerekir."; color: Theme.muted; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }
                     Field { label: "Kullanıcı adı"; text <=> root.login-user; }
                     Field { label: "Şifre"; secret: true; text <=> root.login-pass; accepted => { root.login(); } }
@@ -151,7 +151,7 @@ export component AdminWindow inherits Window {
         padding: 14px; spacing: 10px;
         HorizontalLayout {
             spacing: 10px;
-            Text { text: "vulu Admin"; font-family: Theme.serif; font-size: 22px; font-weight: 600; color: Theme.ink-bright; vertical-alignment: center; }
+            Text { text: "vulu Admin"; font-size: 22px; font-weight: 600; color: Theme.ink-bright; vertical-alignment: center; }
             Text { text: root.user; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
             Rectangle { horizontal-stretch: 1; }
             Text { text: root.root-dir; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 320px; }
@@ -197,7 +197,7 @@ export component AdminWindow inherits Window {
                 if root.detail-kind < 0: Text { text: "Soldan bir paket ya da instance seç."; color: Theme.muted; }
                 if root.detail-kind >= 0: VerticalLayout {
                     spacing: 8px;
-                    Text { text: root.detail-title; font-family: Theme.serif; font-size: 22px; font-weight: 600; color: Theme.ink-bright; overflow: elide; }
+                    Text { text: root.detail-title; font-size: 22px; font-weight: 600; color: Theme.ink-bright; overflow: elide; }
                     Text { text: root.detail-text; color: Theme.ink-soft; font-size: 12px; wrap: word-wrap; }
                 }
                 if root.detail-kind == 0: VerticalLayout {

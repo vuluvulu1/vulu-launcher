@@ -450,9 +450,6 @@ fn run() -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let h = rt.handle().clone();
     let ui = AdminWindow::new()?;
-    if cfg!(windows) {
-        ui.global::<Theme>().set_serif("Georgia".into());
-    }
     APP.with(|a| a.borrow_mut().root = ctx.initial_root());
     wire(&ui, &h, &ctx);
 
