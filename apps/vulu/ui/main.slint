@@ -282,6 +282,7 @@ export component MainWindow inherits Window {
     in property <bool> account-ok;
     in property <bool> account-busy;
     callback pick-skin(bool);
+    callback ely-skin(string);
     callback reset-skin();
     callback set-skin-model(bool);
     callback change-password(string, string, string);
@@ -667,6 +668,8 @@ export component MainWindow inherits Window {
             account: root.account; skin: root.skin; has-skin: root.has-skin; slim: root.skin-slim;
             msg: root.account-msg; msg-ok: root.account-ok; busy: root.account-busy;
             pick-skin(s) => { root.pick-skin(s); }
+            open: root.modal == 4;
+            ely-skin(n) => { root.ely-skin(n); }
             reset-skin => { root.reset-skin(); }
             set-model(s) => { root.set-skin-model(s); }
             change-password(c, a, b) => { root.change-password(c, a, b); }

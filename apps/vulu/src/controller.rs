@@ -87,6 +87,8 @@ pub enum Cmd {
     ChangePassword { current: String, new: String },
     /// Dosya seçiciyle skin yükle (model: ince mi).
     PickSkin { slim: bool },
+    /// Skini Ely.by'daki bu addan al.
+    ElySkin(String),
     ResetSkin,
     SetSkinModel(bool),
     /// Dosya seçiciyle Java seç.
@@ -1125,6 +1127,13 @@ impl Worker {
                 let r = match pick_file(t(Msg::PickSkin), "PNG", &["png"]).await {
                     None => Ok(String::new()),
                     Some(path) => self.upload_skin(&path, slim).await,
+                };
+                self.account_done(r, true).await;
+            }
+            Cmd::ElySkin(nick) => {
+                let r = match vulu_auth::ely_skin(&self.net, vulu_auth::ELY_URL, &nick).await {
+                    Ok((png, slim)) => vulu_auth::upload_skin(&self.net, png, slim).await.map(|_| t(Msg::SkinUploaded).to_string()),
+                    Err(e) => Err(e),
                 };
                 self.account_done(r, true).await;
             }

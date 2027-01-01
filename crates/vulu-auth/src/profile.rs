@@ -88,6 +88,36 @@ pub async fn set_skin_model(net: &Net, slim: bool) -> Result<()> {
     Ok(())
 }
 
+/// Ely.by'ın skin sunucusu.
+pub const ELY_URL: &str = "https://skinsystem.ely.by";
+
+/// Oyuncunun Ely.by'daki skini: PNG ve ince kol modeli mi.
+pub async fn ely_skin(net: &Net, base: &str, nick: &str) -> Result<(Bytes, bool)> {
+    let nick = nick.trim();
+    if nick.is_empty() {
+        return Err(Error::Invalid("Ely.by kullanıcı adını yaz.".into()));
+    }
+    let encoded: String = nick.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    let resp = net.send(vulu_net::Request::get(&format!("{base}/textures/{encoded}"))).await?.error_for_status().map_err(vulu_net::Error::from)?;
+    // Skini olmayan ya da bilinmeyen ad: 204, boş gövde
+    let body = resp.bytes().await.map_err(vulu_net::Error::from)?;
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    let Some(url) = v["SKIN"]["url"].as_str() else {
+        return Err(Error::Invalid(format!("Ely.by'da {nick} adına bir skin yok.")));
+    };
+    // Cevaptaki adres http; aynı dosya https'te de var
+    let url = match url.strip_prefix("http://ely.by/") {
+        Some(path) => format!("https://ely.by/{path}"),
+        None => url.to_string(),
+    };
+    if !url.starts_with("https://ely.by/") && !url.starts_with(&format!("{base}/")) {
+        return Err(Error::Invalid("Ely.by beklenmeyen bir skin adresi verdi.".into()));
+    }
+    let png = net.get_bytes(&url).await?;
+    check_skin(&png)?;
+    Ok((png, v["SKIN"]["metadata"]["model"].as_str() == Some("slim")))
+}
+
 /// Skin resmi (herkese açık, içerik değişmez).
 pub async fn skin_png(net: &Net, hash: &str) -> Result<Bytes> {
     let base = net.server().map(vulu_net::ServerConfig::api_base).unwrap_or_default();
@@ -161,6 +191,34 @@ mod tests {
         let seen = srv.seen.lock().unwrap()[0].clone();
         assert_eq!((seen.method.as_str(), seen.path.as_str()), ("PUT", "/api/users/me/skin?model=slim"));
         assert_eq!(seen.content_type.as_deref(), Some("image/png"));
+    }
+
+    #[tokio::test]
+    async fn ely_skin_is_fetched_with_its_model() {
+        let port = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0));
+        let p = port.clone();
+        let srv = serve(move |_, path| {
+            let at = format!("http://127.0.0.1:{}", p.load(std::sync::atomic::Ordering::SeqCst));
+            match path {
+                "/textures/ali%5F1" => Reply::json(&format!(r#"{{"SKIN":{{"url":"{at}/s.png","metadata":{{"model":"slim"}}}}}}"#)),
+                "/textures/klasik" => Reply::json(&format!(r#"{{"SKIN":{{"url":"{at}/s.png"}}}}"#)),
+                "/textures/hd" => Reply::json(&format!(r#"{{"SKIN":{{"url":"{at}/hd.png"}}}}"#)),
+                "/textures/baska" => Reply::json(r#"{"SKIN":{"url":"https://evil.example/s.png"}}"#),
+                "/s.png" => Reply { status: 200, content_type: "image/png", body: png(64, 64) },
+                "/hd.png" => Reply { status: 200, content_type: "image/png", body: png(512, 512) },
+                _ => Reply::status(204, ""),
+            }
+        })
+        .await;
+        port.store(srv.port, std::sync::atomic::Ordering::SeqCst);
+        let (net, base) = (local_net(1), format!("http://127.0.0.1:{}", srv.port));
+        assert_eq!(ely_skin(&net, &base, " ali_1 ").await.unwrap(), (png(64, 64).into(), true));
+        assert!(!ely_skin(&net, &base, "klasik").await.unwrap().1);
+        let text = async |n: &str| ely_skin(&net, &base, n).await.unwrap_err().to_string();
+        assert!(text("hd").await.contains("64×64"));
+        assert!(text("yok").await.contains("yok adına bir skin yok"));
+        assert!(text("baska").await.contains("beklenmeyen"));
+        assert!(text("  ").await.contains("adını yaz"));
     }
 
     #[tokio::test]

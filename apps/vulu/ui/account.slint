@@ -11,15 +11,20 @@ export component AccountBody inherits HorizontalLayout {
     in property <bool> msg-ok;
     in property <bool> busy;
     callback pick-skin(bool);
+    callback ely-skin(string);
     callback reset-skin();
     callback set-model(bool);
     callback change-password(string, string, string);
     callback logout();
     spacing: 18px;
+    /// Katman açık mı: kapanınca Ely.by alanı da kapanır.
+    in property <bool> open;
+    property <bool> ely;
+    changed open => { root.ely = false; }
 
     // başarılı şifre değişikliğinden sonra alanlar temizlenir
     changed msg-ok => {
-        if (root.msg-ok) { cur.text = ""; new1.text = ""; new2.text = ""; }
+        if (root.msg-ok) { cur.text = ""; new1.text = ""; new2.text = ""; root.ely = false; }
     }
 
     VerticalLayout {
@@ -43,9 +48,19 @@ export component AccountBody inherits HorizontalLayout {
     VerticalLayout {
         spacing: 8px;
         Text { text: root.account; font-size: 22px; font-weight: 600; color: Theme.ink-bright; }
-        HorizontalLayout {
+        if root.ely: HorizontalLayout {
+            spacing: 8px; height: 34px;
+            nick := Field {
+                height: 34px; placeholder: @tr("Ely.by kullanıcı adı"); text: root.account;
+                accepted => { if (!root.busy) { root.ely-skin(self.text); } }
+            }
+            PrimaryButton { height: 34px; text: root.busy ? @tr("Bekle…") : @tr("Ely.by'dan al"); enabled: !root.busy; clicked => { root.ely-skin(nick.text); } }
+            GhostButton { text: @tr("Vazgeç"); clicked => { root.ely = false; } }
+        }
+        if !root.ely: HorizontalLayout {
             spacing: 8px; alignment: start;
             GhostButton { icon: "download"; text: @tr("Skin yükle"); enabled: !root.busy; clicked => { root.pick-skin(root.slim); } }
+            GhostButton { text: @tr("Ely.by'dan al"); enabled: !root.busy; clicked => { root.ely = true; } }
             GhostButton { text: @tr("Varsayılana dön"); enabled: !root.busy && root.has-skin; clicked => { root.reset-skin(); } }
         }
         Rectangle { height: 1px; background: Theme.line; }

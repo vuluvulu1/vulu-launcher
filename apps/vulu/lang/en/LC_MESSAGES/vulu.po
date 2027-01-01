@@ -187,6 +187,12 @@ msgstr "Later"
 msgid "Güncellenemedi"
 msgstr "Update failed"
 
+msgid "Ely.by'dan al"
+msgstr "Get from Ely.by"
+
+msgid "Ely.by kullanıcı adı"
+msgstr "Ely.by username"
+
 msgid "Varsayılana dön"
 msgstr "Reset to default"
 

@@ -10,7 +10,7 @@ mod store;
 pub mod community;
 pub mod dm;
 
-pub use profile::{Announcement, Me, announcement, check_skin, me, reset_skin, set_skin_model, skin_png, upload_skin};
+pub use profile::{Announcement, ELY_URL, Me, announcement, check_skin, ely_skin, me, reset_skin, set_skin_model, skin_png, upload_skin};
 pub use session::{GameSession, SkinState, agent_args, game_session};
 pub use store::{KeyringStore, MemoryStore, SecretStore};
 

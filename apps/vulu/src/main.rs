@@ -1225,6 +1225,10 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        ui.on_ely_skin(move |nick| act(&|h| h.on_account(Cmd::ElySkin(nick.to_string()))));
+    }
+    {
+        let act = act.clone();
         ui.on_reset_skin(move || act(&|h| h.on_account(Cmd::ResetSkin)));
     }
     {
