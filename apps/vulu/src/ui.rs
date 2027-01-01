@@ -444,7 +444,7 @@ pub fn sync_backdrop(ui: &MainWindow, h: &Home) {
         }
         _ => crate::backdrop::Scene::Door,
     };
-    crate::backdrop::sync(ui, scene, art, instances, h.settings.pack_fx);
+    crate::backdrop::sync(ui, scene, art, instances);
 }
 
 /// Ekran kartı yalnız pencere görünürken ve oyun kapalıyken kullanılabilir.

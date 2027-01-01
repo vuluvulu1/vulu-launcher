@@ -32,7 +32,6 @@ mod taskbar;
 mod takeover;
 mod tray;
 mod ui;
-mod wipe;
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -1399,10 +1398,19 @@ fn play_paper_opening(ui: &MainWindow, timer: &slint::Timer, health: Option<std:
     health_after_show(health);
     let (weak, shown, sig) = (ui.as_weak(), Instant::now(), signature::Signature::new());
     let (mut written, mut left) = (false, false);
+    // tıklanınca yazı kesilmez: kalem hızlanıp bitirir, açılış aynı yumuşak sonla geçer
+    let hurry = std::rc::Rc::new(std::cell::Cell::new(false));
+    ui.on_skip_opening({
+        let hurry = hurry.clone();
+        move || hurry.set(true)
+    });
+    let (mut pen_ms, mut last) = (0.0f32, Instant::now());
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(16), move || {
         let Some(ui) = weak.upgrade().filter(|_| !left) else { return };
         if !written {
-            let ms = shown.elapsed().as_secs_f32() * 1000.0;
+            pen_ms += last.elapsed().as_secs_f32() * 1000.0 * if hurry.get() { 4.0 } else { 1.0 };
+            last = Instant::now();
+            let ms = pen_ms;
             let f = sig.frame(ms);
             ui.set_pen_commands(f.pen.into());
             for (i, k) in f.ink.iter().enumerate() {
@@ -1417,7 +1425,7 @@ fn play_paper_opening(ui: &MainWindow, timer: &slint::Timer, health: Option<std:
             }
             written = ms > signature::DONE_MS;
         }
-        if !written || !splash::paper_leaves(shown.elapsed(), screen_ready(&ui)) {
+        if !written || !splash::paper_leaves(shown.elapsed(), screen_ready(&ui), hurry.get()) {
             return;
         }
         left = true;

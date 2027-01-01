@@ -17,8 +17,9 @@ export component PaperOpening inherits Rectangle {
     property <float> fly: root.leaving && root.home ? 1 : 0;
     animate fly { duration: 800ms; delay: 90ms; easing: ease-in-out; }
     property <length> big: min(root.width * 0.37, 620px);
-    // arkasındaki ekrana tıklanmasın
-    TouchArea { }
+    callback skip();
+    // arkasındaki ekrana tıklanmasın; tıklama açılışı çabuklaştırır
+    TouchArea { clicked => { root.skip(); } }
     Rectangle {
         background: #1d140d;
         opacity: root.leaving ? 0 : 1;
