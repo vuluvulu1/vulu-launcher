@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { GhostButton, Chip, NumberField, Field } from "widgets.slint";
+import { Scroll, GhostButton, Chip, NumberField, Field } from "widgets.slint";
 import { Row, Section } from "settings.slint";
 import { InstanceRow } from "home.slint";
 import { CreateBody, CreateView } from "create_instance.slint";
@@ -64,7 +64,7 @@ export component PackSettingsBody inherits VerticalLayout {
         pick-lv(i) => { root.pick-lv(i); }
         submit(n) => { root.submit(n); }
     }
-    if !root.editing: Flickable {
+    if !root.editing: Scroll {
         vertical-stretch: 1; min-height: 0;
         content-height: body.preferred-height;
         body := VerticalLayout {

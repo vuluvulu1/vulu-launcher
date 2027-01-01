@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon } from "icons.slint";
-import { GhostButton, PrimaryButton, Link, Bar } from "widgets.slint";
+import { Scroll, GhostButton, PrimaryButton, Link, Bar } from "widgets.slint";
 
 /// Launcher güncellemesi (katman 17).
 /// kind: 1 yeni sürüm hazır, 2 oyun kapanınca güncellenecek, 3 iniyor, 4 başarısız.
@@ -14,7 +14,7 @@ export component LauncherUpdateBody inherits VerticalLayout {
     spacing: 12px;
     if root.notes != "": Rectangle {
         vertical-stretch: 1; border-radius: Theme.radius; background: Theme.well; clip: true;
-        Flickable {
+        Scroll {
             content-height: notes-text.preferred-height + 24px;
             notes-text := Text { x: 14px; y: 12px; width: parent.width - 28px; text: root.notes; color: Theme.ink; font-size: 13px; wrap: word-wrap; }
         }

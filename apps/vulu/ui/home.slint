@@ -1,6 +1,6 @@
 import { Wordmark } from "wordmark.slint";
 import { Theme } from "theme.slint";
-import { Icon, IconButton, Tip, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot, Bar } from "widgets.slint";
+import { Scroll, Icon, IconButton, Tip, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot, Bar } from "widgets.slint";
 import { HomeBoxes, BoxesView } from "boxes.slint";
 
 export struct InstanceRow {
@@ -301,7 +301,7 @@ export component HomeScreen inherits Rectangle {
         Rectangle { x: parent.width - 1px; width: 1px; background: #ffffff14; }
         Wordmark { visible: root.logo; x: 16px; y: 11px; width: 64px; ink: Theme.quantum ? @linear-gradient(100deg, #ffffff 0%, #d6ecff 55%, #cfc4ff 100%) : Theme.ink-bright; }
         Heading { x: 18px; y: 50px; height: 14px; text: @tr("PAKETLER"); }
-        packs := Flickable {
+        packs := Scroll {
             x: 10px; y: 72px; width: parent.width - 20px; height: parent.height - self.y - 58px - root.install-h - root.job-h;
             content-height: list.preferred-height;
             // basılı sürükleme paketi taşır; liste tekerlek ve dokunmayla kayar

@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip, Field } from "widgets.slint";
+import { Scroll, PrimaryButton, GhostButton, Chip, Field } from "widgets.slint";
 
 /// Oluşturma formunun görünümü (Rust `ui::render` doldurur).
 export struct CreateView {
@@ -74,7 +74,7 @@ export component CreateBody inherits VerticalLayout {
                 Chip { text: @tr("Alfa ve beta"); on: root.v.kind == 2; clicked => { root.pick-kind(2); } }
             }
             // yüzlerce snapshot var: yalnız görünen satırlar çizilir
-            list := Flickable {
+            list := Scroll {
                 property <int> first: max(0, floor(-self.content-y / 30px));
                 content-height: root.v.mc.length * 30px;
                 property <int> kind: root.v.kind;
@@ -92,7 +92,7 @@ export component CreateBody inherits VerticalLayout {
         if root.v.loader != 0: VerticalLayout {
             spacing: 2px; horizontal-stretch: 2; min-width: 0; preferred-width: 0;
             Text { height: 28px; text: @tr("Yükleyici sürümü"); color: Theme.muted; font-size: 11px; vertical-alignment: center; }
-            Flickable {
+            Scroll {
                 content-height: ll.preferred-height;
                 ll := VerticalLayout {
                     alignment: start; spacing: 2px;

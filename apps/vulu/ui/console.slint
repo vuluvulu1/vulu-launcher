@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { GhostButton, PrimaryButton } from "widgets.slint";
+import { Scroll, GhostButton, PrimaryButton } from "widgets.slint";
 
 /// Oyun çıktısının son 2000 satırı; Kopyala ve günlük klasörü.
 export component ConsoleBody inherits VerticalLayout {
@@ -27,7 +27,7 @@ export component ConsoleBody inherits VerticalLayout {
     }
     Rectangle {
         background: Theme.paper-deep; border-width: 1px; border-color: Theme.line; border-radius: 10px;
-        flick := Flickable {
+        flick := Scroll {
             x: 10px; y: 6px; width: parent.width - 20px; height: parent.height - 12px;
             content-height: out.preferred-height;
             out := TextInput {

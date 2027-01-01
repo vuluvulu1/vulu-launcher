@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Icon, IconButton, Heading, PrimaryButton } from "widgets.slint";
+import { Scroll, Icon, IconButton, Heading, PrimaryButton } from "widgets.slint";
 import { InfoRow } from "pack_info.slint";
 
 export struct ModRow { name: string, version: string, on: bool }
@@ -161,7 +161,7 @@ component HomeBox inherits Rectangle {
             }
             if root.v.mods.length == 0: Note { y: mod-area.top; text: root.v.search ? @tr("Eşleşen mod yok.") : @tr("Bu pakette mod yok."); }
             // yalnız görünen satırlar kurulur: yüzlerce modda da hafif
-            list := Flickable {
+            list := Scroll {
                 y: mod-area.top; width: parent.width; height: max(0px, parent.height - self.y - 6px);
                 content-height: root.v.mods.length * 25px;
                 mouse-drag-pan-enabled: false;
@@ -180,11 +180,6 @@ component HomeBox inherits Rectangle {
                         Text { text: m.on ? m.version : @tr("kapalı"); color: Theme.dim; font-size: 11.5px; vertical-alignment: center; horizontal-stretch: 0; overflow: elide; max-width: 96px; }
                     }
                 }
-            }
-            if list.content-height > list.height: Rectangle {
-                x: parent.width - 5px; width: 3px; border-radius: 1.5px; background: #ffffff33;
-                height: max(18px, list.height * (list.height / list.content-height));
-                y: list.y + (list.height - self.height) * clamp(-list.content-y / max(1px, list.content-height - list.height), 0, 1);
             }
         }
     }
@@ -219,7 +214,7 @@ export component HomeBoxes inherits Rectangle {
     callback open(int);
     changed room => { root.resized(); }
 
-    if !root.v.pick: col := Flickable {
+    if !root.v.pick: col := Scroll {
         y: 0; width: parent.width; height: root.room;
         content-height: root.v.total;
         mouse-drag-pan-enabled: false;
@@ -268,7 +263,7 @@ export component HomeBoxes inherits Rectangle {
         y: 0; width: parent.width; height: min(root.room, 34px + 7 * 50px + 6px);
         border-radius: Theme.radius-lg; background: Theme.glass.with-alpha(0.92); clip: true;
         Heading { x: 12px; y: 0; height: 34px; text: @tr("KUTULAR"); color: Theme.ink-soft; }
-        Flickable {
+        Scroll {
             y: 34px; width: parent.width; height: parent.height - 40px; content-height: 7 * 50px;
             mouse-drag-pan-enabled: false;
             for p[i] in root.v.places: Rectangle {

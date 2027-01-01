@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { JobStrip, PrimaryButton, GhostButton, Chip, Field, Icon, Thumb } from "widgets.slint";
+import { Scroll, JobStrip, PrimaryButton, GhostButton, Chip, Field, Icon, Thumb } from "widgets.slint";
 
 export struct CfRow {
     name: string,
@@ -101,7 +101,7 @@ export component CfBody inherits VerticalLayout {
         text: root.v.status; color: root.v.error ? Theme.danger : Theme.muted; font-size: 12px; wrap: word-wrap;
         accessible-role: text;
     }
-    if !root.v.detail-open: Flickable {
+    if !root.v.detail-open: Scroll {
         vertical-stretch: 1;
         content-height: list.preferred-height;
         list := VerticalLayout {
@@ -145,12 +145,12 @@ export component CfBody inherits VerticalLayout {
         Text { text: root.v.detail-name; color: Theme.ink-bright; font-size: 17px; font-weight: 600; vertical-alignment: center; overflow: elide; }
     }
     if root.v.detail-open && root.v.detail-note != "": Text { text: root.v.detail-note; color: Theme.danger-soft; font-size: 11px; wrap: word-wrap; }
-    if root.v.detail-open: Flickable {
+    if root.v.detail-open: Scroll {
         height: 74px;
         content-height: desc.preferred-height;
         desc := Text { width: parent.width; text: root.v.detail-text; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
     }
-    if root.v.detail-open: Flickable {
+    if root.v.detail-open: Scroll {
         vertical-stretch: 1;
         content-height: vlist.preferred-height;
         vlist := VerticalLayout {
@@ -196,7 +196,7 @@ export component CfVersionsBody inherits VerticalLayout {
         color: Theme.muted; font-size: 12px; wrap: word-wrap;
     }
     if root.v.status != "": Text { text: root.v.status; color: root.v.error ? Theme.danger : Theme.muted; font-size: 12px; wrap: word-wrap; }
-    Flickable {
+    Scroll {
         vertical-stretch: 1;
         content-height: list.preferred-height;
         list := VerticalLayout {

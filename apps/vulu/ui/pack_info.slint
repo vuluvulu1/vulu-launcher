@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { GhostButton, JobStrip } from "widgets.slint";
+import { Scroll, GhostButton, JobStrip } from "widgets.slint";
 import { Row, Section } from "settings.slint";
 
 export struct InfoRow {
@@ -43,7 +43,7 @@ export component PackInfoBody inherits VerticalLayout {
     property <bool> copied;
     changed copy-text => { root.copied = false; }
     spacing: 8px;
-    Flickable {
+    Scroll {
         vertical-stretch: 1; min-height: 0;
         content-height: body.preferred-height;
         body := VerticalLayout {

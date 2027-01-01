@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Icon } from "widgets.slint";
+import { Scroll, PrimaryButton, GhostButton, Icon } from "widgets.slint";
 
 export struct CareRow {
     title: string,
@@ -29,7 +29,7 @@ export component CareBody inherits VerticalLayout {
     callback close();
     spacing: 8px;
     Text { text: root.heading; color: Theme.ink-soft; font-size: 13px; wrap: word-wrap; }
-    Flickable {
+    Scroll {
         vertical-stretch: 1;
         content-height: list.preferred-height;
         list := VerticalLayout {

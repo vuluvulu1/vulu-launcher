@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Empty, JobStrip, PrimaryButton, GhostButton, Chip, RowCard, Icon, Thumb, Field } from "widgets.slint";
+import { Scroll, Empty, JobStrip, PrimaryButton, GhostButton, Chip, RowCard, Icon, Thumb, Field } from "widgets.slint";
 import { CfBody, CfView } from "curseforge.slint";
 
 export struct ContentRowView {
@@ -146,7 +146,7 @@ export component ContentBody inherits VerticalLayout {
             : root.v.cf-enabled ? @tr("CurseForge'dan arayıp kur ya da bilgisayarındaki dosyayı ekle.")
             : @tr("Bu pakette mod yükleyici yok, bu yüzden mod çalışmaz.");
     }
-    if !root.v.cf-open && !root.v.empty: Flickable {
+    if !root.v.cf-open && !root.v.empty: Scroll {
         vertical-stretch: 1;
         content-height: list.preferred-height;
         list := VerticalLayout {

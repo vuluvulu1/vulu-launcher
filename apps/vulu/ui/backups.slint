@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Empty, JobStrip, PrimaryButton, GhostButton, RowCard, Icon } from "widgets.slint";
+import { Scroll, Empty, JobStrip, PrimaryButton, GhostButton, RowCard, Icon } from "widgets.slint";
 
 export struct WorldRow {
     name: string,
@@ -53,7 +53,7 @@ export component BackupsBody inherits VerticalLayout {
         spacing: 12px;
         vertical-stretch: 1; min-height: 190px;
         // dünyalar
-        Flickable {
+        Scroll {
             width: 170px; vertical-stretch: 1;
             content-height: wl.preferred-height;
             wl := VerticalLayout {
@@ -96,7 +96,7 @@ export component BackupsBody inherits VerticalLayout {
                 icon: "history"; title: @tr("Bu dünyanın yedeği yok");
                 text: @tr("Yedekle'ye basınca dünyanın şu anki hâli saklanır.");
             }
-            if root.backups.length > 0: Flickable {
+            if root.backups.length > 0: Scroll {
                 vertical-stretch: 1;
                 content-height: bl.preferred-height;
                 bl := VerticalLayout {

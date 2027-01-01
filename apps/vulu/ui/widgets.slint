@@ -17,6 +17,17 @@ export component Heading inherits Text {
     color: Theme.muted; font-size: 11px; letter-spacing: 1px; font-weight: 600; vertical-alignment: center;
 }
 
+/// Kaydırılan alan: içerik sığmıyorsa sağ kenarda nerede olunduğunu gösteren ince çubuk. `content-height` verilmeli.
+export component Scroll inherits Flickable {
+    @children
+    if root.content-height > root.height + 1px: Rectangle {
+        x: root.width - 5px; width: 3px; border-radius: 1.5px; background: #ffffff33;
+        height: max(18px, root.height * (root.height / root.content-height));
+        y: -root.content-y + (root.height - self.height) * clamp(-root.content-y / max(1px, root.content-height - root.height), 0, 1);
+        accessible-role: none;
+    }
+}
+
 /// İnce ayraç çizgisi.
 export component Rule inherits Rectangle {
     height: 1px;

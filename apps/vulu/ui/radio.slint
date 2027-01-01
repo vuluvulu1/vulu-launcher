@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip, Field, Icon, IconButton, Tip, SlimSlider, Caption } from "widgets.slint";
+import { Scroll, PrimaryButton, GhostButton, Chip, Field, Icon, IconButton, Tip, SlimSlider, Caption } from "widgets.slint";
 
 export struct RadioRow {
     name: string,
@@ -84,7 +84,7 @@ export component RadioBody inherits VerticalLayout {
     }
     if root.v.loading: Text { text: @tr("Yükleniyor…"); color: Theme.muted; font-size: 13px; }
     if root.v.msg != "": Text { text: root.v.msg; color: Theme.danger-soft; font-size: 12px; wrap: word-wrap; }
-    Flickable {
+    Scroll {
         vertical-stretch: 1;
         content-height: list.preferred-height;
         list := VerticalLayout {

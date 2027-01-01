@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Bar, JobStrip, PrimaryButton, GhostButton, Icon, RowCard, Thumb } from "widgets.slint";
+import { Scroll, Bar, JobStrip, PrimaryButton, GhostButton, Icon, RowCard, Thumb } from "widgets.slint";
 import { CfBody, CfView } from "curseforge.slint";
 import { CreateBody, CreateView } from "create_instance.slint";
 
@@ -186,7 +186,7 @@ export component AddPackBody inherits VerticalLayout {
         Text { text: root.packs-error != "" ? root.packs-error : @tr("Paketler yükleniyor…"); color: root.packs-error != "" ? Theme.danger : Theme.muted; font-size: 13px; wrap: word-wrap; }
     }
     // üçlü kart ızgarası
-    if root.source == 0 && root.packs.length > 0: Flickable {
+    if root.source == 0 && root.packs.length > 0: Scroll {
         vertical-stretch: 1;
         property <length> cw: (self.width - 2 * 10px) / 3;
         property <length> ch: 204px;

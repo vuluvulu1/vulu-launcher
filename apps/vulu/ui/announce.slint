@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { Scroll } from "widgets.slint";
 
 /// Duyuru: metin, yazar ve tarih.
 export component AnnounceBody inherits VerticalLayout {
@@ -7,7 +8,7 @@ export component AnnounceBody inherits VerticalLayout {
     in property <string> date;
     spacing: 10px;
     if root.text == "": Text { text: @tr("Şu an duyuru yok."); color: Theme.muted; font-size: 13px; }
-    if root.text != "": Flickable {
+    if root.text != "": Scroll {
         content-height: body.preferred-height;
         body := Text { width: parent.width; text: root.text; color: Theme.ink; font-size: 14px; wrap: word-wrap; }
     }

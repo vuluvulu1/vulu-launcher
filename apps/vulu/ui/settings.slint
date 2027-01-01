@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { GhostButton, Chip, NumberField, Link, Caption, Switch } from "widgets.slint";
+import { Scroll, GhostButton, Chip, NumberField, Link, Caption, Switch } from "widgets.slint";
 
 /// Bir ayar: solda adı (ve kısa açıklaması), sağda denetimi.
 export component Row inherits Rectangle {
@@ -39,7 +39,7 @@ export component Section inherits VerticalLayout {
 
 /// Ayarlar: Oyun, Launcher, Görünürlük. Her değişiklik hemen kaydedilir.
 /// Birden çok seçenek: yan yana düğmeler. Açık/kapalı: anahtar.
-export component SettingsBody inherits Flickable {
+export component SettingsBody inherits Scroll {
     in property <int> ram;
     in property <string> ram-warning;
     in property <bool> java-custom;

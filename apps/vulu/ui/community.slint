@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Empty, PrimaryButton, GhostButton, Chip, Link, Field, Icon, RowCard, Caption, Thumb, IconButton } from "widgets.slint";
+import { Scroll, Empty, PrimaryButton, GhostButton, Chip, Link, Field, Icon, RowCard, Caption, Thumb, IconButton } from "widgets.slint";
 
 export struct PersonRow {
     name: string,
@@ -85,7 +85,7 @@ export struct ServersView {
     can-join: bool,
 }
 
-component PersonList inherits Flickable {
+component PersonList inherits Scroll {
     in property <[PersonRow]> rows;
     in property <string> empty;
     /// arkadaşlar sekmesi: çıkarma düğmesi görünür
@@ -194,7 +194,7 @@ component DmPane inherits VerticalLayout {
             PrimaryButton { icon: "lock"; text: root.v.unlocking ? @tr("Açılıyor…") : @tr("Mesajları aç"); enabled: !root.v.unlocking && root.pass != ""; clicked => { root.unlock(root.pass); } }
         }
     }
-    if !root.v.need-pass: Flickable {
+    if !root.v.need-pass: Scroll {
         // kalan yüksekliğin hepsini alsın (yerleşim küçültür)
         vertical-stretch: 1; min-height: 80px;
         // içerik kadar değil, kalan yüksekliğin hepsi
@@ -317,7 +317,7 @@ export component ServersBody inherits VerticalLayout {
         vertical-stretch: 1;
         VerticalLayout {
             width: 190px; spacing: 6px;
-            Flickable {
+            Scroll {
                 vertical-stretch: 1; min-height: 96px;
                 content-height: sl.preferred-height;
                 sl := VerticalLayout {
@@ -365,7 +365,7 @@ export component ServersBody inherits VerticalLayout {
             }
             if root.v.msg != "": Text { text: root.v.msg; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
             if root.v.chat-on: Caption { text: @tr("OYUN İÇİ SOHBET"); }
-            if root.v.chat-on: Flickable {
+            if root.v.chat-on: Scroll {
                 vertical-stretch: 1; max-height: 10000px;
                 content-height: cl.preferred-height;
                 // en alttaki (yeni) satırlar görünsün
