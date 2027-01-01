@@ -39,23 +39,21 @@ thread_local! {
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Sahne ya da pencere boyutu değiştiyse resmi arka planda hazırlatır; hazır olunca eskisinin üstünde belirir.
-/// `wipe`: paketten pakete geçerken temanın geçişi oynar; değilse yalnız belirir.
-pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf, wipe: bool) {
+pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf) {
     let px = ui.window().size();
     // pencere daha gösterilmediyse ya da simge durumundaysa: görünce yeniden istenir
     if px.width < 200 || px.height < 200 {
         return;
     }
     let key = Key { scene, quantum: crate::light::on(), size: (px.width, px.height) };
-    let (same_scene, wipe) = LAST.with(|l| {
+    let same_scene = LAST.with(|l| {
         let mut l = l.borrow_mut();
         if l.as_ref() == Some(&key) {
-            return (None, false);
+            return None;
         }
-        let between = l.as_ref().is_some_and(|k| k.quantum == key.quantum && k.scene != Scene::Door && key.scene != Scene::Door);
         let same = l.as_ref().is_some_and(|k| k.scene == key.scene && k.quantum == key.quantum);
         *l = Some(key.clone());
-        (Some(same), wipe && between && !same && crate::fx::sys::os_animations_enabled())
+        Some(same)
     });
     let Some(same_scene) = same_scene else { return };
     let seq = SEQ.fetch_add(1, Ordering::AcqRel) + 1;
@@ -82,20 +80,8 @@ pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf,
             if SEQ.load(Ordering::Acquire) != seq {
                 return;
             }
-            let old = ui.get_backdrop();
-            let (side, bar) = ((SIDE * scale) as usize, (h as f32 - BAR * scale).max(0.0) as usize);
-            if wipe
-                && !crate::fx::trigger::busy()
-                && let Some(w) = old.to_rgb8().and_then(|o| crate::wipe::Wipe::new(o, buf.clone(), side, bar, key.quantum))
-            {
-                ui.set_backdrop_old(slint::Image::default());
-                let weak = ui.as_weak();
-                return crate::wipe::play(w, move || SEQ.load(Ordering::Acquire) == seq, move |f| {
-                    if let Some(ui) = weak.upgrade() {
-                        ui.set_backdrop(slint::Image::from_rgb8(f));
-                    }
-                });
-            }
+            // önceki belirme sürüyorsa ekranda o an görünen karışımdan başlanır: hızlı geçişte sıçrama olmaz
+            let old = showing(&ui.get_backdrop_old(), ui.get_backdrop(), ui.get_bg_fade());
             ui.set_backdrop(slint::Image::from_rgb8(buf));
             // efekt oynuyorken resim altta hemen değişir
             if !same_scene && !crate::fx::trigger::busy() {
@@ -116,6 +102,24 @@ pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf,
     if let Err(e) = std::thread::Builder::new().name("arka-plan".into()).spawn(run) {
         tracing::warn!("arka plan hazırlanamadı: {e}");
     }
+}
+
+/// Belirme `k` oranındayken ekranda görünen resim: `old` üstüne `new`.
+fn showing(old: &slint::Image, new: slint::Image, k: f32) -> slint::Image {
+    if k >= 1.0 {
+        return new;
+    }
+    let (Some(a), Some(b)) = (old.to_rgb8(), new.to_rgb8()) else { return new };
+    if (a.width(), a.height()) != (b.width(), b.height()) {
+        return new;
+    }
+    let k = (k.max(0.0) * 256.0) as u32;
+    let mix = |a: u8, b: u8| ((a as u32 * (256 - k) + b as u32 * k) >> 8) as u8;
+    let mut out = b;
+    for (o, a) in out.make_mut_slice().iter_mut().zip(a.as_slice()) {
+        *o = Rgb8Pixel { r: mix(a.r, o.r), g: mix(a.g, o.g), b: mix(a.b, o.b) };
+    }
+    slint::Image::from_rgb8(out)
 }
 
 /// Sınırlı çözücü: bozuk ya da dev bir dosya belleği şişirmesin.
@@ -237,6 +241,22 @@ fn compose(src: &RgbImage, (w, h): (u32, u32), scale: f32, door: bool, quantum: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_interrupted_fade_continues_from_what_is_on_screen() {
+        let flat = |v: u8, w: u32| {
+            let mut b = SharedPixelBuffer::<Rgb8Pixel>::new(w, 2);
+            b.make_mut_slice().fill(Rgb8Pixel { r: v, g: 0, b: 255 - v });
+            slint::Image::from_rgb8(b)
+        };
+        let at = |old, k| showing(&old, flat(200, 4), k).to_rgb8().unwrap().as_slice()[0].r;
+        assert_eq!(at(flat(0, 4), 0.0), 0);
+        assert_eq!(at(flat(0, 4), 0.5), 100);
+        assert_eq!(at(flat(0, 4), 1.0), 200);
+        // eski resim bırakılmış ya da pencere boyutu değişmiş: yenisi olduğu gibi
+        assert_eq!(at(slint::Image::default(), 0.5), 200);
+        assert_eq!(at(flat(0, 8), 0.5), 200);
+    }
 
     #[test]
     fn compose_fills_any_shape_and_darkens_the_sidebar() {

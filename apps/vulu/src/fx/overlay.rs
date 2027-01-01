@@ -29,6 +29,17 @@ use super::trigger::Effect;
 /// (odak iki pencere arasında geçerken arada bir an hiçbiri odaklı değildir).
 const FOCUS_GRACE: Duration = Duration::from_millis(50);
 
+/// Atlanan efekt bu sürede yeni ekrana solar.
+const SKIP_FADE: Duration = Duration::from_millis(380);
+/// Solma en erken bu anda başlar: yeni ekranın görüntüsü alınmış ve alttaki pencere onu çizmiş olsun.
+const SKIP_FROM: Duration = Duration::from_millis(420);
+
+/// Atlanan efektin solma oranı (0 … 1). `skipped`: atlama istendiğinde efektin yaşı.
+fn skip_fade(age: Duration, skipped: Duration) -> f32 {
+    let t = (age.saturating_sub(skipped.max(SKIP_FROM)).as_secs_f32() / SKIP_FADE.as_secs_f32()).min(1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Oynayan efektin durumu (arayüz iş parçacığında, `STATE`te).
 pub struct Overlay {
     /// Bu oynatmanın kimliği: geç gelen olay döngüsü işleri ve zamanlayıcılar eski oynatmaya dokunmasın.
@@ -47,6 +58,8 @@ pub struct Overlay {
     old: Option<SharedPixelBuffer<Rgba8Pixel>>,
     /// İlk karenin gösterildiği an (t = 0).
     started: Option<Instant>,
+    /// Atlama istendiğinde efektin yaşı.
+    skipped: Option<Duration>,
     main_focused: bool,
     overlay_focused: bool,
     on_end: Option<Box<dyn FnOnce()>>,
@@ -106,6 +119,7 @@ pub fn start(main: &slint::Window, effect: Effect, old: SharedPixelBuffer<Rgba8P
             gpu: Some(g),
             old: Some(old),
             started: None,
+            skipped: None,
             main_focused,
             overlay_focused: false,
             on_end: Some(on_end),
@@ -130,6 +144,17 @@ pub fn set_new(new: SharedPixelBuffer<Rgba8Pixel>) {
             && let (Some(g), Some(old)) = (&st.gpu, &st.old)
         {
             g.set_frames(old, Some(&new));
+        }
+    });
+}
+
+/// Kullanıcı efekti atladı: kesilmez, yeni ekrana yumuşakça solup biter. Sonraki istekler bir şey değiştirmez.
+fn skip() {
+    STATE.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut()
+            && st.skipped.is_none()
+        {
+            st.skipped = Some(st.started.map_or(Duration::ZERO, |t| t.elapsed()));
         }
     });
 }
@@ -182,6 +207,7 @@ fn fake_start(on_end: Box<dyn FnOnce()>) {
             gpu: None,
             old: None,
             started: None,
+            skipped: None,
             main_focused: true,
             overlay_focused: false,
             on_end: Some(on_end),
@@ -342,7 +368,7 @@ fn role_of(id: WindowId) -> Option<Role> {
     })
 }
 
-/// Odak değişti; iki pencere de odaksız kalırsa `FOCUS_GRACE` sonra (hâlâ öyleyse) efekt biter.
+/// Odak değişti; iki pencere de odaksız kalırsa `FOCUS_GRACE` sonra (hâlâ öyleyse) efekt solarak biter.
 fn focus_changed(role: Role, focused: bool) {
     let session = STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -362,8 +388,8 @@ fn focus_changed(role: Role, focused: bool) {
             s.borrow().as_ref().is_some_and(|st| st.session == session && !st.main_focused && !st.overlay_focused)
         });
         if lost {
-            tracing::info!("efekt bitti: odak başka uygulamaya geçti");
-            stop();
+            tracing::info!("efekt soluyor: odak başka uygulamaya geçti");
+            skip();
         }
     });
 }
@@ -377,8 +403,11 @@ fn redraw() {
             return None;
         };
         let (from, to) = st.effect.span();
-        let t = from + started.elapsed().as_secs_f32();
-        if t >= to {
+        let age = started.elapsed();
+        let t = from + age.as_secs_f32();
+        let fade = st.skipped.map_or(0.0, |at| skip_fade(age, at));
+        g.set_fade(fade);
+        if t >= to || fade >= 1.0 {
             return Some(Ok(false));
         }
         let size = w.inner_size();
@@ -415,8 +444,8 @@ impl CustomApplicationHandler for Handler {
             Role::Overlay => {
                 match event {
                     WindowEvent::MouseInput { state: ElementState::Pressed, .. }
-                    | WindowEvent::KeyboardInput { event: winit::event::KeyEvent { state: ElementState::Pressed, .. }, .. }
-                    | WindowEvent::CloseRequested => stop(),
+                    | WindowEvent::KeyboardInput { event: winit::event::KeyEvent { state: ElementState::Pressed, .. }, .. } => skip(),
+                    WindowEvent::CloseRequested => stop(),
                     WindowEvent::RedrawRequested => redraw(),
                     WindowEvent::Focused(f) => focus_changed(Role::Overlay, *f),
                     _ => {}
@@ -436,10 +465,10 @@ impl CustomApplicationHandler for Handler {
                         EventResult::Propagate
                     }
                     // efekt sırasında seçim değiştirilemez: ana pencereye ulaşan tıklama/tuş (ör. X11'de odak ana
-                    // pencerede kalır) efekti bitirir ve arayüze gitmez
+                    // pencerede kalır) efekti atlatır ve arayüze gitmez
                     WindowEvent::MouseInput { state: ElementState::Pressed, .. }
                     | WindowEvent::KeyboardInput { event: winit::event::KeyEvent { state: ElementState::Pressed, .. }, .. } => {
-                        stop();
+                        skip();
                         EventResult::PreventDefault
                     }
                     _ => EventResult::Propagate,
@@ -485,6 +514,28 @@ mod tests {
         stop();
         assert_eq!(n.get(), 1);
         assert!(!is_playing());
+    }
+
+    #[test]
+    fn skipping_fades_instead_of_cutting() {
+        const MS: fn(u64) -> Duration = Duration::from_millis;
+        // erken tıklama: yeni ekran hazır olana dek solma başlamaz
+        assert_eq!(skip_fade(MS(300), MS(100)), 0.0);
+        assert_eq!(skip_fade(MS(420), MS(100)), 0.0);
+        assert!((skip_fade(MS(610), MS(100)) - 0.5).abs() < 0.01);
+        // geç tıklama: hemen başlar
+        assert_eq!(skip_fade(MS(2000), MS(2000)), 0.0);
+        assert!(skip_fade(MS(2100), MS(2000)) > 0.0);
+        assert_eq!(skip_fade(MS(2380), MS(2000)), 1.0);
+
+        let n = Rc::new(Cell::new(0));
+        let n2 = n.clone();
+        fake_start(Box::new(move || n2.set(n2.get() + 1)));
+        skip();
+        skip();
+        assert!(is_playing(), "atlamak efekti kesmez");
+        stop();
+        assert_eq!(n.get(), 1);
     }
 
     #[test]

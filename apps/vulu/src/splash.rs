@@ -12,8 +12,9 @@ pub const PAPER_ENTER: Duration = Duration::from_millis(260);
 pub const PAPER_GONE: Duration = Duration::from_millis(960);
 
 /// `screen`: launcher'ın ekranı hazır.
-pub fn paper_leaves(elapsed: Duration, screen: bool) -> bool {
-    elapsed >= if screen { MIN_PAPER } else { MAX_PAPER }
+/// `skipped`: kullanıcı tıkladı, yazı biter bitmez geçilir.
+pub fn paper_leaves(elapsed: Duration, screen: bool, skipped: bool) -> bool {
+    elapsed >= if !screen { MAX_PAPER } else if skipped { Duration::ZERO } else { MIN_PAPER }
 }
 
 /// Kuantum açılışındaki çizginin en az ve en çok süresi: bu arada çekirdek, ekran kartı ve resimler hazırlanır.
@@ -60,10 +61,11 @@ mod tests {
 
     #[test]
     fn paper_waits_for_the_writing_and_the_screen_but_not_forever() {
-        assert!(!paper_leaves(MS(1700), true));
-        assert!(paper_leaves(MS(1780), true));
-        assert!(!paper_leaves(MS(3300), false));
-        assert!(paper_leaves(MS(3400), false));
+        assert!(!paper_leaves(MS(1700), true, false));
+        assert!(paper_leaves(MS(1780), true, false));
+        assert!(!paper_leaves(MS(3300), false, true));
+        assert!(paper_leaves(MS(3400), false, false));
+        assert!(paper_leaves(MS(700), true, true));
         assert!(MIN_PAPER.as_secs_f32() * 1000.0 >= crate::signature::DONE_MS);
     }
 }

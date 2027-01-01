@@ -304,6 +304,7 @@ fn make_pipeline(
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
+    blend: Option<wgpu::BlendState>,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -323,7 +324,7 @@ fn make_pipeline(
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: None,
+                blend,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),
@@ -356,6 +357,16 @@ fn params_bytes(res: (u32, u32), t: f32, scale: f32, mask_aspect: f32, (mode, dp
     out
 }
 
+/// Çizim sabiti kadar üste karışır (`pass`teki `over`).
+const FADE: wgpu::BlendState = {
+    let c = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Constant,
+        dst_factor: wgpu::BlendFactor::OneMinusConstant,
+        operation: wgpu::BlendOperation::Add,
+    };
+    wgpu::BlendState { color: c, alpha: c }
+};
+
 /// Koridorun çizildiği ara doku (hedef boyutu × ölçek) ve onu hedefe kopyalayan/büyüten bağlama.
 struct Inter {
     size: (u32, u32),
@@ -367,6 +378,8 @@ pub struct Gpu {
     kit: Kit,
     /// Takımın hangi efekti çizilecek ve pencerenin ölçeği.
     play: Cell<(u32, f32)>,
+    /// Efekt erken bitirilirken yeni ekranın üste ne kadar karıştığı (0 … 1).
+    fade: Cell<f32>,
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
@@ -385,7 +398,7 @@ pub struct Gpu {
     /// Koridor boru hattı: yalnız ara doku biçimi (`FRAME_FORMAT`) için, ısınmada bir kez derlenir.
     pipeline: wgpu::RenderPipeline,
     /// Ara dokuyu hedefe kopyalayan küçük boru hatları, hedef biçimi başına (yüzey biçimi ancak sonra bilinir).
-    blit_pipelines: RefCell<HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>>,
+    blit_pipelines: RefCell<HashMap<(wgpu::TextureFormat, bool), wgpu::RenderPipeline>>,
     old: RefCell<Option<wgpu::TextureView>>,
     new: RefCell<Option<wgpu::TextureView>>,
     bind: RefCell<Option<wgpu::BindGroup>>,
@@ -568,7 +581,7 @@ impl Gpu {
                 .create_view(&Default::default())
         };
         // büyük shader tıklamada değil burada, tek kez derlenir (kopyalama boru hatları küçük, ilk karede)
-        let pipeline = make_pipeline(&device, "koridor", &pipe_layout, &module, FRAME_FORMAT);
+        let pipeline = make_pipeline(&device, "koridor", &pipe_layout, &module, FRAME_FORMAT, None);
         let art = art()?;
         let (w, h) = (art.w, art.h);
         let blank = upload("boş", FRAME_FORMAT, (1, 1), &[0, 0, 0, 255]);
@@ -583,6 +596,7 @@ impl Gpu {
         let mut g = Gpu {
             kit,
             play: Cell::new((1, 1.0)),
+            fade: Cell::new(0.0),
             instance,
             adapter,
             device,
@@ -622,6 +636,12 @@ impl Gpu {
     /// Çizilecek efekt (gölgelendiricideki `mode`) ve pencerenin ölçeği.
     pub fn set_play(&self, mode: u32, dpi: f32) {
         self.play.set((mode, dpi));
+        self.fade.set(0.0);
+    }
+
+    /// Yeni ekran efektin üstünde bu kadar görünür (0 … 1). Yeni kare yokken etkisizdir.
+    pub fn set_fade(&self, k: f32) {
+        self.fade.set(k.clamp(0.0, 1.0));
     }
 
     /// Pencere yüzeyi bu örnekle oluşturulur (`instance().create_surface(...)`).
@@ -724,13 +744,24 @@ impl Gpu {
         b
     }
 
-    fn blit_pipeline(&self, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
-        if let Some(p) = self.blit_pipelines.borrow().get(&format) {
+    fn blit_pipeline(&self, format: wgpu::TextureFormat, fade: bool) -> wgpu::RenderPipeline {
+        if let Some(p) = self.blit_pipelines.borrow().get(&(format, fade)) {
             return p.clone();
         }
-        let p = make_pipeline(&self.device, "büyütme", &self.blit_pipe_layout, &self.blit_module, format);
-        self.blit_pipelines.borrow_mut().insert(format, p.clone());
+        let p = make_pipeline(&self.device, "büyütme", &self.blit_pipe_layout, &self.blit_module, format, fade.then_some(FADE));
+        self.blit_pipelines.borrow_mut().insert((format, fade), p.clone());
         p
+    }
+
+    fn blit_bind(&self, view: &wgpu::TextureView) -> wgpu::BindGroup {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("büyütme"),
+            layout: &self.blit_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            ],
+        })
     }
 
     fn inter(&self, size: (u32, u32)) -> (wgpu::TextureView, wgpu::BindGroup) {
@@ -752,32 +783,28 @@ impl Gpu {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("büyütme"),
-            layout: &self.blit_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-            ],
-        });
+        let bind = self.blit_bind(&view);
         *self.inter.borrow_mut() = Some(Inter { size, view: view.clone(), bind: bind.clone() });
         (view, bind)
     }
 
+    /// `over`: temizlemeden, hedefin üstüne bu kadar karıştırarak (`FADE`).
     fn pass(
         enc: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         pipeline: &wgpu::RenderPipeline,
         bind: &wgpu::BindGroup,
         timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+        over: Option<f32>,
     ) {
+        let load = if over.is_some() { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color::BLACK) };
         let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: timestamps,
@@ -786,6 +813,9 @@ impl Gpu {
         });
         rp.set_pipeline(pipeline);
         rp.set_bind_group(0, bind, &[]);
+        if let Some(k) = over.map(f64::from) {
+            rp.set_blend_constant(wgpu::Color { r: k, g: k, b: k, a: k });
+        }
         rp.draw(0..3, 0..1);
     }
 
@@ -810,8 +840,15 @@ impl Gpu {
         let bind = self.bind_group();
         let (inter_view, inter_bind) = self.inter(small);
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("koridor") });
-        Self::pass(&mut enc, &inter_view, &self.pipeline, &bind, None);
-        Self::pass(&mut enc, view, &self.blit_pipeline(format), &inter_bind, None);
+        Self::pass(&mut enc, &inter_view, &self.pipeline, &bind, None, None);
+        Self::pass(&mut enc, view, &self.blit_pipeline(format, false), &inter_bind, None, None);
+        // erken bitiş: yeni ekran tam çözünürlükte üste karışır
+        let fade = self.fade.get();
+        if fade > 0.0
+            && let Some(new) = self.new.borrow().as_ref()
+        {
+            Self::pass(&mut enc, view, &self.blit_pipeline(format, true), &self.blit_bind(new), None, Some(fade));
+        }
         Ok(enc.finish())
     }
 
@@ -869,7 +906,7 @@ impl Gpu {
                 beginning_of_pass_write_index: Some(i * 2),
                 end_of_pass_write_index: Some(i * 2 + 1),
             };
-            Self::pass(&mut enc, &target, &self.pipeline, &bind, Some(ts));
+            Self::pass(&mut enc, &target, &self.pipeline, &bind, Some(ts), None);
         }
         enc.resolve_query_set(&qs, 0..count, &resolve, 0);
         enc.copy_buffer_to_buffer(&resolve, 0, &read, 0, bytes);
@@ -1074,6 +1111,24 @@ mod tests {
         g.set_play(4, 1.0);
         assert!(share(&draw_offscreen(&g, 64, 40, 0.0), |p| p[0] > 200 && p[2] < 60) >= 0.9, "sayfa eski temayla başlar");
         assert!(blue(&draw_offscreen(&g, 64, 40, 1.7)) >= 0.95, "sayfa yeni temayla biter");
+    }
+
+    #[test]
+    fn skipping_fades_to_the_new_image() {
+        let Some(g) = kuantum_gpu() else { return };
+        let (red, blue) = (solid(64, 40, [255, 0, 0]), solid(64, 40, [0, 0, 255]));
+        let is_blue = |px: &[u8]| share(px, |p| p[2] > 250 && p[0] < 5);
+        g.set_play(1, 1.0);
+        g.set_fade(1.0);
+        g.set_frames(&red, None);
+        assert!(is_blue(&draw_offscreen(&g, 64, 40, 0.0)) < 0.01, "yeni ekran yokken solmaz");
+        g.set_frames(&red, Some(&blue));
+        assert!(is_blue(&draw_offscreen(&g, 64, 40, 0.0)) > 0.99, "sonunda yalnız yeni ekran");
+        g.set_fade(0.5);
+        let half = draw_offscreen(&g, 64, 40, 0.0);
+        assert!(share(&half, |p| (100..156).contains(&p[0]) && (100..156).contains(&p[2])) > 0.9, "yarısında ikisi birden");
+        g.set_play(1, 1.0);
+        assert!(is_blue(&draw_offscreen(&g, 64, 40, 0.0)) < 0.01, "yeni oynatma solmadan başlar");
     }
 
     #[test]
