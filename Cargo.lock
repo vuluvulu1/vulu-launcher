@@ -6830,6 +6830,7 @@ dependencies = [
  "vulu-radio",
  "vulu-update",
  "wgpu",
+ "windows",
  "windows-sys 0.61.2",
  "winresource",
  "zip",

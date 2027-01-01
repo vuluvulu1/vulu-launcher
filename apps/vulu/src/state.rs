@@ -928,6 +928,8 @@ pub struct Home {
     pub boot: Option<Boot>,
     /// ui-state.json'daki seçim (ilk liste gelene kadar).
     pub saved: Option<String>,
+    /// Sağ tık menüsünün açıldığı paket (klasör): menü açıkken liste yenilense de eylem ona gider.
+    pub menu: Option<String>,
     pub packs: Vec<PackRow>,
     /// Paket listesi alınamadı (kurulum hatasından ayrı).
     pub packs_error: String,
@@ -1032,6 +1034,7 @@ impl Default for Home {
             celebrate: false,
             boot: None,
             saved: None,
+            menu: None,
             packs: vec![],
             packs_error: String::new(),
             settings: SettingsForm::default(),
@@ -1084,6 +1087,34 @@ impl Home {
         if i < self.instances.len() {
             self.selected = i;
         }
+    }
+
+    /// Pakete sağ tıklandı; seçili paket değişmez.
+    pub fn on_pack_menu(&mut self, i: usize) {
+        self.menu = self.instances.get(i).map(|v| v.folder.clone());
+    }
+
+    /// Menüdeki "Oyna": paketi seçer. Oyun başlayamıyorsa seçim de değişmez; başlatma `on_play` ile ayrıca istenir.
+    pub fn on_menu_select(&mut self) -> Option<Cmd> {
+        if self.play_locked() {
+            return None;
+        }
+        let folder = self.menu_pack()?;
+        self.selected = self.instances.iter().position(|v| v.folder == folder)?;
+        Some(Cmd::Select(folder))
+    }
+
+    /// Menünün açıldığı paket (hâlâ listedeyse).
+    pub fn menu_pack(&self) -> Option<String> {
+        self.menu.clone().filter(|f| self.instances.iter().any(|v| v.folder == *f))
+    }
+
+    pub fn on_menu_copy(&mut self) -> Option<Cmd> {
+        self.copy_pack(self.menu_pack()?)
+    }
+
+    pub fn on_menu_delete(&mut self) -> Option<Cmd> {
+        self.delete_pack(self.menu_pack()?)
     }
 
     /// Paket sürüklenip başka yere bırakıldı; seçili paket aynı kalır.
@@ -1263,20 +1294,26 @@ impl Home {
 
     /// Seçili instance'ı siler (onay katmanda alınır). Oyun açıkken olmaz.
     pub fn on_delete(&mut self) -> Option<Cmd> {
+        self.delete_pack(self.current()?.folder.clone())
+    }
+
+    fn delete_pack(&mut self, folder: String) -> Option<Cmd> {
         if self.game_active() || self.switch_job_active() {
             return None;
         }
-        let folder = self.current()?.folder.clone();
         self.modal = Modal::None;
         Some(Cmd::DeleteInstance(folder))
     }
 
     /// Seçili paketi kopyala; ilerleme sol altta görünür, bitince kopya seçilir.
     pub fn on_copy(&mut self) -> Option<Cmd> {
+        self.copy_pack(self.current()?.folder.clone())
+    }
+
+    fn copy_pack(&mut self, folder: String) -> Option<Cmd> {
         if self.game_active() || self.job.is_some() || self.update_applying() {
             return None;
         }
-        let folder = self.current()?.folder.clone();
         self.modal = Modal::None;
         self.job = Some(self.job_for(COPY.into(), &folder));
         Some(Cmd::CopyInstance(folder))
@@ -2738,6 +2775,28 @@ mod tests {
         assert!(h.on_storage_clean().is_none());
         h.apply(Update::StorageCleaned(Ok(5 << 20)));
         assert_eq!(h.storage.msg, Some((true, t(Msg::StorageFreed).replace("{}", "5.0 MB"))));
+    }
+
+    #[test]
+    fn menu_acts_on_the_clicked_pack_even_if_the_list_changes() {
+        let mut h = home(&["a", "b", "c"]);
+        h.on_pack_menu(1);
+        assert_eq!(h.current().unwrap().folder, "a", "sağ tık seçimi değiştirmez");
+        // menü açıkken liste değişti
+        h.apply(Update::Instances(["yeni", "a", "b"].iter().map(|f| inst(f)).collect()));
+        assert_eq!(h.on_menu_delete(), Some(Cmd::DeleteInstance("b".into())));
+        assert!(matches!(h.on_menu_copy(), Some(Cmd::CopyInstance(f)) if f == "b"));
+        assert_eq!(h.current().unwrap().folder, "a");
+        h.job = None;
+        h.play = PlayButton::InGame;
+        assert!(h.on_menu_select().is_none() && h.on_menu_delete().is_none() && h.on_menu_copy().is_none());
+        assert_eq!(h.current().unwrap().folder, "a");
+        h.play = PlayButton::Play;
+        assert_eq!(h.on_menu_select(), Some(Cmd::Select("b".into())));
+        assert_eq!(h.current().unwrap().folder, "b");
+        // paket bu arada silindiyse hiçbir şey olmaz
+        h.apply(Update::Instances(vec![inst("a")]));
+        assert!(h.on_menu_delete().is_none() && h.on_menu_select().is_none());
     }
 
     #[test]

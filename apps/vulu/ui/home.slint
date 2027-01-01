@@ -64,6 +64,26 @@ component PackCard inherits Rectangle {
     }
 }
 
+/// Sağ tık menüsünün satırı.
+component MenuRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <color> tint: Theme.ink;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 32px; border-radius: 5px;
+    opacity: root.enabled ? 1 : 0.4;
+    background: root.enabled && t.has-hover ? Theme.ink.with-alpha(0.1) : transparent;
+    accessible-role: button; accessible-label: root.text; accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 9px; padding-right: 9px; spacing: 10px;
+        Icon { name: root.icon; tint: root.tint; size: 15px; y: (parent.height - self.height) / 2; }
+        Text { text: root.text; color: root.tint; font-size: 13px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0; }
+    }
+    t := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
+}
+
 /// Oyna düğmesi: dolu turuncu, sade. İş sürerken düğme koyulaşır, altında ilerleme çizgisi dolar.
 /// kind: 0 oyna, 1 hazırlanıyor, 2 oyunda, 3 hata, 4 çevrimdışı kapalı.
 export component PlayButton inherits Rectangle {
@@ -199,6 +219,16 @@ export component HomeScreen inherits Rectangle {
     in property <bool> logo: true;
     /// fare bir paketin üstünde durdu
     callback hint-pack(int);
+    callback pack-menu(int);
+    callback pack-menu-action(int);
+    // sağ tık menüsü: yeri, paketin adı ve silme onayı
+    property <length> menu-x;
+    property <length> menu-y;
+    property <length> menu-h: 168px;
+    property <string> menu-name;
+    property <bool> menu-confirm;
+    property <int> menu-act;
+    property <bool> menu-busy: root.play-kind == 1 || root.play-kind == 2;
     callback open-modal(int);
     in property <string> radio-now;
     in property <int> dm-unread;
@@ -340,6 +370,16 @@ export component HomeScreen inherits Rectangle {
                         packs.from = min(floor(self.mouse-y / packs.step), root.count - 1);
                         packs.grab = self.mouse-y - packs.from * packs.step;
                         packs.hand = self.mouse-y + packs.content-y;
+                    } else if (e.button == PointerEventButton.right && packs.from < 0) {
+                        if (e.kind == PointerEventKind.up && self.has-hover) {
+                            self.hit = min(floor(self.mouse-y / packs.step), root.count - 1);
+                            root.menu-name = root.instances[self.hit].name;
+                            root.menu-confirm = false;
+                            root.menu-x = packs.x + self.mouse-x;
+                            root.menu-y = min(packs.y + packs.content-y + self.mouse-y, root.height - root.menu-h - 8px);
+                            root.pack-menu(self.hit);
+                            menu.show();
+                        }
                     } else if (e.kind != PointerEventKind.move && packs.from >= 0) {
                         self.done = { from: packs.from, to: packs.to, moved: packs.dragging };
                         packs.dragging = false;
@@ -350,6 +390,7 @@ export component HomeScreen inherits Rectangle {
                     }
                 }
                 property <{ from: int, to: int, moved: bool }> done;
+                property <int> hit;
             }
         }
         if root.install-h > 0: SideJob {
@@ -394,6 +435,42 @@ export component HomeScreen inherits Rectangle {
             acct-touch := TouchArea { clicked => { root.open-modal(4); } mouse-cursor: pointer; }
         }
         IconButton { x: parent.width - 42px; y: parent.height - 43px; icon: "gear"; label: @tr("Ayarlar"); tint: Theme.ink-soft; clicked => { root.open-modal(3); } }
+    }
+
+    // menü kapanınca satırın geri kalan kodu çalışmaz; eylem bu yüzden bir sonraki turda (tek atımlık)
+    menu-timer := Timer {
+        interval: 1ms; running: false;
+        triggered => { menu-timer.running = false; root.pack-menu-action(root.menu-act); }
+    }
+    // ── paketin sağ tık menüsü ── (dışarı tıklayınca ya da Esc ile kapanır)
+    menu := PopupWindow {
+        x: root.menu-x; y: root.menu-y; width: 216px; height: root.menu-h;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            border-radius: Theme.radius; background: Theme.raised; border-width: 1px; border-color: Theme.rule;
+            VerticalLayout {
+                padding: 5px;
+                Text {
+                    height: 30px;
+                    text: "  " + root.menu-name; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; overflow: elide;
+                }
+                if !root.menu-confirm: VerticalLayout {
+                    MenuRow { icon: "play"; text: @tr("Oyna"); enabled: !root.menu-busy; clicked => { root.menu-act = 0; menu-timer.running = true; menu.close(); } }
+                    MenuRow { icon: "folder"; text: @tr("Klasörü aç"); clicked => { root.menu-act = 1; menu-timer.running = true; menu.close(); } }
+                    MenuRow { icon: "copy"; text: @tr("Paketi kopyala"); enabled: !root.menu-busy && !root.job-active; clicked => { root.menu-act = 2; menu-timer.running = true; menu.close(); } }
+                    MenuRow { icon: "trash"; text: @tr("Instance'ı sil"); tint: Theme.danger-soft; enabled: !root.menu-busy && !root.job-active; clicked => { root.menu-confirm = true; } }
+                }
+                // onay: Vazgeç, Sil'in yerinde durur; yanlışlıkla çift tıklama silmez
+                if root.menu-confirm: VerticalLayout {
+                    Text {
+                        height: 64px; text: @tr("Klasörüyle birlikte silinsin mi? Bu geri alınamaz."); color: Theme.ink; font-size: 12.5px;
+                        wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center;
+                    }
+                    MenuRow { icon: "trash"; text: @tr("Evet, klasörüyle sil"); tint: Theme.danger-soft; clicked => { root.menu-act = 3; menu-timer.running = true; menu.close(); } }
+                    MenuRow { icon: "close"; text: @tr("Vazgeç"); clicked => { menu.close(); } }
+                }
+            }
+        }
     }
 
     // ── sağ: seçili paketin sahnesi ──

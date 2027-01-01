@@ -565,6 +565,12 @@ msgstr "Stop"
 msgid "Çal"
 msgstr "Play"
 
+msgid "Favorilere ekle"
+msgstr "Add to favorites"
+
+msgid "Favorilerden çıkar"
+msgstr "Remove from favorites"
+
 msgid "Ses düzeyi"
 msgstr "Volume"
 

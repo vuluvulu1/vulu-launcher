@@ -1,12 +1,12 @@
 import { Theme } from "theme.slint";
 
 /// Çizgi simgeler (24×24 ızgara). Yazı tipine bağlı değil: her sistemde aynı görünür.
-/// Dolu çizilenler: play, pause, stop, dots.
+/// Dolu çizilenler: play, pause, stop, dots, star-on.
 export component Icon inherits Path {
     in property <string> name;
     in property <color> tint: Theme.ink;
     in property <length> size: 16px;
-    property <bool> solid: root.name == "play" || root.name == "pause" || root.name == "stop" || root.name == "dots";
+    property <bool> solid: root.name == "play" || root.name == "pause" || root.name == "stop" || root.name == "dots" || root.name == "star-on";
     width: root.size;
     height: root.size;
     viewbox-width: 24;
@@ -37,6 +37,7 @@ export component Icon inherits Path {
         : root.name == "trash" ? "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"
         : root.name == "volume" ? "M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7"
         : root.name == "music" ? "M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0M21 16a3 3 0 1 1-6 0a3 3 0 1 1 6 0"
+        : root.name == "star" || root.name == "star-on" ? "M12 3.5l2.6 5.4l5.9 .8l-4.3 4.1l1.1 5.9L12 16.8l-5.3 2.9l1.1-5.9L3.5 9.7l5.9-.8z"
         : root.name == "left" ? "M15 6l-6 6l6 6"
         : root.name == "right" ? "M9 6l6 6l-6 6"
         : root.name == "down" ? "M6 9l6 6l6-6"

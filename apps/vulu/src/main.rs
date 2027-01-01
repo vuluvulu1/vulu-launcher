@@ -27,6 +27,7 @@ mod signature;
 mod signature_paths;
 mod splash;
 mod state;
+mod taskbar;
 mod takeover;
 mod tray;
 mod ui;
@@ -154,6 +155,7 @@ fn quit_if_restart_due() {
 /// Ana pencere (yeniden) göründü.
 fn window_shown(ui: &MainWindow) {
     chrome::round_corners(ui.window());
+    taskbar::forget();
     HOME.with(|h| ui::sync_fx(ui, &h.borrow()));
 }
 
@@ -287,6 +289,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         h.boxes.kinds = boxes::parse(st.home_boxes.as_deref());
         h.radio.genre = st.radio_genre.clone().unwrap_or_default();
         h.radio.saved_station = st.radio_station.clone();
+        h.radio.favorites = st.radio_favorites.clone();
         h.radio.volume = Settings::load_or_default(&paths.settings()).music_volume();
         h.settings = SettingsForm::from_settings(&Settings::load_or_default(&paths.settings()));
         light::set(h.settings.quantum);
@@ -569,6 +572,28 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         let p = place.clone();
         ui.on_box_drag(move |y| p(&|h, room| h.on_box_drag(y, room)));
         ui.on_boxes_resized(move || place(&|_, _| {}));
+    }
+    // paketin sağ tık menüsü
+    {
+        let (a, b) = (act.clone(), act.clone());
+        ui.on_pack_menu(move |i| {
+            a(&|h| {
+                h.on_pack_menu(i.max(0) as usize);
+                None
+            })
+        });
+        ui.on_pack_menu_action(move |k| match k {
+            0 => {
+                let chosen = std::cell::Cell::new(false);
+                b(&|h| h.on_menu_select().inspect(|_| chosen.set(true)));
+                if chosen.get() {
+                    b(&|h| h.on_play());
+                }
+            }
+            1 => b(&|h| h.menu_pack().map(Cmd::OpenFolder)),
+            2 => b(&|h| h.on_menu_copy()),
+            _ => b(&|h| h.on_menu_delete()),
+        });
     }
     // özel üst bar, büyütme, tam ekran, kenardan boyutlandırma ve son boyut (kapatma tepsi kuralından geçer)
     chrome::setup(&ui, paths.data.join("pencere.json"));
@@ -990,7 +1015,11 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
-        ui.on_radio_step(move |d| act(&|h| h.on_radio_step(d)));
+        ui.on_radio_step({
+            let act = act.clone();
+            move |d| act(&|h| h.on_radio_step(d))
+        });
+        ui.on_radio_star(move |i| act(&|h| h.on_radio_star(i.max(0) as usize)));
     }
     {
         let act = act.clone();

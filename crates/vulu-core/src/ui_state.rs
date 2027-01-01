@@ -8,6 +8,20 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 use crate::settings::{load_or_backup, save_json};
 
+/// Yıldızlanan istasyon ya da şarkı. Dizin her gün başka ilk 30'u verdiği için adresiyle saklanır.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RadioFavorite {
+    pub genre: String,
+    pub id: String,
+    pub name: String,
+    /// vulu Radyo şarkısında yok.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    pub country: String,
+    pub bitrate: u32,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiState {
@@ -28,6 +42,8 @@ pub struct UiState {
     pub radio_genre: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radio_station: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub radio_favorites: Vec<RadioFavorite>,
     /// Instance klasörü → oyun penceresinin genelde kaç saniyede açıldığı.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub boot_secs: BTreeMap<String, u32>,

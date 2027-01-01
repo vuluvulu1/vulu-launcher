@@ -700,6 +700,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_play_status(status.into());
     ui.set_play_progress(progress);
     sync_boot(ui, h);
+    crate::taskbar::set(ui.window(), crate::taskbar::progress(h));
     NAME_REV.with(|r| {
         if r.get() != h.form_name.0 {
             r.set(h.form_name.0);
@@ -977,6 +978,49 @@ mod tests {
         drag(&[2.0, 1.0, -3.0]);
         drag(&[0.0, 9.0]);
         assert_eq!(*got.borrow(), ["select 1", "select 1", "0 -> 2", "2 -> 0", "0 -> 2"]);
+    }
+
+    #[test]
+    fn right_click_opens_the_pack_menu_and_delete_asks_first() {
+        use slint::platform::{Key, PointerEventButton as B, WindowEvent as E};
+        let ui = window();
+        ui.set_screen(2);
+        let rows: Vec<InstanceRow> = ["a", "b"].iter().map(|n| InstanceRow { name: (*n).into(), ..Default::default() }).collect();
+        ui.set_instances(slint::ModelRc::new(slint::VecModel::from(rows)));
+        let got = Rc::new(RefCell::new(Vec::<String>::new()));
+        let (g1, g2, g3) = (got.clone(), got.clone(), got.clone());
+        ui.on_select(move |i| g1.borrow_mut().push(format!("select {i}")));
+        ui.on_pack_menu(move |i| g2.borrow_mut().push(format!("menu {i}")));
+        ui.on_pack_menu_action(move |k| g3.borrow_mut().push(format!("action {k}")));
+        let first = el(&ui, "a").absolute_position();
+        let second = slint::LogicalPosition::new(first.x + 40.0, first.y + 80.0);
+        let click = |position, button| {
+            ui.window().dispatch_event(E::PointerMoved { position });
+            ui.window().dispatch_event(E::PointerPressed { position, button });
+            ui.window().dispatch_event(E::PointerReleased { position, button });
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+        };
+        // satırlar menünün içinde: başlık 30 + 5, her satır 32
+        let row = |n: f32| slint::LogicalPosition::new(second.x + 60.0, second.y + 35.0 + 32.0 * n + 16.0);
+        click(second, B::Right);
+        click(row(1.0), B::Left);
+        assert_eq!(*got.borrow(), ["menu 1", "action 1"]);
+        got.borrow_mut().clear();
+        // Sil'e çift tıklama silmez: ikinci tıklama Vazgeç'e gelir
+        click(second, B::Right);
+        click(row(3.0), B::Left);
+        click(row(3.0), B::Left);
+        assert_eq!(*got.borrow(), ["menu 1"]);
+        click(second, B::Right);
+        click(row(3.0), B::Left);
+        click(row(2.0), B::Left);
+        assert_eq!(*got.borrow(), ["menu 1", "menu 1", "action 3"]);
+        got.borrow_mut().clear();
+        // Esc kapatır: ardından tıklama yine listeye gider
+        click(second, B::Right);
+        ui.window().dispatch_event(E::KeyPressed { text: Key::Escape.into() });
+        click(second, B::Left);
+        assert_eq!(*got.borrow(), ["menu 1", "select 1"]);
     }
 
     #[test]
