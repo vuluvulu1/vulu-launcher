@@ -581,6 +581,8 @@ pub enum Modal {
     Radio = 15,
     /// Paket panelinin "Ayarlar" sekmesi.
     PackSettings = 16,
+    /// Launcher'ın yeni sürümü.
+    LauncherUpdate = 17,
 }
 
 /// Bakım katmanının içeriği.
@@ -749,13 +751,13 @@ pub enum JobUpdate {
     Finished,
 }
 
-/// Bulunan launcher güncellemesi ve uygulanma durumu (şerit).
+/// Bulunan launcher güncellemesi ve uygulanma durumu (katman ve üst şeritteki düğme).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UpdateOffer {
     pub version: String,
     pub notes: String,
-    /// Şeritteki sürüm notları açık mı (metne tıklanınca).
-    pub notes_open: bool,
+    /// Katman kendiliğinden bir kez açıldı.
+    pub shown: bool,
     /// "Güncelle"ye basıldı ama oyun/kurulum sürüyor: bitince kendiliğinden başlar.
     pub waiting: bool,
     /// İndirme/değiştirme sürüyor.
@@ -776,7 +778,7 @@ pub enum Update {
     /// Daha yeni bir sürüm var.
     UpdateAvailable { version: String, notes: String },
     UpdateProgress(f32),
-    /// Denetim daha yeni sürüm bulamadı ya da kanal değişti: şerit kalkar.
+    /// Denetim daha yeni sürüm bulamadı ya da kanal değişti: sunu kalkar.
     UpdateCleared,
     UpdateFailed(String),
     /// Yeni sürüm yerine kondu; arayüz yeniden başlatıp çıkar (`old`: şimdiki sürüm).
@@ -944,7 +946,7 @@ pub struct Home {
     pub checking_update: bool,
     /// Son elle denetimin sonucu: (hata mı, metin).
     pub check_status: Option<(bool, String)>,
-    /// Şeritteki kısa bildirim (geri dönüldü / güncellendi); kapatılınca silinir.
+    /// Ana ekrandaki kısa bildirim (geri dönüldü / güncellendi); kapatılınca silinir.
     pub notice: Option<String>,
     /// Yedek galerisi: açık instance'ın dünyaları, seçili dünya, iki adımlı onay, son sonuç.
     pub worlds: Vec<WorldInfo>,
@@ -1135,7 +1137,7 @@ impl Home {
         self.update.as_ref().is_some_and(|u| u.applying)
     }
 
-    /// Şeritteki "Güncelle": oyun ya da kurulum sürerken başlamaz, bitince kendiliğinden başlar.
+    /// "Güncelle": oyun ya da kurulum sürerken başlamaz, bitince kendiliğinden başlar.
     pub fn on_apply_update(&mut self) -> Option<Cmd> {
         let busy = self.busy_for_update();
         let u = self.update.as_mut()?;
@@ -1158,11 +1160,13 @@ impl Home {
         if self.update.as_ref().is_some_and(|u| u.waiting) { self.on_apply_update() } else { None }
     }
 
-    /// Şerit metnine tıklama: sürüm notlarını aç/kapat.
-    pub fn on_toggle_notes(&mut self) -> Option<()> {
-        let u = self.update.as_mut()?;
-        u.notes_open = !u.notes_open;
-        Some(())
+    /// Yeni sürüm, ana ekran boştayken bir kez kendiliğinden gösterilir (oyunun ya da açık bir katmanın üstüne çıkmaz).
+    fn show_update(&mut self) {
+        let free = self.screen == Screen::Home && self.modal == Modal::None && !self.game_active() && !self.ask_theme;
+        if let Some(u) = self.update.as_mut().filter(|u| free && !u.shown && !u.applying) {
+            u.shown = true;
+            self.modal = Modal::LauncherUpdate;
+        }
     }
 
     /// Ayarlardaki "Şimdi denetle": sonucu her zaman bildirilen elle denetim.
@@ -1947,6 +1951,7 @@ impl Home {
 
     /// `apply`'ın doğurduğu sıradaki komut (bekleyen güncelleme ya da yükleyici sürümleri).
     pub fn take_followup(&mut self) -> Option<Cmd> {
+        self.show_update();
         if let Some(Boot { folder, done: Some(secs), .. }) = self.boot.take_if(|b| b.done.is_some()) {
             return Some(Cmd::SaveBoot { folder, secs });
         }
@@ -2288,6 +2293,9 @@ impl Home {
             Update::UpdateCleared => {
                 if !self.update_applying() {
                     self.update = None;
+                    if self.modal == Modal::LauncherUpdate {
+                        self.modal = Modal::None;
+                    }
                 }
             }
             Update::UpdateProgress(p) => {
@@ -3171,18 +3179,39 @@ mod tests {
     }
 
     #[test]
-    fn banner_notes_toggle_and_survive_same_offer() {
-        let mut h = home(&["a"]);
-        assert!(h.on_toggle_notes().is_none(), "sunu yokken bir şey olmaz");
+    fn update_pops_up_once_when_home_is_free() {
+        let mut h = Home::default();
         offer(&mut h);
-        assert!(!h.update.as_ref().unwrap().notes_open);
-        h.on_toggle_notes();
-        assert!(h.update.as_ref().unwrap().notes_open);
-        assert_eq!(h.update.as_ref().unwrap().notes, "yenilikler");
-        offer(&mut h); // aynı sürüm yeniden sunuldu: açık kalır
-        assert!(h.update.as_ref().unwrap().notes_open);
-        h.on_toggle_notes();
-        assert!(!h.update.as_ref().unwrap().notes_open);
+        h.take_followup();
+        assert_eq!(h.modal, Modal::None, "giriş ekranında çıkmaz");
+        h.apply(Update::LoggedIn { user: "ali".into(), online: true, can_offline: false });
+        h.on_modal(Modal::Settings);
+        h.take_followup();
+        assert_eq!(h.modal, Modal::Settings, "açık katmanın yerini almaz");
+        h.on_modal(Modal::None);
+        h.take_followup();
+        assert_eq!(h.modal, Modal::LauncherUpdate);
+        h.on_modal(Modal::None); // "Sonra"
+        offer(&mut h);
+        h.take_followup();
+        assert_eq!(h.modal, Modal::None, "aynı sürüm için yeniden çıkmaz");
+        assert_eq!(crate::ui::banner_view(&h).0, 1, "düğme üst şeritte kalır");
+        h.on_modal(Modal::LauncherUpdate);
+        h.apply(Update::UpdateCleared);
+        assert_eq!(h.modal, Modal::None);
+    }
+
+    #[test]
+    fn update_does_not_pop_up_over_a_running_game() {
+        let mut h = home(&["a"]);
+        h.on_play();
+        h.apply(Update::Play(Event::Started));
+        offer(&mut h);
+        h.take_followup();
+        assert_eq!(h.modal, Modal::None);
+        h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));
+        h.take_followup();
+        assert_eq!(h.modal, Modal::LauncherUpdate, "oyun kapanınca gösterilir");
     }
 
     #[test]
@@ -3207,7 +3236,7 @@ mod tests {
         h.on_play();
         h.apply(Update::Play(Event::Started));
         assert!(h.on_apply_update().is_none(), "oyun açıkken güncelleme başlamaz");
-        assert!(h.update.as_ref().unwrap().waiting, "şerit oyun kapanınca güncelleneceğini söylemeli");
+        assert!(h.update.as_ref().unwrap().waiting, "oyun kapanınca güncelleneceği söylenmeli");
         assert_eq!(crate::ui::banner_view(&h).1, "Oyun kapanınca güncellenecek");
         assert!(h.take_deferred_update().is_none(), "oyun hâlâ açık");
         h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));

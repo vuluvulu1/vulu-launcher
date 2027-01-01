@@ -169,6 +169,24 @@ msgstr "Simple"
 msgid "Varsayılan RAM"
 msgstr "Default RAM"
 
+msgid "Yeni sürüm hazır"
+msgstr "New version ready"
+
+msgid "vulu yeniden başlar, paketlerin aynı kalır."
+msgstr "vulu restarts; your packs stay as they are."
+
+msgid "Oyundan sonra güncellenecek"
+msgstr "Updates after the game"
+
+msgid "vulu'yu güncelle"
+msgstr "Update vulu"
+
+msgid "Sonra"
+msgstr "Later"
+
+msgid "Güncellenemedi"
+msgstr "Update failed"
+
 msgid "Varsayılana dön"
 msgstr "Reset to default"
 

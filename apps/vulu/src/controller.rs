@@ -1295,7 +1295,7 @@ impl Worker {
         }
     }
 
-    /// Daha yeni sürüm yok: eski bulgu ve şerit kalkar (ör. beta bulunmuştu, kanal kararlıya döndü).
+    /// Daha yeni sürüm yok: eski bulgu ve sunu kalkar (ör. beta bulunmuştu, kanal kararlıya döndü).
     fn up_to_date(&self, manual: bool) {
         if self.found.lock().unwrap().take().is_some() {
             self.send(Update::UpdateCleared);
@@ -3374,7 +3374,7 @@ mod tests {
         w.wait_checks().await;
         assert!(w.found.lock().unwrap().is_none(), "kanal değişince eski bulgu silinir");
         assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::UpdateCleared)));
-        // eski şeritten Güncelle: beta indirilmez
+        // eski sunudan Güncelle: beta indirilmez
         w.clone().handle(Cmd::ApplyUpdate).await;
         let ups = got.lock().unwrap();
         assert!(!ups.iter().any(|u| matches!(u, Update::UpdateApplied { .. })), "{ups:?}");

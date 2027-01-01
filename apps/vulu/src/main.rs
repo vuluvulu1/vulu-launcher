@@ -349,7 +349,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 let offered = matches!(&u, Update::UpdateAvailable { .. });
                 h.borrow_mut().apply(u);
                 quit_if_restart_due();
-                // Deneme (yalnız VULU_DEV_AUTO_UPDATE ile derlenen yapı): sunulan güncellemeyi, şerit görülebilsin diye
+                // Deneme (yalnız VULU_DEV_AUTO_UPDATE ile derlenen yapı): sunulan güncellemeyi, katman görülebilsin diye
                 // birkaç sn sonra kendisi uygular (tıklama aracı olmayan ortamda uçtan uca deneme).
                 if offered && option_env!("VULU_DEV_AUTO_UPDATE").is_some() {
                     let (w2, tx2) = (w.clone(), tx.clone());
@@ -955,6 +955,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 14 => Modal::Servers,
                 15 => Modal::Radio,
                 16 => Modal::PackSettings,
+                17 => Modal::LauncherUpdate,
                 _ => Modal::None,
             };
             act(&|h| h.on_modal(m))
@@ -1173,15 +1174,6 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     {
         let act = act.clone();
         ui.on_check_update(move || act(&|h| h.on_check_update()));
-    }
-    {
-        let act = act.clone();
-        ui.on_toggle_notes(move || {
-            act(&|h| {
-                h.on_toggle_notes();
-                None
-            })
-        });
     }
     {
         let act = act.clone();

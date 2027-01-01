@@ -99,7 +99,7 @@ pub fn changes_view(c: &vulu_core::packs::PackChanges) -> (String, String, Vec<C
     (c.notes.join("\n"), summary, rows)
 }
 
-/// Güncelleme şeridi: (tür, metin, ilerleme 0–1).
+/// Güncelleme katmanı, düğmesi ve bildirim: (tür, metin, ilerleme 0–1).
 /// Tür: 0 yok, 1 yeni sürüm hazır (Güncelle düğmesi), 2 oyun kapanınca, 3 iniyor, 4 başarısız (Tekrar dene), 5 bildirim (Kapat).
 pub fn banner_view(h: &Home) -> (i32, String, f32) {
     if let Some(u) = &h.update {
@@ -659,7 +659,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_banner_text(bt.into());
     ui.set_banner_progress(bp);
     ui.set_banner_notes(h.update.as_ref().map(|u| u.notes.clone()).unwrap_or_default().into());
-    ui.set_banner_notes_open(h.update.as_ref().is_some_and(|u| u.notes_open));
+    ui.set_update_version(h.update.as_ref().map(|u| u.version.as_str()).unwrap_or_default().into());
     let (check_err, check_text) = match (&h.check_status, h.checking_update) {
         (_, true) => (false, t(Msg::UpdateChecking).to_string()),
         (Some((e, s)), _) => (*e, s.clone()),

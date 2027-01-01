@@ -18,7 +18,7 @@ import { AccountBody } from "account.slint";
 import { AnnounceBody } from "announce.slint";
 import { ConsoleBody } from "console.slint";
 import { CareBody, CareRow } from "care.slint";
-import { UpdateBanner } from "update_banner.slint";
+import { LauncherUpdateBody, Notice } from "update_banner.slint";
 import { CommunityBody, ServersBody, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow } from "community.slint";
 import { RadioBody, RadioView, RadioRow } from "radio.slint";
 import { SetupWindow } from "setup.slint";
@@ -251,11 +251,10 @@ export component MainWindow inherits Window {
     in property <string> banner-text;
     in property <float> banner-progress;
     in property <string> banner-notes;
-    in property <bool> banner-notes-open;
     in property <string> check-text;
     in property <bool> check-error;
     callback apply-update();
-    callback toggle-notes();
+    in property <string> update-version;
     callback check-update();
     callback dismiss-banner();
     callback set-beta(bool);
@@ -430,6 +429,7 @@ export component MainWindow inherits Window {
         visible: self.opacity > 0.01;
         animate opacity { duration: Theme.slow; }
         instances: root.instances; selected <=> root.selected; account: root.account; online: root.online;
+        update-kind: root.banner-kind; update-progress: root.banner-progress;
         has-unseen: root.has-unseen; play-kind: root.play-kind; play-text: root.play-text; play-status: root.play-status;
         play-progress: root.play-progress;
         install-active: root.install-active; install-title: root.install-title; install-text: root.install-text;
@@ -484,12 +484,8 @@ export component MainWindow inherits Window {
         tt := TouchArea { clicked => { root.dm-toast-clicked(); } mouse-cursor: pointer; }
     }
 
-    if root.screen == 2 && root.banner-kind != 0: UpdateBanner {
-        x: 232px; y: root.height - 50px - 44px; width: root.width - 244px;
-        kind: root.banner-kind; text: root.banner-text; progress: root.banner-progress;
-        notes: root.banner-notes; notes-open: root.banner-notes-open;
-        toggle-notes => { root.toggle-notes(); }
-        apply => { root.apply-update(); }
+    if root.screen == 2 && root.banner-kind == 5: Notice {
+        x: 256px; y: 58px; text: root.banner-text;
         dismiss => { root.dismiss-banner(); }
     }
 
@@ -746,6 +742,17 @@ export component MainWindow inherits Window {
             note: root.change-note; summary: root.change-summary; rows: root.change-rows;
             busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
             choose(u) => { root.update-choice(u); }
+        }
+    }
+
+    Modal {
+        open: root.modal == 17; title: @tr("Yeni sürüm hazır"); subtitle: root.update-version != "" ? "vulu " + root.update-version : "";
+        card-width: 520px; card-height: root.banner-notes == "" ? 170px : 340px; close => { root.close-modal(); }
+        LauncherUpdateBody {
+            vertical-stretch: 1;
+            kind: root.banner-kind; text: root.banner-text; progress: root.banner-progress; notes: root.banner-notes;
+            apply => { root.apply-update(); }
+            close => { root.close-modal(); }
         }
     }
 

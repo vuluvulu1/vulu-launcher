@@ -243,6 +243,9 @@ export component HomeScreen inherits Rectangle {
     callback box-drag(length);
     callback box-drop();
     callback box-open(int);
+    /// Launcher güncellemesi (`banner_view` türleri); düğmesi üst şeritte.
+    in property <int> update-kind;
+    in property <float> update-progress;
     property <bool> boxes-shown: root.count > 0 && (root.boxes.any || root.boxes.edit);
     property <length> boxes-shift: root.arrived ? 0px : 40px;
     animate boxes-shift { duration: 520ms; delay: 120ms; easing: ease-out; }
@@ -493,6 +496,11 @@ export component HomeScreen inherits Rectangle {
             // sağda pencere düğmelerine yer (WindowControls, main.slint)
             x: parent.width - self.preferred-width - 122px; y: root.arrived ? 12px : -14px; height: 32px;
             animate y { duration: 520ms; delay: 40ms; easing: ease-out; } spacing: 6px;
+            if root.update-kind >= 1 && root.update-kind <= 4: Pill {
+                y: 1px; strong: true; icon: "download";
+                text: root.update-kind == 3 ? "%" + round(root.update-progress * 100) : root.update-kind == 2 ? @tr("Oyundan sonra güncellenecek") : root.update-kind == 4 ? @tr("Güncellenemedi") : @tr("vulu'yu güncelle");
+                clicked => { root.open-modal(17); }
+            }
             Pill { y: 1px; icon: "server"; text: @tr("Sunucular"); clicked => { root.open-modal(14); } }
             Pill {
                 y: 1px; icon: "people"; text: @tr("Topluluk"); dot: root.dm-unread > 0 || root.friend-requests > 0;

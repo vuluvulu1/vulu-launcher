@@ -148,11 +148,13 @@ export component Pill inherits Rectangle {
     in property <bool> enabled: true;
     /// okunmamış işareti (sağ üstte küçük nokta)
     in property <bool> dot: false;
+    /// dikkat çeken düğme: vurgu renginde dolu
+    in property <bool> strong: false;
     callback clicked();
     height: 30px;
     width: label.preferred-width + (root.icon != "" ? 44px : 26px);
     border-radius: Theme.radius;
-    background: touch.has-hover && root.enabled ? #ffffff24 : transparent;
+    background: root.strong ? (touch.has-hover ? Theme.accent-hi : Theme.accent) : touch.has-hover && root.enabled ? #ffffff24 : transparent;
     opacity: root.enabled ? 1 : 0.5;
     animate background { duration: Theme.quick; }
     accessible-role: button;
@@ -161,8 +163,8 @@ export component Pill inherits Rectangle {
     accessible-action-default => { if (root.enabled) { root.clicked(); } }
     HorizontalLayout {
         padding-left: 12px; padding-right: 12px; spacing: 6px;
-        if root.icon != "": Icon { name: root.icon; tint: Theme.ink-soft; size: 14px; y: (parent.height - self.height) / 2; }
-        label := Text { text: root.text; color: Theme.ink; font-size: 12px; vertical-alignment: center; }
+        if root.icon != "": Icon { name: root.icon; tint: root.strong ? Theme.accent-ink : Theme.ink-soft; size: 14px; y: (parent.height - self.height) / 2; }
+        label := Text { text: root.text; color: root.strong ? Theme.accent-ink : Theme.ink; font-size: 12px; font-weight: root.strong ? 600 : 400; vertical-alignment: center; }
     }
     if root.dot: Dot { x: parent.width - 9px; y: 3px; }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: pointer; }
