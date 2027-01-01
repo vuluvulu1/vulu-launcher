@@ -67,4 +67,6 @@ wgpu = { version = "=30.0.2", default-features = false, features = ["wgsl", "vul
 # paket geçişi efekti (fx::gpu): DX12
 wgpu = { version = "=30.0.2", default-features = false, features = ["wgsl", "dx12"] }
 tray-icon = "0.28"
+# görev çubuğunda ilerleme (ITaskbarList3); wgpu'nun zaten getirdiği sürüm
+windows = { version = "0.62", default-features = false, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm"] }

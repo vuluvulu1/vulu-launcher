@@ -615,6 +615,7 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_play_status(status.into());
     ui.set_play_progress(progress);
     sync_boot(ui, h);
+    crate::taskbar::set(ui.window(), crate::taskbar::progress(h));
     NAME_REV.with(|r| {
         if r.get() != h.form_name.0 {
             r.set(h.form_name.0);

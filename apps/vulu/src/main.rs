@@ -25,6 +25,7 @@ mod signature;
 mod signature_paths;
 mod splash;
 mod state;
+mod taskbar;
 mod takeover;
 mod tray;
 mod ui;
@@ -151,6 +152,7 @@ fn quit_if_restart_due() {
 /// Ana pencere (yeniden) göründü.
 fn window_shown(ui: &MainWindow) {
     chrome::round_corners(ui.window());
+    taskbar::forget();
     HOME.with(|h| ui::sync_fx(ui, &h.borrow()));
 }
 
