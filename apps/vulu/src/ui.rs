@@ -203,6 +203,7 @@ pub fn initial(name: &str) -> String {
 
 /// İçerik katmanı.
 pub fn content_view(h: &Home) -> ContentView {
+    use crate::state::Only;
     let c = &h.content;
     let rows: Vec<ContentRowView> = h
         .content_rows()
@@ -248,6 +249,10 @@ pub fn content_view(h: &Home) -> ContentView {
         cf_open: c.cf_open,
         checking: c.checking,
         has_stable_updates: c.updates.iter().any(|u| u.stable),
+        updates: h.content_count(Only::Updates) as i32,
+        off: h.content_count(Only::Off) as i32,
+        only: c.only.map_or(0, |o| if o == Only::Updates { 1 } else { 2 }),
+        confirm_picked: h.content_confirm_picked(),
         picking: c.picked.is_some(),
         picked: c.picked.as_ref().map_or(0, |p| p.len() as i32),
         all_picked: h.content_all_picked(),
@@ -1155,6 +1160,11 @@ mod tests {
         assert!(no_switch() && none("Sil"));
         ui.set_content(view(false, false));
         assert!(no_switch() && none("Sil") && none("CurseForge'dan ekle") && none("Bilgisayardan ekle"));
+        // çoklu seçimin "Kapat"ı pencereninkiyle karışmaz
+        ui.set_content(ContentView { picking: true, ..view(true, false) });
+        slint::select_bundled_translation("en").unwrap();
+        el(&ui, "Turn off");
+        el(&ui, "Turn on");
     }
 
     #[test]

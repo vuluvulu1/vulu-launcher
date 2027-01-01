@@ -172,6 +172,7 @@ pub enum Msg {
     CfNoVersions,
     CfManualNote,
     ContentGameRunning,
+    ModsNeed,
     NoteInstalled,
     NoteNotInstalled,
     DropModpack,
@@ -406,6 +407,7 @@ pub const ALL: &[Msg] = &[
     Msg::CfNoVersions,
     Msg::CfManualNote,
     Msg::ContentGameRunning,
+    Msg::ModsNeed,
     Msg::NoteInstalled,
     Msg::NoteNotInstalled,
     Msg::DropModpack,
@@ -699,6 +701,7 @@ pub fn text(key: Msg, lang: Lang) -> &'static str {
             "Yapımcı bu sürümün başka uygulamalardan indirilmesine izin vermiyor; launcher kuramaz. CurseForge uygulamasıyla kurulabilir.",
             "The author does not allow this version to be downloaded by other apps, so the launcher cannot install it. Use the CurseForge app.",
         ),
+        Msg::ModsNeed => ("Açık kalan şu modlar buna bağlı, oyun açılmayabilir: {}", "These mods still need it, so the game may not start: {}"),
         Msg::NoteInstalled => ("Kuruldu, oynamaya hazır.", "Installed and ready to play."),
         Msg::NoteNotInstalled => ("Kurulamadı: {}", "Couldn't install: {}"),
         Msg::DropModpack => ("Bırakınca bu modpack kurulur", "Drop to install this modpack"),
@@ -974,6 +977,11 @@ mod tests {
                 let b = rest.as_bytes();
                 while b[end] != b'"' {
                     end += if b[end] == b'\\' { 2 } else { 1 };
+                }
+                // `@tr("bağlam" => "metin")`: metin ikincisi
+                if let Some(text) = rest[end + 1..].trim_start().strip_prefix("=>") {
+                    rest = text.trim_start().strip_prefix('"').unwrap();
+                    end = rest.find('"').unwrap();
                 }
                 out.push(rest[..end].to_string());
                 rest = &rest[end..];

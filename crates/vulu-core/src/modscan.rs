@@ -142,6 +142,33 @@ fn toml_mod(toml: &str) -> (Option<String>, Option<String>) {
     (name, version)
 }
 
+/// `mods/` altındaki bu dosyaların (açık ya da kapalı) verdiği kimlikler.
+pub fn ids_of(instance_dir: &Path, loader: &str, files: &[String]) -> Vec<String> {
+    let mut ids: Vec<String> = vec![];
+    for f in files {
+        let Some(on) = crate::fsutil::resolve_inside(instance_dir, f) else { continue };
+        let mut off = on.clone().into_os_string();
+        off.push(".disabled");
+        let Ok(file) = std::fs::File::open(&on).or_else(|_| std::fs::File::open(off)) else { continue };
+        if let Some(i) = ZipArchive::new(file).ok().and_then(|mut z| read_zip(&mut z, f, loader, 0)) {
+            ids.extend(i.ids);
+        }
+    }
+    if has(&ids, "fabric-api") {
+        ids.push("fabric".into());
+    }
+    ids
+}
+
+/// Açık modlardan, bu kimliklerden birini isteyip bulamayanların adları.
+pub fn needing(instance_dir: &Path, loader: &str, ids: &[String]) -> Vec<String> {
+    let mut names = vec![];
+    for m in missing_dependencies(instance_dir, loader).into_iter().filter(|m| has(ids, &m.id)) {
+        m.required_by.into_iter().for_each(|n| add_unique(&mut names, n));
+    }
+    names
+}
+
 /// Instance'ta kurulu olmayan zorunlu bağımlılıklar.
 pub fn missing_dependencies(instance_dir: &Path, loader: &str) -> Vec<Missing> {
     if loader == "vanilla" {
@@ -526,6 +553,23 @@ mod tests {
 
     fn missing_ids(dir: &Path, loader: &str) -> Vec<String> {
         missing_dependencies(dir, loader).into_iter().map(|m| m.id).collect()
+    }
+
+    #[test]
+    fn needing_names_the_mods_left_without_their_dependency() {
+        let d = tempfile::tempdir().unwrap();
+        let m = |t: &str| jar(&[("fabric.mod.json", t.as_bytes())]);
+        put(d.path(), "api.jar.disabled", &m(r#"{"id":"fabric-api","name":"Fabric API"}"#));
+        put(d.path(), "a.jar", &m(r#"{"id":"a","name":"Alfa","depends":{"fabric":"*"}}"#));
+        put(d.path(), "b.jar", &m(r#"{"id":"b","name":"Beta","depends":{"fabric-api":"*","baska":"*"}}"#));
+        put(d.path(), "c.jar", &m(r#"{"id":"c","name":"Cesur"}"#));
+        let ids = ids_of(d.path(), "fabric", &["mods/api.jar".into(), "mods/yok.jar".into()]);
+        let mut names = needing(d.path(), "fabric", &ids);
+        names.sort();
+        assert_eq!(names, ["Alfa", "Beta"]);
+        assert!(needing(d.path(), "fabric", &ids_of(d.path(), "fabric", &["mods/c.jar".into()])).is_empty(), "başka eksikler bu uyarıya girmez");
+        std::fs::rename(d.path().join("mods/api.jar.disabled"), d.path().join("mods/api.jar")).unwrap();
+        assert!(needing(d.path(), "fabric", &ids).is_empty());
     }
 
     #[test]

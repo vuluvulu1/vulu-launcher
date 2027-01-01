@@ -134,7 +134,7 @@ pub enum Cmd {
     SetManyEnabled { folder: String, kind: ContentKind, files: Vec<String>, on: bool },
     /// Çökmenin suçlusu görünen modları kapat.
     TurnModsOff { folder: String, mods: Vec<content::Culprit> },
-    RemoveContent { folder: String, kind: ContentKind, file: String },
+    RemoveContent { folder: String, kind: ContentKind, files: Vec<String> },
     /// Dosya seçiciyle bilgisayardan `.jar`/`.zip` ekle.
     AddLocalContent { folder: String, kind: ContentKind, paths: Vec<std::path::PathBuf> },
     CfContentSearch { folder: String, kind: ContentKind, query: String, sort: String, page: u32 },
@@ -1223,18 +1223,29 @@ impl Worker {
                 self.send(Update::Edited(r));
             }
             Cmd::LoadContent(folder) => self.load_content(&folder).await,
-            Cmd::SetContentEnabled { folder, kind, file, on } => self.content_change(&folder, move |s, f| content::set_enabled(s, f, kind, &file, on).map(|_| ())).await,
+            Cmd::SetContentEnabled { folder, kind, file, on } => {
+                let ids = self.ids_of(&folder, kind, if on { vec![] } else { vec![file.clone()] }).await;
+                self.content_change(&folder, move |s, f| content::set_enabled(s, f, kind, &file, on).map(|_| ())).await;
+                self.warn_needed(folder, ids).await;
+            }
             Cmd::SetManyEnabled { folder, kind, files, on } => {
+                let ids = self.ids_of(&folder, kind, if on { vec![] } else { files.clone() }).await;
                 // biri olmazsa ötekiler yine yapılır; ilk hata gösterilir
                 let each = move |s: &InstanceStore, f: &str| files.iter().map(|x| content::set_enabled(s, f, kind, x, on).map(|_| ())).fold(Ok(()), |a, r| a.and(r));
-                self.content_change(&folder, each).await
+                self.content_change(&folder, each).await;
+                self.warn_needed(folder, ids).await;
             }
             Cmd::TurnModsOff { folder, mods } => {
                 let result = self.turn_mods_off(&folder, mods.clone()).await;
                 self.send(Update::CareModOff { files: mods.into_iter().map(|m| m.file).collect(), result });
                 self.load_content(&folder).await;
             }
-            Cmd::RemoveContent { folder, kind, file } => self.content_change(&folder, move |s, f| content::remove(s, f, kind, &file, BIN)).await,
+            Cmd::RemoveContent { folder, kind, files } => {
+                let ids = self.ids_of(&folder, kind, files.clone()).await;
+                let each = move |s: &InstanceStore, f: &str| files.iter().map(|x| content::remove(s, f, kind, x, BIN)).fold(Ok(()), |a, r| a.and(r));
+                self.content_change(&folder, each).await;
+                self.warn_needed(folder, ids).await;
+            }
             Cmd::AddLocalContent { folder, kind, paths } => self.add_local_content(folder, kind, paths).await,
             Cmd::CfContentSearch { folder, kind, query, sort, page } => self.cf_content_search(CfContentKey { folder, kind, query, sort, page }).await,
             Cmd::CfInstallContent { folder, id, file } => self.cf_install_content(folder, id, file).await,
@@ -1850,6 +1861,25 @@ impl Worker {
             Err(e) => self.send(Update::ContentMsg { ok: false, text: e.to_string() }),
         }
         self.load_content(folder).await;
+    }
+
+    /// Kapatılacak ya da silinecek modların kimlikleri (`warn_needed` için önceden okunur).
+    async fn ids_of(&self, folder: &str, kind: ContentKind, files: Vec<String>) -> Vec<String> {
+        let store = self.store();
+        let Some(meta) = store.try_load(folder).filter(|m| kind == ContentKind::Mod && !files.is_empty() && m.loader != "vanilla") else { return vec![] };
+        let dir = store.path_of(folder);
+        tokio::task::spawn_blocking(move || vulu_core::modscan::ids_of(&dir, &meta.loader, &files)).await.unwrap_or_default()
+    }
+
+    /// Kapatılan ya da silinen moda bağlı açık mod kaldıysa söyler.
+    async fn warn_needed(&self, folder: String, ids: Vec<String>) {
+        let store = self.store();
+        let Some(meta) = store.try_load(&folder).filter(|_| !ids.is_empty()) else { return };
+        let dir = store.path_of(&folder);
+        let mods = tokio::task::spawn_blocking(move || vulu_core::modscan::needing(&dir, &meta.loader, &ids)).await.unwrap_or_default();
+        if !mods.is_empty() {
+            self.send(Update::ModsNeed { folder, mods });
+        }
     }
 
     async fn turn_mods_off(&self, folder: &str, mods: Vec<content::Culprit>) -> Result<String, String> {
@@ -3643,23 +3673,23 @@ mod tests {
         assert!(matches!(updates(&got).last(), Some(Update::Content { result: Ok(r), .. }) if !r[0].enabled));
         // oyun o instance'ta açıkken değişiklik yok
         w.playing.lock().unwrap().push(m.folder.clone());
-        w.clone().handle(Cmd::RemoveContent { folder: m.folder.clone(), kind: ContentKind::Mod, file: "mods/a.jar".into() }).await;
+        w.clone().handle(Cmd::RemoveContent { folder: m.folder.clone(), kind: ContentKind::Mod, files: vec!["mods/a.jar".into()] }).await;
         assert!(matches!(updates(&got).last(), Some(Update::ContentMsg { ok: false, text }) if *text == t(Msg::ContentGameRunning)));
         assert!(w.store().path_of(&m.folder).join("mods/a.jar.disabled").exists());
         w.playing.lock().unwrap().clear();
         // başka iş sürerken de yok
         *w.job.lock().unwrap() = Some(CancellationToken::new());
-        w.clone().handle(Cmd::RemoveContent { folder: m.folder.clone(), kind: ContentKind::Mod, file: "mods/a.jar".into() }).await;
+        w.clone().handle(Cmd::RemoveContent { folder: m.folder.clone(), kind: ContentKind::Mod, files: vec!["mods/a.jar".into()] }).await;
         assert!(matches!(updates(&got).last(), Some(Update::ContentMsg { ok: false, text }) if *text == t(Msg::BackupBusy)));
         *w.job.lock().unwrap() = None;
-        w.clone().handle(Cmd::RemoveContent { folder: m.folder.clone(), kind: ContentKind::Mod, file: "mods/a.jar".into() }).await;
+        w.clone().handle(Cmd::RemoveContent { folder: m.folder.clone(), kind: ContentKind::Mod, files: vec!["mods/a.jar".into()] }).await;
         assert!(!w.store().path_of(&m.folder).join("mods/a.jar.disabled").exists());
         // kilitli içerik core'da da silinmez: hata kullanıcıya gider
         let mut meta = w.store().get(&m.folder).unwrap();
         meta.shared_pack_id = Some("p".into());
         w.store().save(&meta).unwrap();
         put(&w, &m.folder, "mods/p.jar", b"p");
-        w.clone().handle(Cmd::RemoveContent { folder: m.folder.clone(), kind: ContentKind::Mod, file: "mods/p.jar".into() }).await;
+        w.clone().handle(Cmd::RemoveContent { folder: m.folder.clone(), kind: ContentKind::Mod, files: vec!["mods/p.jar".into()] }).await;
         assert!(matches!(updates(&got).iter().rev().find(|u| matches!(u, Update::ContentMsg { .. })), Some(Update::ContentMsg { ok: false, .. })));
         assert!(w.store().path_of(&m.folder).join("mods/p.jar").exists());
     }

@@ -39,6 +39,12 @@ export struct ContentView {
     picking: bool,
     picked: int,
     all-picked: bool,
+    /// Silme onayı bekleyen çoklu seçim.
+    confirm-picked: bool,
+    /// Süzgeç çipleri: sayıları ve açık olan (0 yok, 1 güncellemesi olan, 2 kapalı).
+    updates: int,
+    off: int,
+    only: int,
 }
 
 /// Çoklu seçimde satır başındaki kutu (tıklamayı satır alır).
@@ -67,6 +73,8 @@ export component ContentBody inherits VerticalLayout {
     callback pick(int);
     callback pick-all();
     callback picked-enable(bool);
+    callback picked-remove();
+    callback only(int);
     callback tab(int);
     callback toggle(int);
     callback remove(int);
@@ -104,8 +112,12 @@ export component ContentBody inherits VerticalLayout {
         spacing: 6px; height: 34px;
         Text { text: @tr("{} seçili", root.v.picked); color: Theme.ink-soft; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
         GhostButton { text: root.v.all-picked ? @tr("Hiçbirini seçme") : @tr("Hepsini seç"); clicked => { root.pick-all(); } }
-        GhostButton { text: @tr("Kapat"); enabled: root.v.picked > 0 && root.v.can-change; clicked => { root.picked-enable(false); } }
-        GhostButton { text: @tr("Aç"); enabled: root.v.picked > 0 && root.v.can-change; clicked => { root.picked-enable(true); } }
+        GhostButton { text: @tr("mod" => "Kapat"); enabled: root.v.picked > 0 && root.v.can-change; clicked => { root.picked-enable(false); } }
+        GhostButton { text: @tr("mod" => "Aç"); enabled: root.v.picked > 0 && root.v.can-change; clicked => { root.picked-enable(true); } }
+        GhostButton {
+            text: root.v.confirm-picked ? @tr("Emin misin? Sil") : @tr("Sil"); tint: Theme.danger-soft;
+            enabled: root.v.picked > 0 && root.v.can-change; clicked => { root.picked-remove(); }
+        }
         GhostButton { text: @tr("Vazgeç"); clicked => { root.pick-mode(false); } }
     }
     // eylemler ayrı satırda: sekmelerle aynı satıra sığmıyorlar
@@ -123,6 +135,13 @@ export component ContentBody inherits VerticalLayout {
         if root.v.has-stable-updates: GhostButton {
             icon: "download"; text: @tr("Hepsini güncelle"); enabled: root.v.can-change; clicked => { root.update-all(); }
         }
+    }
+
+    // süzgeçler: yalnız süzülecek bir şey varken
+    if !root.v.cf-open && (root.v.updates > 0 || root.v.off > 0): HorizontalLayout {
+        spacing: 6px; height: 28px; alignment: start;
+        if root.v.updates > 0: Chip { text: @tr("Güncellemesi olan ({})", root.v.updates); on: root.v.only == 1; clicked => { root.only(1); } }
+        if root.v.off > 0: Chip { text: @tr("Kapalı ({})", root.v.off); on: root.v.only == 2; clicked => { root.only(2); } }
     }
 
     if root.v.cf-open: CfBody {

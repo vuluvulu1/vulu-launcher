@@ -905,6 +905,15 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             })
         });
         let a = act.clone();
+        let b = a.clone();
+        ui.on_content_picked_remove(move || b(&|h| h.on_content_picked_remove()));
+        let b = a.clone();
+        ui.on_content_only(move |i| {
+            b(&|h| {
+                h.on_content_only(if i == 1 { state::Only::Updates } else { state::Only::Off });
+                None
+            })
+        });
         ui.on_content_picked_enable(move |on| a(&|h| h.on_content_picked_enable(on)));
     }
     {

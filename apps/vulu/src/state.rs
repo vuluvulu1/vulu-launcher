@@ -361,6 +361,8 @@ pub struct ContentState {
     pub confirm: Option<String>,
     /// Arama kutusundaki metin.
     pub filter: String,
+    /// Yalnız bunlar görünsün (süzgeç çipleri).
+    pub only: Option<Only>,
     /// Çoklu seçim açıkken seçilen dosyalar.
     pub picked: Option<std::collections::HashSet<String>>,
     pub cf_open: bool,
@@ -370,6 +372,18 @@ pub struct ContentState {
     pub updates: Vec<vulu_core::content::ModUpdate>,
     pub checking: bool,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Only {
+    Updates,
+    Off,
+}
+
+/// Çoklu seçimde silme onayı beklerken `ContentState::confirm` (dosya adı olamaz).
+const PICKED: &str = "*";
+
+/// Uyarıda adı yazılan en çok mod.
+const NEED_NAMES: usize = 5;
 
 /// Aramada büyük/küçük harf ve ı/i ayrımı yok.
 fn fold(s: &str) -> String {
@@ -830,6 +844,8 @@ pub enum Update {
     CreateFailed(String),
     Content { folder: String, result: Result<Vec<ContentRow>, String> },
     ContentMsg { ok: bool, text: String },
+    /// Kapatılan ya da silinen moda bağlı, açık kalan modlar.
+    ModsNeed { folder: String, mods: Vec<String> },
     /// Dosya doğrulama bitti.
     VerifyDone(Result<vulu_core::content::VerifyReport, String>),
     /// Güncelleme denetimi bitti.
@@ -2021,8 +2037,36 @@ impl Home {
     /// Açık sekmedeki, aramaya uyan satırlar.
     pub fn content_rows(&self) -> Vec<&ContentRow> {
         let q = fold(self.content.filter.trim());
-        let fits = |r: &&ContentRow| usize::from(r.kind) == self.content.tab && (q.is_empty() || fold(&r.title).contains(&q) || fold(&r.file).contains(&q));
+        // süzgece uyan kalmadıysa hepsi görünür
+        let only = self.content.only.filter(|o| self.content_count(*o) > 0);
+        let fits = |r: &&ContentRow| self.in_tab(r) && only.is_none_or(|o| self.is_only(r, o)) && (q.is_empty() || fold(&r.title).contains(&q) || fold(&r.file).contains(&q));
         self.content.rows.iter().filter(fits).collect()
+    }
+
+    fn in_tab(&self, r: &ContentRow) -> bool {
+        usize::from(r.kind) == self.content.tab
+    }
+
+    fn is_only(&self, r: &ContentRow, o: Only) -> bool {
+        match o {
+            Only::Updates => self.update_for(r).is_some(),
+            Only::Off => !r.enabled,
+        }
+    }
+
+    /// Açık sekmede süzgece uyan dosya sayısı.
+    pub fn content_count(&self, o: Only) -> usize {
+        self.content.rows.iter().filter(|r| self.in_tab(r) && self.is_only(r, o)).count()
+    }
+
+    /// Süzgeç çipi: açıksa kapatır. Görünmeyen seçili kalmasın diye seçim boşalır.
+    pub fn on_content_only(&mut self, o: Only) {
+        let on = self.content.only != Some(o) || self.content_count(o) == 0;
+        self.content.only = on.then_some(o);
+        self.content.confirm = None;
+        if let Some(p) = &mut self.content.picked {
+            p.clear();
+        }
     }
 
     pub fn on_content_filter(&mut self, text: &str) {
@@ -2037,6 +2081,7 @@ impl Home {
     }
 
     pub fn on_content_pick(&mut self, i: usize) {
+        self.content.confirm = None;
         let Some(file) = self.content_rows().get(i).filter(|r| !r.locked).map(|r| r.file.clone()) else { return };
         if let Some(p) = &mut self.content.picked
             && !p.remove(&file)
@@ -2054,6 +2099,7 @@ impl Home {
 
     /// Görünen satırların hepsini seçer; hepsi seçiliyse seçimi boşaltır.
     pub fn on_content_pick_all(&mut self) {
+        self.content.confirm = None;
         let all = self.content_all_picked();
         let files: Vec<String> = self.content_rows().iter().filter(|r| !r.locked).map(|r| r.file.clone()).collect();
         if let Some(p) = &mut self.content.picked {
@@ -2071,7 +2117,30 @@ impl Home {
         let rows = self.content.rows.iter().filter(|r| usize::from(r.kind) == self.content.tab && r.enabled != on && picked.contains(&r.file));
         let files: Vec<String> = rows.map(|r| r.file.clone()).collect();
         self.content.picked = None;
+        self.content.confirm = None;
+        self.content.msg = None;
         (!files.is_empty()).then(|| Cmd::SetManyEnabled { folder: self.content.folder.clone(), kind, files, on })
+    }
+
+    /// Seçilenleri siler: ilk basış onay ister.
+    pub fn on_content_picked_remove(&mut self) -> Option<Cmd> {
+        if !self.content_can_change() {
+            return None;
+        }
+        let picked = self.content.picked.as_ref().filter(|p| !p.is_empty())?;
+        if !self.content_confirm_picked() {
+            self.content.confirm = Some(PICKED.into());
+            return None;
+        }
+        let files = self.content.rows.iter().filter(|r| self.in_tab(r) && !r.locked && picked.contains(&r.file)).map(|r| r.file.clone()).collect();
+        self.content.picked = None;
+        self.content.confirm = None;
+        self.content.msg = None;
+        Some(Cmd::RemoveContent { folder: self.content.folder.clone(), kind: self.content_kind(), files })
+    }
+
+    pub fn content_confirm_picked(&self) -> bool {
+        self.content.confirm.as_deref() == Some(PICKED)
     }
 
     /// vulu Packs instance'ının içeriği salt okunur.
@@ -2102,6 +2171,7 @@ impl Home {
             self.content.tab = i;
             self.content.confirm = None;
             self.content.filter.clear();
+            self.content.only = None;
             self.content.picked = None;
             self.content.cf_open = false;
             self.content.cf = CfState::default();
@@ -2118,6 +2188,7 @@ impl Home {
         if row.locked {
             return None;
         }
+        self.content.msg = None;
         Some(Cmd::SetContentEnabled { folder: self.content.folder.clone(), kind: self.content_kind(), file: row.file, on: !row.enabled })
     }
 
@@ -2133,7 +2204,8 @@ impl Home {
         };
         if self.content.confirm.as_deref() == Some(row.file.as_str()) {
             self.content.confirm = None;
-            return Some(Cmd::RemoveContent { folder: self.content.folder.clone(), kind: self.content_kind(), file: row.file });
+            self.content.msg = None;
+            return Some(Cmd::RemoveContent { folder: self.content.folder.clone(), kind: self.content_kind(), files: vec![row.file] });
         }
         self.content.confirm = Some(row.file);
         None
@@ -2308,6 +2380,7 @@ impl Home {
             u,
             Update::Instances(_)
                 | Update::ContentMsg { .. }
+                | Update::ModsNeed { .. }
                 | Update::ModsChanged { .. }
                 | Update::ContentInstalled { .. }
                 | Update::CareModOff { .. }
@@ -2547,6 +2620,13 @@ impl Home {
                 }
             }
             Update::ContentMsg { ok, text } => self.content.msg = Some((ok, text)),
+            Update::ModsNeed { folder, mods } => {
+                if self.content.folder == folder {
+                    let more = if mods.len() > NEED_NAMES { "…" } else { "" };
+                    let names = format!("{}{more}", mods.iter().take(NEED_NAMES).cloned().collect::<Vec<_>>().join(", "));
+                    self.content.msg = Some((false, t(Msg::ModsNeed).replace("{}", &names)));
+                }
+            }
             Update::VerifyDone(result) => {
                 self.job = None;
                 self.verify_msg = Some(match result {
@@ -3862,6 +3942,42 @@ mod tests {
     }
 
     #[test]
+    fn content_filters_bulk_remove_and_needed_warning() {
+        let mut h = own_home();
+        h.on_modal(Modal::Content);
+        loaded(&mut h, "own");
+        let seen = |h: &Home| h.content_rows().iter().map(|r| r.file.clone()).collect::<Vec<_>>();
+        h.content.rows[0].enabled = false;
+        h.on_content_only(Only::Off);
+        let off: Vec<String> = h.content.rows.iter().filter(|r| r.kind == 0 && !r.enabled).map(|r| r.file.clone()).collect();
+        assert!(!off.is_empty() && seen(&h) == off);
+        h.content.rows.iter_mut().for_each(|r| r.enabled = true);
+        assert_eq!(seen(&h).len(), 2, "kapalı kalmayınca liste boş durmaz");
+        h.on_content_only(Only::Updates);
+        assert_eq!(seen(&h).len(), 2, "güncelleme yokken süzülmez");
+        // toplu silme: onay, kilitli olan atlanır
+        loaded(&mut h, "own");
+        h.content.only = None;
+        let free: Vec<String> = h.content.rows.iter().filter(|r| r.kind == 0 && !r.locked).map(|r| r.file.clone()).collect();
+        h.on_content_pick_mode(true);
+        assert!(h.on_content_picked_remove().is_none() && !h.content_confirm_picked(), "seçim boş");
+        h.on_content_pick_all();
+        assert!(h.on_content_picked_remove().is_none() && h.content_confirm_picked());
+        h.on_content_pick_all();
+        assert!(!h.content_confirm_picked(), "seçim değişince onay düşer");
+        h.on_content_pick_all();
+        h.on_content_picked_remove();
+        assert_eq!(h.on_content_picked_remove(), Some(Cmd::RemoveContent { folder: "own".into(), kind: ContentKind::Mod, files: free }));
+        assert!(h.content.picked.is_none());
+        // başka paketin uyarısı burada görünmez
+        h.apply(Update::ModsNeed { folder: "b".into(), mods: vec!["X".into()] });
+        assert!(h.content.msg.is_none());
+        h.apply(Update::ModsNeed { folder: "own".into(), mods: (0..7).map(|i| format!("M{i}")).collect() });
+        let msg = h.content.msg.clone().unwrap();
+        assert!(!msg.0 && msg.1.contains("M4…") && !msg.1.contains("M5"), "{}", msg.1);
+    }
+
+    #[test]
     fn content_search_and_picking_several() {
         let mut h = own_home();
         loaded(&mut h, "own");
@@ -3926,7 +4042,7 @@ mod tests {
         h.on_content_remove(0);
         assert_eq!(
             h.on_content_remove(0),
-            Some(Cmd::RemoveContent { folder: "own".into(), kind: vulu_core::content::Kind::Mod, file: "mods/a.jar".into() })
+            Some(Cmd::RemoveContent { folder: "own".into(), kind: vulu_core::content::Kind::Mod, files: vec!["mods/a.jar".into()] })
         );
         assert!(h.content.confirm.is_none());
     }

@@ -1038,3 +1038,17 @@ msgstr "Delete it with its folder? It goes to the Recycle Bin."
 
 msgid "Bildirimler (mesaj, arkadaşlık isteği, biten kurulum)"
 msgstr "Notifications (messages, friend requests, finished installs)"
+
+msgid "Güncellemesi olan ({})"
+msgstr "Has update ({})"
+
+msgid "Kapalı ({})"
+msgstr "Off ({})"
+
+msgctxt "mod"
+msgid "Kapat"
+msgstr "Turn off"
+
+msgctxt "mod"
+msgid "Aç"
+msgstr "Turn on"
