@@ -76,8 +76,8 @@ msgstr "No account?"
 msgid "Hesap"
 msgstr "Account"
 
-msgid "Instance'ı sil"
-msgstr "Delete instance"
+msgid "Paketi sil"
+msgstr "Delete pack"
 
 msgid "Kapat"
 msgstr "Close"
@@ -91,8 +91,8 @@ msgstr "Sign up"
 msgid "Kendi Java'm"
 msgstr "My own Java"
 
-msgid "Kendi instance'ım"
-msgstr "My own instance"
+msgid "Kendi paketim"
+msgstr "My own pack"
 
 msgid "Klasik"
 msgstr "Classic"
@@ -292,8 +292,8 @@ msgstr "Installing…"
 msgid "Masaüstüne kısayol koy"
 msgstr "Add a desktop shortcut"
 
-msgid "Oyun verilerimi de sil (instance'lar, dünyalar, ayarlar)"
-msgstr "Also delete my game data (instances, worlds, settings)"
+msgid "Oyun verilerimi de sil (paketler, dünyalar, ayarlar)"
+msgstr "Also delete my game data (packs, worlds, settings)"
 
 msgid "sürüm {}"
 msgstr "version {}"
@@ -380,7 +380,7 @@ msgid "Popüler"
 msgstr "Popular"
 
 msgid "Sürüm değişince paketin dosyaları yenisine eşitlenir; kendi eklediğin mod ve ayarlara dokunulmaz. Ayar dosyaları (config, options.txt...) yenisiyle değişir; eskisinin kopyası sürüm klasöründeki surum-yedekleri içine konur. Önce dünyaların yedeği alınır."
-msgstr "When the version changes, the pack's files are synced to the new one; mods you added yourself are left alone. Settings files (config, options.txt...) are replaced by the new ones; a copy of the old ones goes to surum-yedekleri in the instance folder. Your worlds are backed up first."
+msgstr "When the version changes, the pack's files are synced to the new one; mods you added yourself are left alone. Settings files (config, options.txt...) are replaced by the new ones; a copy of the old ones goes to surum-yedekleri in the version folder. Your worlds are backed up first."
 
 msgid "Sıralama"
 msgstr "Sort"
@@ -427,8 +427,8 @@ msgstr "Add from CurseForge"
 msgid "Emin misin? Sil"
 msgstr "Sure? Delete"
 
-msgid "Instance adı"
-msgstr "Instance name"
+msgid "Paket adı"
+msgstr "Pack name"
 
 msgid "Kaynak paketleri"
 msgstr "Resource packs"

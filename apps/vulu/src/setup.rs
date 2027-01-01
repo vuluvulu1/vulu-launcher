@@ -469,7 +469,7 @@ mod tests {
         }
         i_slint_backend_testing::init_no_event_loop();
         check(&SetupWindow::new().unwrap(), 720.0, "Kurulum klasörü");
-        check(&UninstallWindow::new().unwrap(), 520.0, "Oyun verilerimi de sil (instance'lar, dünyalar, ayarlar)");
+        check(&UninstallWindow::new().unwrap(), 520.0, "Oyun verilerimi de sil (paketler, dünyalar, ayarlar)");
     }
 
     #[test]

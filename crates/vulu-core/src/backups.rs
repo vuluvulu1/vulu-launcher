@@ -94,13 +94,13 @@ fn backup_file_name_ok(file: &str) -> Result<()> {
 
 /// `backups/<instance>` (galeride "Klasörü aç").
 pub fn instance_backups(paths: &Paths, instance: &str) -> Result<PathBuf> {
-    safe_name(instance, MAX_WORLD_CHARS, MAX_WORLD_BYTES, "instance")?;
+    safe_name(instance, MAX_WORLD_CHARS, MAX_WORLD_BYTES, "paket")?;
     Ok(paths.backups().join(instance))
 }
 
 /// `backups/<instance>/<dünya>`; iki ad da doğrulanır.
 pub fn backup_dir(paths: &Paths, instance: &str, world: &str) -> Result<PathBuf> {
-    safe_name(instance, MAX_WORLD_CHARS, MAX_WORLD_BYTES, "instance")?;
+    safe_name(instance, MAX_WORLD_CHARS, MAX_WORLD_BYTES, "paket")?;
     safe_name(world, MAX_WORLD_CHARS, MAX_WORLD_BYTES, "dünya")?;
     Ok(paths.backups().join(instance).join(world))
 }
@@ -468,7 +468,7 @@ fn world_dirs(instance_dir: &Path) -> Vec<(String, PathBuf, SystemTime)> {
 }
 
 pub fn list(paths: &Paths, instance_dir: &Path, instance: &str) -> Result<Vec<WorldInfo>> {
-    safe_name(instance, MAX_WORLD_CHARS, MAX_WORLD_BYTES, "instance")?;
+    safe_name(instance, MAX_WORLD_CHARS, MAX_WORLD_BYTES, "paket")?;
     clean_stale(None, Some(&instance_dir.join("saves")));
     let backups_of = |bd: &Path| -> Vec<BackupInfo> {
         zips_newest_first(bd)

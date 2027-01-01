@@ -459,7 +459,7 @@ export component HomeScreen inherits Rectangle {
                     MenuRow { icon: "play"; text: @tr("Oyna"); enabled: !root.menu-busy; clicked => { root.menu-act = 0; menu-timer.running = true; menu.close(); } }
                     MenuRow { icon: "folder"; text: @tr("Klasörü aç"); clicked => { root.menu-act = 1; menu-timer.running = true; menu.close(); } }
                     MenuRow { icon: "copy"; text: @tr("Paketi kopyala"); enabled: !root.menu-busy && !root.job-active; clicked => { root.menu-act = 2; menu-timer.running = true; menu.close(); } }
-                    MenuRow { icon: "trash"; text: @tr("Instance'ı sil"); tint: Theme.danger-soft; enabled: !root.menu-busy && !root.job-active; clicked => { root.menu-confirm = true; } }
+                    MenuRow { icon: "trash"; text: @tr("Paketi sil"); tint: Theme.danger-soft; enabled: !root.menu-busy && !root.job-active; clicked => { root.menu-confirm = true; } }
                 }
                 // onay: Vazgeç, Sil'in yerinde durur; yanlışlıkla çift tıklama silmez
                 if root.menu-confirm: VerticalLayout {

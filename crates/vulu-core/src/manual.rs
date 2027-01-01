@@ -242,9 +242,9 @@ pub fn place(store: &InstanceStore, folder: &str, sources: &[PathBuf]) -> crate:
                 });
             } else if target.exists() {
                 problem = Some(if len_of(&target) == Some(0) {
-                    "Instance'taki dosya boş: indirme yarım kalmış, yeniden indir.".to_string()
+                    "Paketteki dosya boş: indirme yarım kalmış, yeniden indir.".to_string()
                 } else {
-                    "Instance'taki dosya beklenen sürüm değil; sayfadaki dosyayı indir.".to_string()
+                    "Paketteki dosya beklenen sürüm değil; sayfadaki dosyayı indir.".to_string()
                 });
             } else {
                 let st = stem(&m.file_name);

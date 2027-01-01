@@ -251,7 +251,7 @@ impl InstanceStore {
     /// Yarım kalan kurulumun klasörünü (işaretli de olsa) siler; yalnız kurulumun kendi hata temizliği için.
     pub(crate) fn discard(&self, folder: &str) -> Result<()> {
         if !valid_folder(folder) || is_reserved(folder) {
-            return Err(Error::Invalid("Geçersiz instance klasörü.".into()));
+            return Err(Error::Invalid("Geçersiz paket klasörü.".into()));
         }
         let p = self.path_of(folder);
         std::fs::remove_dir_all(&p).map_err(|e| Error::io(&p, e))
@@ -287,7 +287,7 @@ impl InstanceStore {
     }
 
     pub fn get(&self, folder: &str) -> Result<InstanceMeta> {
-        self.try_load(folder).ok_or_else(|| Error::Invalid(format!("Instance bulunamadı: {folder}")))
+        self.try_load(folder).ok_or_else(|| Error::Invalid(format!("Paket bulunamadı: {folder}")))
     }
 
     pub fn find_by_pack(&self, pack_id: &str) -> Option<InstanceMeta> {
@@ -296,7 +296,7 @@ impl InstanceStore {
 
     pub fn save(&self, meta: &InstanceMeta) -> Result<()> {
         if !valid_folder(&meta.folder) || is_reserved(&meta.folder) {
-            return Err(Error::Invalid("Geçersiz instance klasörü.".into()));
+            return Err(Error::Invalid("Geçersiz paket klasörü.".into()));
         }
         let json = serde_json::to_vec_pretty(meta).expect("instance.json");
         crate::fsutil::write_atomic(&self.path_of(&meta.folder).join(META_FILE), &json)
@@ -310,7 +310,7 @@ impl InstanceStore {
     fn create_at(&self, folder: String, name: &str, mc_version: &str, loader: &str, loader_version: Option<&str>) -> Result<InstanceMeta> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 40 {
-            return Err(Error::Invalid("Instance adı 1-40 karakter olmalı.".into()));
+            return Err(Error::Invalid("Paket adı 1-40 karakter olmalı.".into()));
         }
         if !LOADERS.contains(&loader) {
             return Err(Error::Invalid(format!("Bilinmeyen mod yükleyici: {loader}")));
@@ -362,13 +362,13 @@ impl InstanceStore {
     /// Ad kuralları; `folder` düzenlenen instance'ın kendisidir (adı kendisiyle çakışmaz).
     fn check_name(&self, name: &str, folder: Option<&str>) -> Result<()> {
         if name.is_empty() || name.chars().count() > 40 {
-            return Err(Error::Invalid("Instance adı 1-40 karakter olmalı.".into()));
+            return Err(Error::Invalid("Paket adı 1-40 karakter olmalı.".into()));
         }
         if name.chars().any(char::is_control) {
-            return Err(Error::Invalid("Instance adı özel karakter içeremez.".into()));
+            return Err(Error::Invalid("Paket adı özel karakter içeremez.".into()));
         }
         if self.list().iter().any(|m| Some(m.folder.as_str()) != folder && m.name.trim().to_lowercase() == name.to_lowercase()) {
-            return Err(Error::Invalid(format!("\"{name}\" adlı bir instance zaten var.")));
+            return Err(Error::Invalid(format!("\"{name}\" adlı bir paket zaten var.")));
         }
         Ok(())
     }

@@ -150,7 +150,7 @@ export component AddPackBody inherits VerticalLayout {
         spacing: 8px;
         SourceCard { icon: "box"; title: "vulu Packs"; note: @tr("hazır paketler"); active: root.source == 0; clicked => { root.source = 0; } }
         SourceCard { icon: "search"; title: "CurseForge"; note: @tr("modpack ara, kur"); active: root.source == 1; clicked => { root.source = 1; root.cf-open(); } }
-        SourceCard { icon: "plus"; title: @tr("Kendi instance'ım"); note: @tr("sürüm ve yükleyici seç"); active: root.source == 2; clicked => { root.source = 2; } }
+        SourceCard { icon: "plus"; title: @tr("Kendi paketim"); note: @tr("sürüm ve yükleyici seç"); active: root.source == 2; clicked => { root.source = 2; } }
         SourceCard { icon: "folder"; title: @tr("İçe aktar"); note: @tr("zip, Prism, MultiMC"); active: root.source == 3; clicked => { root.source = 3; } }
     }
     if root.source == 1: CfBody {

@@ -149,7 +149,7 @@ export component PackPanel inherits Rectangle {
                     IconButton { y: 5px; icon: "folder"; label: @tr("Klasörü aç"); tint: Theme.ink-soft; clicked => { root.open-folder(); } }
                     IconButton { y: 5px; icon: "shortcut"; label: @tr("Masaüstüne kısayol"); tint: Theme.ink-soft; clicked => { root.shortcut(); } }
                     IconButton { y: 5px; icon: "copy"; label: @tr("Paketi kopyala"); tint: Theme.ink-soft; enabled: !root.busy; clicked => { root.copy(); } }
-                    IconButton { y: 5px; icon: "trash"; label: @tr("Instance'ı sil"); tint: Theme.danger-soft; enabled: !root.busy; clicked => { root.confirm = true; } }
+                    IconButton { y: 5px; icon: "trash"; label: @tr("Paketi sil"); tint: Theme.danger-soft; enabled: !root.busy; clicked => { root.confirm = true; } }
                 }
                 if root.confirm: HorizontalLayout {
                     spacing: 8px;

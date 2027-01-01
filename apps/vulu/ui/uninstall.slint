@@ -41,7 +41,7 @@ export component UninstallWindow inherits Window {
         if !root.done: VerticalLayout {
             spacing: 12px;
             Text { text: @tr("vulu bu bilgisayardan kaldırılacak."); color: Theme.ink; font-size: 14px; wrap: word-wrap; }
-            Check { text: @tr("Oyun verilerimi de sil (instance'lar, dünyalar, ayarlar)"); checked <=> root.delete-data; enabled: !root.busy; }
+            Check { text: @tr("Oyun verilerimi de sil (paketler, dünyalar, ayarlar)"); checked <=> root.delete-data; enabled: !root.busy; }
             if root.running: HorizontalLayout {
                 spacing: 10px;
                 Text { text: @tr("vulu şu an açık. Önce kapat, sonra tekrar dene."); color: Theme.accent; font-size: 13px; wrap: word-wrap; vertical-alignment: center; }

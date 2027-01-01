@@ -47,7 +47,7 @@ export component CreateBody inherits VerticalLayout {
 
     HorizontalLayout {
         spacing: 6px; height: 36px;
-        Field { text <=> root.name; placeholder: @tr("Instance adı"); accepted => { root.submit(root.name); } }
+        Field { text <=> root.name; placeholder: @tr("Paket adı"); accepted => { root.submit(root.name); } }
         if root.editing: GhostButton { height: 36px; text: @tr("Vazgeç"); enabled: !root.v.busy; clicked => { root.cancel(); } }
         PrimaryButton { width: 116px; icon: root.editing ? "check" : "plus"; text: root.editing ? @tr("Kaydet") : @tr("Oluştur"); enabled: !root.v.busy; clicked => { root.submit(root.name); } }
     }

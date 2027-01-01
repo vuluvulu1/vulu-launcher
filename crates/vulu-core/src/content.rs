@@ -286,7 +286,7 @@ pub fn add_local(store: &InstanceStore, folder: &str, path: &Path, tab: Kind) ->
         return Err(invalid("Jar dosyası yalnız mod sekmesine eklenebilir; doğru sekmeye geçip yeniden deneyin."));
     }
     if kind == Kind::Mod && meta.loader == "vanilla" {
-        return Err(invalid("Vanilla instance'a mod kurulamaz; mod yükleyicili bir instance seçin."));
+        return Err(invalid("Vanilla pakete mod kurulamaz; mod yükleyicili bir paket seçin."));
     }
     let md = std::fs::metadata(path).map_err(|e| Error::io(path, e))?;
     if !md.is_file() {
@@ -453,10 +453,10 @@ pub(crate) async fn install_cf_in(
             skip_or_fail!(format!("CurseForge projesi bulunamadı ({id})."));
         };
         let Some(kind) = kind_of_class(project.class_id) else {
-            skip_or_fail!(format!("{}: bu içerik türü instance'a kurulamıyor.", project.name));
+            skip_or_fail!(format!("{}: bu içerik türü pakete kurulamıyor.", project.name));
         };
         if kind == Kind::Mod && meta.loader == "vanilla" {
-            skip_or_fail!("Vanilla instance'a mod kurulamaz; mod yükleyicili bir instance seçin.".to_string());
+            skip_or_fail!("Vanilla pakete mod kurulamaz; mod yükleyicili bir paket seçin.".to_string());
         }
         let files = curseforge::compatible_files(ctx.net, id, &meta.mc_version, &meta.loader, kind == Kind::Mod).await?;
         let chosen = match wanted {
