@@ -210,6 +210,7 @@ export component MainWindow inherits Window {
     callback radio-genre(string);
     callback radio-pick(int);
     callback radio-step(int);
+    callback radio-star(int);
     callback radio-search(string);
     callback radio-volume(float);
     // güncelleme şeridi (tür: 0 yok, 1 hazır, 2 oyun kapanınca, 3 iniyor, 4 başarısız, 5 bildirim)
@@ -670,6 +671,7 @@ export component MainWindow inherits Window {
             pick(i) => { root.radio-pick(i); }
             toggle => { root.radio-toggle(); }
             step(d) => { root.radio-step(d); }
+            star(i) => { root.radio-star(i); }
             search(q) => { root.radio-search(q); }
             volume(x) => { root.radio-volume(x); }
         } }

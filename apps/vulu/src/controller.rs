@@ -154,6 +154,7 @@ pub enum Cmd {
     RadioStop(u64),
     /// Ses düzeyi 0–100 (hemen uygulanır, kısa beklemeyle kaydedilir).
     RadioVolume(u8),
+    SaveRadioFavorites(Vec<vulu_core::ui_state::RadioFavorite>),
     /// Masaüstüne kısayol; `icon_of`: simgesi alınacak instance.
     Shortcut { name: String, args: Vec<String>, icon_of: Option<String> },
 }
@@ -542,7 +543,7 @@ async fn dispatch(w: &Arc<Worker>, cmd: Cmd) {
     {
         let w = w.clone();
         // açık sohbet hemen bildirilir: ardından gelen yükleme okundu işaretini buna göre koyar
-        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SetPackGame { .. } | Cmd::SaveOrder(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::CancelPlay | Cmd::DmFocus(_)) {
+        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SetPackGame { .. } | Cmd::SaveOrder(_) | Cmd::SaveRadioFavorites(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::CancelPlay | Cmd::DmFocus(_)) {
             w.handle(cmd).await;
         } else {
             tokio::spawn(async move { w.handle(cmd).await });
@@ -945,6 +946,12 @@ impl Worker {
                 let _f = self.files.lock().unwrap();
                 let mut st = self.ui_state();
                 st.order = order;
+                let _ = st.save(&self.paths.ui_state());
+            }
+            Cmd::SaveRadioFavorites(list) => {
+                let _f = self.files.lock().unwrap();
+                let mut st = self.ui_state();
+                st.radio_favorites = list;
                 let _ = st.save(&self.paths.ui_state());
             }
             Cmd::LoadPacks => self.load_packs().await,

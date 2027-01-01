@@ -1,11 +1,12 @@
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton, Chip, Field, Icon, SlimSlider, Caption } from "widgets.slint";
+import { PrimaryButton, GhostButton, Chip, Field, Icon, IconButton, SlimSlider, Caption } from "widgets.slint";
 
 export struct RadioRow {
     name: string,
     /// ülke / sanatçı · kbps
     detail: string,
     current: bool,
+    star: bool,
 }
 
 export struct RadioView {
@@ -42,6 +43,7 @@ export component RadioBody inherits VerticalLayout {
     callback pick(int);
     callback toggle();
     callback step(int);
+    callback star(int);
     callback search(string);
     callback volume(float);
     property <string> query;
@@ -92,12 +94,18 @@ export component RadioBody inherits VerticalLayout {
                 accessible-role: button; accessible-label: r.name;
                 accessible-action-default => { root.pick(i); }
                 HorizontalLayout {
-                    padding-left: 10px; padding-right: 10px; spacing: 8px;
+                    padding-left: 10px; padding-right: 40px; spacing: 8px;
                     if r.current: Icon { name: "music"; tint: Theme.accent; size: 14px; y: (parent.height - self.height) / 2; }
                     Text { text: r.name; color: r.current ? Theme.ink-bright : Theme.ink; font-size: 13px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                     Text { text: r.detail; color: r.current ? Theme.accent : Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 200px; }
                 }
                 rt := TouchArea { clicked => { root.pick(i); } mouse-cursor: pointer; }
+                IconButton {
+                    x: parent.width - 34px; y: 3px; width: 28px; height: 28px;
+                    icon: r.star ? "star-on" : "star"; tint: r.star ? Theme.accent : Theme.faint;
+                    label: r.star ? @tr("Favorilerden çıkar") : @tr("Favorilere ekle");
+                    clicked => { root.star(i); }
+                }
             }
         }
     }

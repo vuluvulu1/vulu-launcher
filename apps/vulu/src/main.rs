@@ -324,6 +324,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         h.seen_announcement = st.seen_announcement;
         h.radio.genre = st.radio_genre.clone().unwrap_or_default();
         h.radio.saved_station = st.radio_station.clone();
+        h.radio.favorites = st.radio_favorites.clone();
         h.radio.volume = Settings::load_or_default(&paths.settings()).music_volume();
         h.settings = SettingsForm::from_settings(&Settings::load_or_default(&paths.settings()));
         apply_language(&h.settings.language);
@@ -986,7 +987,11 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
-        ui.on_radio_step(move |d| act(&|h| h.on_radio_step(d)));
+        ui.on_radio_step({
+            let act = act.clone();
+            move |d| act(&|h| h.on_radio_step(d))
+        });
+        ui.on_radio_star(move |i| act(&|h| h.on_radio_star(i.max(0) as usize)));
     }
     {
         let act = act.clone();

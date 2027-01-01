@@ -2,6 +2,7 @@
 //! (`vulu_radio::player`); burada yalnız durum. Son tür ve istasyon `ui-state.json`'da, ses düzeyi ayarlarda.
 
 use slint::{ModelRc, SharedString, VecModel};
+use vulu_core::ui_state::RadioFavorite;
 use vulu_radio::player::Event;
 use vulu_radio::stations::{GENRES, Station, VULU};
 
@@ -13,7 +14,11 @@ use crate::{MainWindow, RadioRow, RadioView};
 #[derive(Debug, Default, Clone)]
 pub struct RadioState {
     pub genre: String,
+    /// Görünen sıra: türün favorileri başta.
     pub stations: Vec<Station>,
+    /// Sunucudan gelen sıra (yıldız kalkınca istasyon yerine döner).
+    pub listed: Vec<Station>,
+    pub favorites: Vec<RadioFavorite>,
     pub loading: bool,
     pub msg: Option<String>,
     pub search: String,
@@ -37,6 +42,36 @@ pub struct RadioState {
 pub enum RadioUpdate {
     Stations { genre: String, result: Result<Vec<Station>, String> },
     Player(Event),
+}
+
+impl RadioState {
+    fn is_favorite(&self, id: &str) -> bool {
+        self.favorites.iter().any(|f| f.genre == self.genre && f.id == id)
+    }
+
+    /// Listeyi favoriler başta olacak şekilde kurar. Dizinin bu kez vermediği favori kayıtlı adresiyle kalır;
+    /// kaldırılan vulu Radyo şarkısının adresi yoktur, görünmez.
+    fn arrange(&mut self) {
+        let fresh = |id: &str| self.listed.iter().find(|s| s.id == id).cloned();
+        let mut out: Vec<Station> = self
+            .favorites
+            .iter()
+            .filter(|f| f.genre == self.genre)
+            .filter_map(|f| {
+                fresh(&f.id).or_else(|| {
+                    let url = Some(f.url.clone()?);
+                    Some(Station { id: f.id.clone(), name: f.name.clone(), url, country: f.country.clone(), bitrate: f.bitrate, ..Default::default() })
+                })
+            })
+            .collect();
+        out.extend(self.listed.iter().filter(|s| !self.is_favorite(&s.id)).cloned());
+        self.stations = out;
+    }
+
+    /// İstasyonun listedeki yeri.
+    fn place_of(&self, id: &str) -> Option<usize> {
+        self.stations.iter().position(|s| s.id == id)
+    }
 }
 
 fn genre_label(id: &str) -> String {
@@ -71,6 +106,7 @@ impl Home {
         self.radio.loading = true;
         self.radio.msg = None;
         self.radio.stations.clear();
+        self.radio.listed.clear();
         self.radio.current = None;
         self.radio.search.clear();
         Some(Cmd::RadioStations(genre.to_string()))
@@ -92,6 +128,23 @@ impl Home {
     pub fn on_radio_pick(&mut self, row: usize) -> Option<Cmd> {
         let i = *self.radio_visible().get(row)?;
         self.radio_play_at(i)
+    }
+
+    /// Görünen listedeki `row`. satırın yıldızı; çalan istasyon çalmayı sürdürür.
+    pub fn on_radio_star(&mut self, row: usize) -> Option<Cmd> {
+        let i = *self.radio_visible().get(row)?;
+        let r = &mut self.radio;
+        let s = r.stations[i].clone();
+        let current = r.current.map(|c| r.stations[c].id.clone());
+        if r.is_favorite(&s.id) {
+            let genre = r.genre.clone();
+            r.favorites.retain(|f| f.genre != genre || f.id != s.id);
+        } else {
+            r.favorites.push(RadioFavorite { genre: r.genre.clone(), id: s.id, name: s.name, url: s.url, country: s.country, bitrate: s.bitrate });
+        }
+        r.arrange();
+        r.current = current.and_then(|id| r.place_of(&id));
+        Some(Cmd::SaveRadioFavorites(r.favorites.clone()))
     }
 
     fn radio_play_at(&mut self, i: usize) -> Option<Cmd> {
@@ -161,13 +214,14 @@ impl Home {
                 r.loading = false;
                 match result {
                     Ok(list) => {
-                        if list.is_empty() {
+                        r.listed = list;
+                        r.arrange();
+                        if r.stations.is_empty() {
                             r.msg = Some(if genre == VULU { t(Msg::RadioNoSongs) } else { t(Msg::RadioNoStations) }.into());
                         }
-                        r.stations = list;
                         // çalan bu listedeyse yeri; değilse kaydedilen istasyon seçili görünür
                         let want = r.now.as_ref().map(|s| s.id.clone()).or_else(|| r.saved_station.clone());
-                        r.current = want.and_then(|id| r.stations.iter().position(|s| s.id == id));
+                        r.current = want.and_then(|id| r.place_of(&id));
                     }
                     Err(e) => r.msg = Some(e),
                 }
@@ -222,7 +276,7 @@ fn view(h: &Home) -> RadioView {
                 }
                 detail.push_str(&format!("{} kbps", s.bitrate));
             }
-            RadioRow { name: s.name.clone().into(), detail: detail.into(), current: r.current == Some(i) }
+            RadioRow { name: s.name.clone().into(), detail: detail.into(), current: r.current == Some(i), star: r.is_favorite(&s.id) }
         })
         .collect();
     RadioView {
@@ -268,9 +322,10 @@ pub fn render(ui: &MainWindow, h: &Home) {
     if h.modal == Modal::Radio {
         let r = &h.radio;
         let key = format!(
-            "{}|{}|{}|{:?}|{}|{}|{}|{:?}|{}|{}|{:?}",
+            "{}|{}|{}|{}|{:?}|{}|{}|{}|{:?}|{}|{}|{:?}",
             r.genre,
             r.stations.len(),
+            r.favorites.len(),
             r.loading,
             r.msg,
             r.search,
@@ -340,6 +395,48 @@ mod tests {
         h.apply_radio(RadioUpdate::Player(Event::Failed(2, "Ses çıkışı bulunamadı.".into())));
         assert_eq!(h.radio.msg.as_deref(), Some("Ses çıkışı bulunamadı."));
         assert!(h.on_radio_genre("yok").is_none());
+    }
+
+    #[test]
+    fn favorites_lead_their_genre_and_outlive_the_directory() {
+        let ids = |h: &Home| h.radio.stations.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        let list = |r: &[&str]| Ok(r.iter().map(|i| st(i, false)).collect());
+        let mut h = home();
+        h.on_radio_genre("lofi");
+        h.apply_radio(RadioUpdate::Stations { genre: "lofi".into(), result: list(&["a", "b", "c"]) });
+        h.on_radio_pick(0);
+        let Some(Cmd::SaveRadioFavorites(saved)) = h.on_radio_star(2) else { panic!("kaydedilmeli") };
+        assert_eq!((saved.len(), saved[0].id.as_str(), saved[0].genre.as_str()), (1, "c", "lofi"));
+        assert_eq!(ids(&h), ["c", "a", "b"]);
+        assert_eq!(h.radio.current, Some(1), "çalan istasyon aynı kalır");
+        // arama açıkken yıldız görünen satıra gider
+        h.on_radio_search("B");
+        h.on_radio_star(0);
+        h.on_radio_search("");
+        assert_eq!(ids(&h), ["c", "b", "a"]);
+        // başka türde görünmez
+        h.on_radio_genre("rock");
+        h.apply_radio(RadioUpdate::Stations { genre: "rock".into(), result: list(&["x"]) });
+        assert_eq!(ids(&h), ["x"]);
+        // dizin artık c'yi vermiyor: kayıtlı adresiyle kalır
+        h.on_radio_genre("lofi");
+        h.apply_radio(RadioUpdate::Stations { genre: "lofi".into(), result: list(&["a", "b"]) });
+        assert_eq!(ids(&h), ["c", "b", "a"]);
+        assert_eq!(h.radio.stations[0].url.as_deref(), Some("https://x/c"));
+        // yıldız kalkınca kendi yerine döner
+        h.on_radio_star(1);
+        assert_eq!(ids(&h), ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn removed_songs_do_not_linger_as_favorites() {
+        let mut h = home();
+        h.on_radio_genre(VULU);
+        h.apply_radio(RadioUpdate::Stations { genre: VULU.into(), result: Ok(vec![st("a", true), st("b", true)]) });
+        h.on_radio_star(1);
+        h.on_radio_genre(VULU);
+        h.apply_radio(RadioUpdate::Stations { genre: VULU.into(), result: Ok(vec![st("a", true)]) });
+        assert_eq!(h.radio.stations.len(), 1);
     }
 
     #[test]
