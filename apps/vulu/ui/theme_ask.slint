@@ -9,6 +9,7 @@ component Choice inherits Rectangle {
     in property <color> accent;
     in property <length> round;
     callback clicked();
+    callback hovered();
     width: 290px; height: 250px;
     border-radius: 12px; clip: true;
     background: touch.has-hover ? Theme.card : Theme.raised;
@@ -35,7 +36,7 @@ component Choice inherits Rectangle {
         Text { text: root.title; color: Theme.ink-bright; font-size: 16px; font-weight: 600; }
         Text { text: root.note; color: Theme.ink-soft; font-size: 12px; wrap: word-wrap; }
     }
-    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; changed has-hover => { if (self.has-hover) { root.hovered(); } } }
 }
 
 /// İlk açılış: sade mi, süslü mü? Tek tıkla seçilir; sonra ayarlardan değişir.
@@ -43,6 +44,7 @@ export component ThemeAsk inherits Rectangle {
     in property <image> plain;
     in property <image> quantum;
     callback choose(bool);
+    callback hint();
     callback drag();
     background: Theme.paper;
     // arkadaki ekrana tıklanmasın; boş yerinden pencere sürüklenir
@@ -64,6 +66,7 @@ export component ThemeAsk inherits Rectangle {
             Choice {
                 picture: root.quantum; side: #06080e; accent: #a9d8ff; round: 10px;
                 title: @tr("Normal"); note: @tr("Kuantum teması, daha süslü.");
+                hovered => { root.hint(); }
                 clicked => { root.choose(true); }
             }
         }

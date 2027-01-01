@@ -1,10 +1,10 @@
 //! Ekran kartı tarafı: wgpu cihazı, ısınma, koridorun çizimi, uyarlanır çözünürlük, cihaz kaybı (tasarım §4).
 //!
 //! Yaşam döngüsü:
-//! - `warm_in_background()` (pencere açıkken ve vulu paketi varken, `trigger::keep_ready`) bütün `Gpu`yu bir işçi iş parçacığında kurar
+//! - `warm_in_background()` (fare bir vulu paketinin ya da temanın üstüne gelince, `trigger::hint`) bütün `Gpu`yu bir işçi iş parçacığında kurar
 //!   (wgpu `Device`/`Queue` Send+Sync), sonra `slint::invoke_from_event_loop` ile arayüz iş parçacığındaki tekile koyar.
 //! - `warm()` (tıklamada) tekili verir; arka planda bir ısınma sürüyorsa onu bekler, yoksa kendisi kurar.
-//! - `release()` efekt gerekmeyince (pencere gizli, oyun açık) tekili bırakır.
+//! - `release()` efektten kısa süre sonra (ya da pencere gizlenince, oyun açılınca) tekili bırakır; boştayken ~180 MB geri gelir.
 //! - Cihaz kaybı ya da herhangi bir wgpu hatası → `mark_failed()`; oturumun geri kalanında sade geçiş.
 //!
 //! Renk uzayı: taslak gamma uzayında çalışır. Dokular `Rgba8Unorm` (sRGB değil), hedef görünümü de sRGB olmayan
@@ -148,6 +148,8 @@ thread_local! {
 /// Arka planda süren ısınmanın sonucu (işçi doldurur, `warm()` ya da olay döngüsü alır).
 type Pending = Arc<(Mutex<Option<Result<Gpu, FxError>>>, Condvar)>;
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+/// Takım başına ölçülen çizim süresi (ms).
+static MEASURED: Mutex<[Option<f32>; 2]> = Mutex::new([None; 2]);
 
 /// Tekili verir; yoksa oluşturur (arka planda kuruluyorsa onu bekler) ve en pahalı kareyi ölçer.
 pub fn warm(kit: Kit) -> Result<Rc<Gpu>, FxError> {
@@ -273,6 +275,7 @@ fn scale_for(gpu_ms: Option<f32>, size: (u32, u32)) -> f32 {
 }
 
 /// Takımın iki dokusu (ikisi de `w`×`h`): koridorda yazı maskesi ve kabartması, Kuantum'da el yazısı (ikincisi boş).
+#[derive(Clone)]
 struct Art {
     mask: Vec<u8>,
     emboss: Vec<u8>,
@@ -293,6 +296,40 @@ fn art(kit: Kit) -> Result<Art, FxError> {
             Ok(Art { mask: img.into_raw(), emboss: Vec::new(), w, h })
         }
     }
+}
+
+fn make_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 fn decode_mask() -> Result<(Vec<u8>, u32, u32), FxError> {
@@ -334,10 +371,8 @@ pub struct Gpu {
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    module: wgpu::ShaderModule,
     blit_module: wgpu::ShaderModule,
     layout: wgpu::BindGroupLayout,
-    pipe_layout: wgpu::PipelineLayout,
     blit_layout: wgpu::BindGroupLayout,
     blit_pipe_layout: wgpu::PipelineLayout,
     sampler: wgpu::Sampler,
@@ -348,7 +383,7 @@ pub struct Gpu {
     /// Kare verilmeden çizilirse (ölçüm) kullanılan 1×1 siyah.
     blank: wgpu::TextureView,
     /// Koridor boru hattı: yalnız ara doku biçimi (`FRAME_FORMAT`) için, ısınmada bir kez derlenir.
-    pipeline: RefCell<Option<wgpu::RenderPipeline>>,
+    pipeline: wgpu::RenderPipeline,
     /// Ara dokuyu hedefe kopyalayan küçük boru hatları, hedef biçimi başına (yüzey biçimi ancak sonra bilinir).
     blit_pipelines: RefCell<HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>>,
     old: RefCell<Option<wgpu::TextureView>>,
@@ -370,22 +405,20 @@ impl Gpu {
     /// Maskeyi çözer, kabartmayı üretir, cihazı kurar ve ölçer. İşlemci kopyaları yüklemeden sonra bırakılır.
     fn new(kit: Kit) -> Result<Gpu, FxError> {
         let started = Instant::now();
-        let art = art(kit)?;
-        let cpu_ms = started.elapsed().as_secs_f32() * 1000.0;
-        let g = Gpu::build(kit, &art)?;
+        // dokular, ekran kartı kurulurken ve gölgelendirici derlenirken ayrı iş parçacığında hazırlanır
+        let art = std::thread::spawn(move || art(kit));
+        let g = Gpu::build(kit, || art.join().unwrap_or_else(|_| Err(FxError::Device("doku hazırlanamadı".into()))))?;
         tracing::info!(
-            "{kit:?} efektleri: ekran kartı hazır ({:?}), {:.0} ms (işlemci {:.0} ms), çizim {:?} ms → ölçek {}",
+            "{kit:?} efektleri: ekran kartı hazır ({:?}), {:.0} ms, çizim {:?} ms → ölçek {}",
             g.adapter.get_info().backend,
             started.elapsed().as_secs_f32() * 1000.0,
-            cpu_ms,
             g.gpu_ms,
             g.scale()
         );
         Ok(g)
     }
 
-    fn build(kit: Kit, art: &Art) -> Result<Gpu, FxError> {
-        let (w, h) = (art.w, art.h);
+    fn build(kit: Kit, art: impl FnOnce() -> Result<Art, FxError>) -> Result<Gpu, FxError> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = if cfg!(windows) {
             wgpu::Backends::DX12
@@ -432,7 +465,7 @@ impl Gpu {
             }));
         }
 
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let desc = wgpu::ShaderModuleDescriptor {
             label: Some("koridor"),
             source: wgpu::ShaderSource::Wgsl(
                 match kit {
@@ -441,7 +474,10 @@ impl Gpu {
                 }
                 .into(),
             ),
-        });
+        };
+        // SAFETY: gölgelendirici uygulamanın kendi sabit metni; döngülerinin sınırı sabit, dizi erişimi yalnız köşe
+        // numarasıyla (0–2). wgpu'nun eklediği döngü sayaçları derlemeyi uzatır.
+        let module = unsafe { device.create_shader_module_trusted(desc, wgpu::ShaderRuntimeChecks::unchecked()) };
         let blit_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("büyütme"),
             source: wgpu::ShaderSource::Wgsl(BLIT_WGSL.into()),
@@ -531,6 +567,10 @@ impl Gpu {
                 )
                 .create_view(&Default::default())
         };
+        // büyük shader tıklamada değil burada, tek kez derlenir (kopyalama boru hatları küçük, ilk karede)
+        let pipeline = make_pipeline(&device, "koridor", &pipe_layout, &module, FRAME_FORMAT);
+        let art = art()?;
+        let (w, h) = (art.w, art.h);
         let blank = upload("boş", FRAME_FORMAT, (1, 1), &[0, 0, 0, 255]);
         let (mask_view, emboss_view) = match kit {
             Kit::Koridor => (
@@ -547,10 +587,8 @@ impl Gpu {
             adapter,
             device,
             queue,
-            module,
             blit_module,
             layout,
-            pipe_layout,
             blit_layout,
             blit_pipe_layout,
             sampler,
@@ -559,7 +597,7 @@ impl Gpu {
             emboss: emboss_view,
             mask_aspect: w as f32 / h as f32,
             blank,
-            pipeline: RefCell::default(),
+            pipeline,
             blit_pipelines: RefCell::default(),
             old: RefCell::default(),
             new: RefCell::default(),
@@ -571,9 +609,11 @@ impl Gpu {
             scale: Cell::new(1.0),
             forced_scale: None,
         };
-        // büyük shader tıklamada değil burada, tek kez derlensin (kopyalama boru hatları küçük, ilk karede)
-        g.pipeline();
-        g.gpu_ms = g.measure();
+        // ölçüm oturumda bir kez: ekran kartı her gerektiğinde yeniden kurulur
+        let slot = kit as usize;
+        let known = MEASURED.lock().unwrap_or_else(PoisonError::into_inner)[slot];
+        g.gpu_ms = known.or_else(|| g.measure());
+        MEASURED.lock().unwrap_or_else(PoisonError::into_inner)[slot] = g.gpu_ms;
         g.scale.set(scale_for(g.gpu_ms, MEASURE_SIZE));
         g.check_lost()?;
         Ok(g)
@@ -684,54 +724,11 @@ impl Gpu {
         b
     }
 
-    fn make_pipeline(
-        &self,
-        label: &str,
-        layout: &wgpu::PipelineLayout,
-        module: &wgpu::ShaderModule,
-        format: wgpu::TextureFormat,
-    ) -> wgpu::RenderPipeline {
-        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
-    }
-
-    fn pipeline(&self) -> wgpu::RenderPipeline {
-        if let Some(p) = self.pipeline.borrow().as_ref() {
-            return p.clone();
-        }
-        let p = self.make_pipeline("koridor", &self.pipe_layout, &self.module, FRAME_FORMAT);
-        *self.pipeline.borrow_mut() = Some(p.clone());
-        p
-    }
-
     fn blit_pipeline(&self, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
         if let Some(p) = self.blit_pipelines.borrow().get(&format) {
             return p.clone();
         }
-        let p = self.make_pipeline("büyütme", &self.blit_pipe_layout, &self.blit_module, format);
+        let p = make_pipeline(&self.device, "büyütme", &self.blit_pipe_layout, &self.blit_module, format);
         self.blit_pipelines.borrow_mut().insert(format, p.clone());
         p
     }
@@ -813,7 +810,7 @@ impl Gpu {
         let bind = self.bind_group();
         let (inter_view, inter_bind) = self.inter(small);
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("koridor") });
-        Self::pass(&mut enc, &inter_view, &self.pipeline(), &bind, None);
+        Self::pass(&mut enc, &inter_view, &self.pipeline, &bind, None);
         Self::pass(&mut enc, view, &self.blit_pipeline(format), &inter_bind, None);
         Ok(enc.finish())
     }
@@ -864,7 +861,6 @@ impl Gpu {
             mapped_at_creation: false,
         });
         self.queue.write_buffer(&self.params, 0, &params_bytes((w, h), MEASURE_T, 1.0, self.mask_aspect, self.play.get()));
-        let pipeline = self.pipeline();
         let bind = self.bind_group();
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ölçüm") });
         for i in 0..MEASURE_RUNS {
@@ -873,7 +869,7 @@ impl Gpu {
                 beginning_of_pass_write_index: Some(i * 2),
                 end_of_pass_write_index: Some(i * 2 + 1),
             };
-            Self::pass(&mut enc, &target, &pipeline, &bind, Some(ts));
+            Self::pass(&mut enc, &target, &self.pipeline, &bind, Some(ts));
         }
         enc.resolve_query_set(&qs, 0..count, &resolve, 0);
         enc.copy_buffer_to_buffer(&resolve, 0, &read, 0, bytes);
@@ -980,11 +976,11 @@ mod tests {
     /// Maske + kabartma işlemcide bir kez (hata ayıklama derlemesinde kabartma birkaç saniye sürer).
     fn test_gpu() -> Option<Gpu> {
         static DATA: OnceLock<Art> = OnceLock::new();
-        built(Gpu::build(Kit::Koridor, DATA.get_or_init(|| art(Kit::Koridor).expect("maske"))))
+        built(Gpu::build(Kit::Koridor, || Ok(DATA.get_or_init(|| art(Kit::Koridor).expect("maske")).clone())))
     }
 
     fn kuantum_gpu() -> Option<Gpu> {
-        built(Gpu::build(Kit::Kuantum, &art(Kit::Kuantum).expect("yazı")))
+        built(Gpu::build(Kit::Kuantum, || art(Kit::Kuantum)))
     }
 
     fn built(g: Result<Gpu, FxError>) -> Option<Gpu> {
@@ -1075,6 +1071,9 @@ mod tests {
         g.set_play(3, 1.0);
         assert!(share(&draw_offscreen(&g, 64, 40, 0.0), |p| p[0] > 200 && p[2] < 60) >= 0.9, "geçiş eski temayla başlar");
         assert!(blue(&draw_offscreen(&g, 64, 40, 2.5)) >= 0.95, "geçiş yeni temayla biter");
+        g.set_play(4, 1.0);
+        assert!(share(&draw_offscreen(&g, 64, 40, 0.0), |p| p[0] > 200 && p[2] < 60) >= 0.9, "sayfa eski temayla başlar");
+        assert!(blue(&draw_offscreen(&g, 64, 40, 1.7)) >= 0.95, "sayfa yeni temayla biter");
     }
 
     #[test]

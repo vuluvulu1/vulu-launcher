@@ -77,6 +77,7 @@ export component SettingsBody inherits Flickable {
     callback set-tray(bool);
     callback set-pack-fx(bool);
     callback set-quantum(bool);
+    callback hint-theme();
     callback set-beta(bool);
     callback set-presence(string);
     callback set-discord(bool);
@@ -118,8 +119,8 @@ export component SettingsBody inherits Flickable {
             }
             Row {
                 label: @tr("Tema");
-                Chip { y: 5px; text: "vulu"; on: !Theme.quantum; clicked => { root.set-quantum(false); } }
-                Chip { y: 5px; text: @tr("Kuantum"); on: Theme.quantum; clicked => { root.set-quantum(true); } }
+                Chip { y: 5px; text: "vulu"; on: !Theme.quantum; hovered => { if (!self.on) { root.hint-theme(); } } clicked => { root.set-quantum(false); } }
+                Chip { y: 5px; text: @tr("Kuantum"); on: Theme.quantum; hovered => { if (!self.on) { root.hint-theme(); } } clicked => { root.set-quantum(true); } }
             }
             SwitchRow { label: @tr("Kapatınca tepside kal"); on: root.tray; toggled(v) => { root.set-tray(v); } }
             if root.can-notify: SwitchRow { label: @tr("Mesaj ve arkadaşlık isteği bildirimi"); on: root.notify; toggled(v) => { root.set-notify(v); } }

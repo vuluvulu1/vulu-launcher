@@ -183,6 +183,7 @@ export component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> on;
     callback clicked();
+    callback hovered();
     width: label.preferred-width + 22px; height: 28px; border-radius: Theme.radius;
     // seçili: soluk turuncu zemin, turuncu yazı
     background: root.on ? Theme.accent-soft : touch.has-hover ? Theme.card : transparent;
@@ -191,7 +192,7 @@ export component Chip inherits Rectangle {
     accessible-role: button; accessible-label: root.text; accessible-checked: root.on;
     accessible-action-default => { root.clicked(); }
     label := Text { text: root.text; color: root.on ? Theme.accent-edge : Theme.ink-soft; font-size: 12px; font-weight: root.on ? 600 : 400; }
-    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    touch := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; changed has-hover => { if (self.has-hover) { root.hovered(); } } }
 }
 
 /// Küçük sayı alanı (oyun penceresi boyutu); her değişiklikte `edited`.

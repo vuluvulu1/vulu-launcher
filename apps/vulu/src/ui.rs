@@ -437,24 +437,12 @@ pub fn sync_backdrop(ui: &MainWindow, h: &Home) {
         }
         _ => crate::backdrop::Scene::Door,
     };
-    crate::backdrop::sync(ui, scene, art, instances);
+    crate::backdrop::sync(ui, scene, art, instances, h.settings.pack_fx);
 }
 
-/// Paket geçişi efektinin ekran kartı: pencere açık, vulu paketi var ve oyun açık değilken hazır tutulur.
+/// Ekran kartı yalnız pencere görünürken ve oyun kapalıyken kullanılabilir.
 pub fn sync_fx(ui: &MainWindow, h: &Home) {
-    let want = ui.window().is_visible()
-        && h.screen == Screen::Home
-        && h.settings.pack_fx
-        && h.play != PlayButton::InGame
-        && h.instances.len() > 1
-        && h.instances.iter().any(|i| i.shared_pack);
-    // tema seçimi önündeyken geçiş efekti hazır beklesin
-    let theme_soon = ui.window().is_visible()
-        && h.settings.pack_fx
-        && !h.settings.quantum
-        && h.play != PlayButton::InGame
-        && (h.ask_theme || h.modal == Modal::Settings);
-    crate::fx::trigger::keep_ready(want, theme_soon);
+    crate::fx::trigger::allow(ui.window().is_visible() && h.settings.pack_fx && h.play != PlayButton::InGame);
 }
 
 /// Durumu pencereye yazar.

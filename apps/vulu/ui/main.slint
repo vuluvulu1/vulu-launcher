@@ -4,7 +4,6 @@ import { WindowControls, DialogBar } from "window_controls.slint";
 import { LoginCard } from "login.slint";
 import { HomeScreen, InstanceRow } from "home.slint";
 import { Modal } from "modal.slint";
-import { SplashWindow } from "splash.slint";
 import { AddPackBody, PackRow } from "add_pack.slint";
 import { CfView, CfVerView, CfRow, CfFileRow, CfVersionsBody } from "curseforge.slint";
 import { PackPanel, ManualBody, UpdateBody, ManualRow, ChangeRow } from "instance.slint";
@@ -25,9 +24,10 @@ import { RadioBody, RadioView, RadioRow } from "radio.slint";
 import { SetupWindow } from "setup.slint";
 import { ThemeAsk } from "theme_ask.slint";
 import { UninstallWindow } from "uninstall.slint";
-export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView, SplashWindow, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow, PackGameView, InfoRow, BoxesView, BoxPlace, ModRow, PairRow }
+export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow, PackGameView, InfoRow, BoxesView, BoxPlace, ModRow, PairRow }
 
 import { LightLine } from "light_line.slint";
+import { PaperOpening } from "paper.slint";
 
 export component MainWindow inherits Window {
     title: "vulu";
@@ -70,6 +70,20 @@ export component MainWindow inherits Window {
     in property <bool> opening;
     in property <bool> opening-hidden;
     in property <bool> opening-leaving;
+    /// vulu temasının açılışı: zemin ve kalemin o anki hâli (signature.rs)
+    in property <image> paper;
+    in property <string> pen-commands;
+    in property <[float]> pen-ink;
+    in property <float> pen-x;
+    in property <float> pen-y;
+    in property <bool> pen-on;
+    /// efekt hazırlanırken eski ekran örtü olarak durur ve kararır
+    in property <bool> veil;
+    in property <bool> veil-dim;
+    in property <image> veil-picture;
+    /// fare bir paketin ya da öteki temanın üstünde durdu
+    callback hint-pack(int);
+    callback hint-theme();
     /// kurulum bitti: parçacık patlaması (Rust bir süre sonra sıfırlar)
     in property <bool> celebrate;
     // paket ekle
@@ -410,11 +424,11 @@ export component MainWindow inherits Window {
     }
     home := HomeScreen {
         scene-tick: root.scene-tick;
-        y: root.screen == 2 && root.entered ? 0 : 24px;
+        arrived: root.screen == 2 && root.entered;
+        logo: !root.opening || Theme.quantum;
         opacity: root.screen == 2 && root.entered ? 1 : 0;
         visible: self.opacity > 0.01;
         animate opacity { duration: Theme.slow; }
-        animate y { duration: Theme.slow; easing: ease-out; }
         instances: root.instances; selected <=> root.selected; account: root.account; online: root.online;
         has-unseen: root.has-unseen; play-kind: root.play-kind; play-text: root.play-text; play-status: root.play-status;
         play-progress: root.play-progress;
@@ -427,6 +441,7 @@ export component MainWindow inherits Window {
         play => { root.play(); }
         cancel-play => { root.cancel-play(); }
         select(i) => { root.select(i); }
+        hint-pack(i) => { root.hint-pack(i); }
         reorder(a, b) => { root.reorder(a, b); }
         open-modal(m) => { root.open-modal(m); }
         radio-now: root.radio-now; radio-playing: root.radio-playing; volume: root.radio-level; dm-unread: root.dm-unread; friend-requests: root.friend-requests;
@@ -734,11 +749,24 @@ export component MainWindow inherits Window {
         }
     }
 
-    if root.opening: LightLine {
+    if root.veil: Rectangle {
+        property <bool> dark;
+        init => { self.dark = root.veil-dim; }
+        Image { width: root.width; height: root.height; source: root.veil-picture; accessible-role: none; }
+        Rectangle { background: #000000; opacity: parent.dark ? 0.5 : 0; animate opacity { duration: 900ms; easing: ease-out; } }
+        TouchArea { }
+    }
+
+    if root.opening && !Theme.quantum: PaperOpening {
+        ground: root.paper; leaving: root.opening-leaving; home: root.screen == 2 && !root.ask-theme;
+        pen-commands: root.pen-commands; ink: root.pen-ink; tip-x: root.pen-x; tip-y: root.pen-y; pen-on: root.pen-on;
+    }
+    if root.opening && Theme.quantum: LightLine {
         visible: !root.opening-hidden; leaving: root.opening-leaving;
     }
 
     if root.ask-theme: ThemeAsk {
+        hint => { root.hint-theme(); }
         plain: root.ask-plain; quantum: root.ask-quantum;
         drag => { root.win-drag(); }
         choose(q) => { root.set-quantum(q); }

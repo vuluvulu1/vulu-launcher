@@ -196,9 +196,6 @@ msgstr "your username"
 msgid "oto"
 msgstr "auto"
 
-msgid "oyuna hazırlanıyor"
-msgstr "getting ready to play"
-
 msgid "varsayılan\nskin"
 msgstr "default\nskin"
 

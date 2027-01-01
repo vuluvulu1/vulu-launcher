@@ -193,6 +193,12 @@ export component HomeScreen inherits Rectangle {
     callback cancel-play();
     callback select(int);
     callback reorder(int, int);
+    /// ekran göründü: parçalar kenarlardan sırayla yerine kayar
+    in property <bool> arrived: true;
+    /// açılışta el yazısı logonun yerine süzülürken logo gizlidir
+    in property <bool> logo: true;
+    /// fare bir paketin üstünde durdu
+    callback hint-pack(int);
     callback open-modal(int);
     in property <string> radio-now;
     in property <int> dm-unread;
@@ -238,6 +244,8 @@ export component HomeScreen inherits Rectangle {
     callback box-drop();
     callback box-open(int);
     property <bool> boxes-shown: root.count > 0 && (root.boxes.any || root.boxes.edit);
+    property <length> boxes-shift: root.arrived ? 0px : 40px;
+    animate boxes-shift { duration: 520ms; delay: 120ms; easing: ease-out; }
     property <bool> narrow: root.width < 960px;
     property <length> boxes-w: root.narrow ? 240px : 272px;
     property <length> boxes-margin: root.narrow ? 16px : 20px;
@@ -248,13 +256,16 @@ export component HomeScreen inherits Rectangle {
     property <InstanceRow> cur: root.count > 0 ? root.instances[root.selected] : { name: "", meta: "", update: false };
     property <length> side-w: 220px;
     property <length> bar-h: 50px;
+    property <length> bar-shift: root.arrived ? 0px : 30px;
+    animate bar-shift { duration: 520ms; delay: 120ms; easing: ease-out; }
 
     // zemin: main.slint'teki arka plan resmi (karartmaları backdrop.rs işler)
     // ── sol sütun: paketler ──
     side := Rectangle {
-        x: 0; y: 0; width: root.side-w; height: root.height;
+        x: root.arrived ? 0px : -46px; y: 0; width: root.side-w; height: root.height;
+        animate x { duration: 520ms; easing: ease-out; }
         Rectangle { x: parent.width - 1px; width: 1px; background: #ffffff14; }
-        Wordmark { x: 16px; y: 11px; width: 64px; ink: Theme.quantum ? @linear-gradient(100deg, #ffffff 0%, #d6ecff 55%, #cfc4ff 100%) : Theme.ink-bright; }
+        Wordmark { visible: root.logo; x: 16px; y: 11px; width: 64px; ink: Theme.quantum ? @linear-gradient(100deg, #ffffff 0%, #d6ecff 55%, #cfc4ff 100%) : Theme.ink-bright; }
         Heading { x: 18px; y: 50px; height: 14px; text: @tr("PAKETLER"); }
         packs := Flickable {
             x: 10px; y: 72px; width: parent.width - 20px; height: parent.height - self.y - 58px - root.install-h - root.job-h;
@@ -311,6 +322,9 @@ export component HomeScreen inherits Rectangle {
                 item: root.instances[packs.from]; current: packs.from == root.selected;
                 background: Theme.card; drop-shadow-blur: 12px; drop-shadow-color: #00000080;
             }
+            property <int> over: drag.has-hover && !packs.dragging ? floor(drag.mouse-y / packs.step) : -1;
+            changed over => { rest.stop(); if (packs.over >= 0) { rest.start(); } }
+            rest := Timer { interval: 120ms; running: false; triggered => { rest.stop(); root.hint-pack(packs.over); } }
             drag := TouchArea {
                 y: 0; height: root.count * packs.step;
                 mouse-cursor: packs.dragging ? grabbing : pointer;
@@ -385,7 +399,8 @@ export component HomeScreen inherits Rectangle {
         clip: true;
         // paketin kendine ait içerik (logo ya da ad, özet, oyna): geçişte yalnız bu belirir
         pack := Rectangle {
-            width: parent.width; height: parent.height;
+            y: root.arrived ? 0px : 24px; width: parent.width; height: parent.height;
+            animate y { duration: 520ms; delay: 60ms; easing: ease-out; }
             opacity: root.enter;
             if root.count > 0: VerticalLayout {
                 x: 36px; width: root.pack-w;
@@ -446,7 +461,7 @@ export component HomeScreen inherits Rectangle {
         }
 
         column := HomeBoxes {
-            x: parent.width - self.width - root.boxes-margin; y: 58px;
+            x: parent.width - self.width - root.boxes-margin + root.boxes-shift; y: 58px;
             width: root.boxes-w; height: parent.height - self.y - root.bar-h - 14px;
             visible: root.boxes-shown;
             v: root.boxes;
@@ -476,7 +491,8 @@ export component HomeScreen inherits Rectangle {
         }
         HorizontalLayout {
             // sağda pencere düğmelerine yer (WindowControls, main.slint)
-            x: parent.width - self.preferred-width - 122px; y: 12px; height: 32px; spacing: 6px;
+            x: parent.width - self.preferred-width - 122px; y: root.arrived ? 12px : -14px; height: 32px;
+            animate y { duration: 520ms; delay: 40ms; easing: ease-out; } spacing: 6px;
             Pill { y: 1px; icon: "server"; text: @tr("Sunucular"); clicked => { root.open-modal(14); } }
             Pill {
                 y: 1px; icon: "people"; text: @tr("Topluluk"); dot: root.dm-unread > 0 || root.friend-requests > 0;
@@ -499,7 +515,7 @@ export component HomeScreen inherits Rectangle {
 
         // ── alt şerit: radyo ──
         Rectangle {
-            y: parent.height - root.bar-h; height: root.bar-h;
+            y: parent.height - root.bar-h + root.bar-shift; height: root.bar-h;
             Rectangle { y: 0; height: 1px; background: #ffffff14; }
             HorizontalLayout {
                 padding-left: 14px; padding-right: 16px; spacing: 11px;

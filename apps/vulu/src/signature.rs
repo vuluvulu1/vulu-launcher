@@ -1,23 +1,19 @@
-//! Açılıştaki el yazısı imza: kalem harflerin çizgisi boyunca sabit hızla ilerler (imza atılır gibi), her harf kalem
-//! geçince mürekkeple dolar, en sonda kalem harflerin altından kuyruk çeker. Slint'te çizgiyi kısmen çizmenin yolu yok
-//! (kesikli çizgi yok); bu yüzden her karede kalemin o ana kadarki izi yol komutu olarak üretilir.
+//! vulu temasının açılışındaki el yazısı: kalem harflerin çizgisi boyunca ilerler (imza atılır gibi), her harf kalem
+//! geçince mürekkeple dolar. Slint'te çizgiyi kısmen çizmenin yolu yok (kesikli çizgi yok); bu yüzden her karede kalemin
+//! o ana kadarki izi yol komutu olarak üretilir.
 
 use std::fmt::Write;
 
-use crate::signature_paths::{LETTERS, SCALE, TAIL, VIEW_X, VIEW_Y};
+use crate::signature_paths::{LETTERS, VIEW_W, VIEW_X, VIEW_Y};
 
-/// Kalemin harflere başladığı an (pencere göründükten sonra).
-pub const START_MS: f32 = 120.0;
+/// Pencere gösterildikten sonra kalemin başlaması: ilk kare çizilmeden başlarsa yazının başı görünmeden geçer.
+pub const START_MS: f32 = 300.0;
 /// Bütün harflerin yazılması.
-pub const LETTERS_MS: f32 = 1350.0;
-/// Kuyruğa geçmeden önce kalemin kalkışı.
-pub const LIFT_MS: f32 = 90.0;
-/// Kuyruğun çekilmesi.
-pub const TAIL_MS: f32 = 420.0;
+pub const LETTERS_MS: f32 = 1150.0;
 /// Bir harfin, kalem geçtikten sonra mürekkeple dolması.
 pub const INK_MS: f32 = 260.0;
-/// Her şey bitti: kalem kalktı, son harf doldu.
-pub const DONE_MS: f32 = START_MS + LETTERS_MS + LIFT_MS + TAIL_MS;
+/// Kalem kalktı, son harf doldu.
+pub const DONE_MS: f32 = START_MS + LETTERS_MS + INK_MS;
 
 type P = (f32, f32);
 
@@ -199,7 +195,7 @@ impl Route {
 pub struct Frame {
     /// Kalemin izi (viewBox birimleri).
     pub pen: String,
-    /// Kalem ucu, imzaya göre px; kalem kalkıksa `None`.
+    /// Kalem ucu, yazının genişliğinin oranı olarak; kalem kalkıksa `None`.
     pub tip: Option<(f32, f32)>,
     /// Harf başına mürekkep (0–1).
     pub ink: Vec<f32>,
@@ -210,7 +206,6 @@ pub struct Signature {
     /// Her harfin kalem rotasında başladığı uzaklık.
     offsets: Vec<f32>,
     letters_total: f32,
-    tail: Route,
 }
 
 impl Default for Signature {
@@ -228,10 +223,10 @@ impl Signature {
             offsets.push(sum);
             sum += l.total;
         }
-        Signature { letters, offsets, letters_total: sum, tail: Route::new(TAIL) }
+        Signature { letters, offsets, letters_total: sum }
     }
 
-    /// `ms`: kalemin başlangıcından (pencere göründükten) bu yana geçen süre.
+    /// `ms`: pencere göründükten bu yana geçen süre.
     pub fn frame(&self, ms: f32) -> Frame {
         let ease = |x: f32| {
             let x = x.clamp(0.0, 1.0);
@@ -256,16 +251,11 @@ impl Signature {
             let k = ((ms - done_at) / INK_MS).clamp(0.0, 1.0);
             ink.push(1.0 - (1.0 - k) * (1.0 - k));
         }
-        let tail_start = START_MS + LETTERS_MS + LIFT_MS;
-        if ms > tail_start {
-            let q = ((ms - tail_start) / TAIL_MS).clamp(0.0, 1.0);
-            let q = 1.0 - (1.0 - q).powi(2);
-            let t = self.tail.draw(q * self.tail.total, &mut pen);
-            if q < 1.0 {
-                tip = Some(t);
-            }
+        // dolan harflerin üstünde kalem izi kalmaz
+        if ms >= DONE_MS {
+            pen.clear();
         }
-        let tip = tip.map(|(x, y)| ((x - VIEW_X) * SCALE, (y - VIEW_Y) * SCALE));
+        let tip = tip.map(|(x, y)| ((x - VIEW_X) / VIEW_W, (y - VIEW_Y) / VIEW_W));
         Frame { pen, tip, ink }
     }
 
@@ -301,11 +291,11 @@ mod tests {
         assert!(mid.ink[0] > 0.0 && *mid.ink.last().unwrap() == 0.0);
         assert!(s.frame(START_MS + LETTERS_MS * 0.6).pen.len() > mid.pen.len());
 
-        // bitti: bütün harfler dolu, kalem kalktı, kuyruk çizildi
-        let end = s.frame(DONE_MS + INK_MS);
+        // bitti: bütün harfler dolu, kalem kalktı, iz silindi
+        let end = s.frame(DONE_MS);
         assert!(end.tip.is_none());
         assert!(end.ink.iter().all(|&k| (k - 1.0).abs() < 1e-4));
-        assert!(end.pen.contains('C'), "kuyruk (kübik eğri) izde yok");
+        assert!(end.pen.is_empty());
     }
 
     #[test]
@@ -314,7 +304,7 @@ mod tests {
         for step in 0..60 {
             let f = s.frame(START_MS + step as f32 * (DONE_MS - START_MS) / 60.0);
             if let Some((x, y)) = f.tip {
-                assert!((-5.0..=445.0).contains(&x) && (-5.0..=124.0).contains(&y), "uç dışarıda: {x},{y}");
+                assert!((-0.01..=1.01).contains(&x) && (-0.01..=0.52).contains(&y), "uç dışarıda: {x},{y}");
             }
         }
     }

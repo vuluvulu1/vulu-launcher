@@ -30,6 +30,7 @@ mod state;
 mod takeover;
 mod tray;
 mod ui;
+mod wipe;
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -267,47 +268,6 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
 
     select_backend();
-    // Açılış penceresi önce: imza yazılırken çekirdek hazırlanır
-    let splash = SplashWindow::new()?;
-    // Kuantum'un açılışı ana pencerenin içindedir; imza vulu temasınındır
-    let light_opening = Settings::load_or_default(&paths.settings()).quantum_theme();
-    if !light_opening {
-        splash.show()?;
-    }
-    // İmza: pencere ekrana gelince (ilk kare çizilene kadar kısa bir bekleme) kalem yazmaya başlar; her karede iz güncellenir
-    let signing = slint::Timer::default();
-    if !light_opening {
-        let sw = splash.as_weak();
-        let sig = signature::Signature::new();
-        let ink = std::rc::Rc::new(slint::VecModel::from(vec![0.0f32; signature_paths::LETTERS.len()]));
-        if let Some(s) = sw.upgrade() {
-            s.set_ink(slint::ModelRc::from(ink.clone()));
-        }
-        let shown = Instant::now();
-        let mut done = false;
-        signing.start(slint::TimerMode::Repeated, Duration::from_millis(16), move || {
-            let Some(s) = sw.upgrade() else { return };
-            let ms = shown.elapsed().as_secs_f32() * 1000.0 - SIGN_AFTER_SHOW_MS;
-            if ms < 0.0 || done {
-                return;
-            }
-            s.set_started(true);
-            let f = sig.frame(ms);
-            s.set_pen_commands(f.pen.into());
-            for (i, k) in f.ink.iter().enumerate() {
-                if ink.row_data(i) != Some(*k) {
-                    ink.set_row_data(i, *k);
-                }
-            }
-            s.set_pen_on(f.tip.is_some());
-            if let Some((x, y)) = f.tip {
-                s.set_tip_x(x);
-                s.set_tip_y(y);
-            }
-            done = ms > signature::DONE_MS + signature::INK_MS;
-        });
-    }
-
     let ui = MainWindow::new()?;
     *shown.lock().unwrap() = Some(ui.as_weak());
     ui.set_version(vulu_core::VERSION.into());
@@ -555,6 +515,18 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             }
         });
     }
+    // fare bir vulu paketinin ya da temanın üstünde durunca efekt hazırlanır
+    ui.on_hint_pack(|i| {
+        let wanted = HOME.with(|h| {
+            let h = h.borrow();
+            let next = h.instances.get(i.max(0) as usize);
+            next.is_some_and(|n| n.shared_pack && h.current().is_none_or(|c| c.folder != n.folder))
+        });
+        if wanted {
+            fx::trigger::hint_pack();
+        }
+    });
+    ui.on_hint_theme(fx::trigger::hint_theme);
     // ana ekrandaki kutular
     {
         let quick = |a: &dyn Fn(&dyn Fn(&mut Home) -> Option<Cmd>), f: &dyn Fn(&mut Home)| {
@@ -1244,13 +1216,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             match weak.upgrade() {
                 Some(ui) => {
                     let setting_on = HOME.with(|h| h.borrow().settings.pack_fx);
-                    let weak = ui.as_weak();
-                    let end = move || {
-                        if let Some(ui) = weak.upgrade() {
-                            HOME.with(|h| ui::sync_fx(&ui, &h.borrow()));
-                        }
-                    };
-                    fx::trigger::on_theme(&ui, v, setting_on, apply, end);
+                    fx::trigger::on_theme(&ui, v, setting_on, apply);
                 }
                 None => apply(),
             }
@@ -1317,52 +1283,20 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                 let _ = slint::quit_event_loop();
             } else {
                 tracing::info!("pencere tepsiye gizlendi");
-                fx::trigger::keep_ready(false, false);
+                fx::trigger::allow(false);
                 // tepside Discord'da görünmesin (oyun açıksa "oynuyor" kalır)
                 discord::send(discord::DMsg::Hidden(true));
             }
             slint::CloseRequestResponse::HideWindow
         });
     }
-    startup_probe(&splash, &ui, started);
-    // Devir: çekirdek hazır olunca (en az MIN_SPLASH, en geç MAX_SPLASH) açılış söner, ana pencere kayarak gelir
+    startup_probe(&ui, started);
     let handoff = slint::Timer::default();
-    if light_opening {
-        play_light_opening(&ui, &handoff, install_exe.clone().filter(|_| pending_health))?;
+    let health = install_exe.clone().filter(|_| pending_health);
+    if light::on() {
+        play_light_opening(&ui, &handoff, health)?;
     } else {
-        let sw = splash.as_weak();
-        let uw = ui.as_weak();
-        let mut leaving = false;
-        let mut health_exe = install_exe.clone().filter(|_| pending_health);
-        handoff.start(slint::TimerMode::Repeated, Duration::from_millis(40), move || {
-            if leaving || !splash::should_leave(started.elapsed(), READY.with(|r| r.get())) {
-                return;
-            }
-            leaving = true;
-            if let Some(s) = sw.upgrade() {
-                s.set_leaving(true);
-            }
-            let (sw, uw) = (sw.clone(), uw.clone());
-            let health = health_exe.take();
-            slint::Timer::single_shot(splash::EXIT_ANIM, move || {
-                if let Some(ui) = uw.upgrade() {
-                    ui.set_entered(false);
-                    let _ = ui.show();
-                    window_shown(&ui);
-                    health_after_show(health);
-                    let uw2 = uw.clone();
-                    slint::Timer::single_shot(Duration::from_millis(30), move || {
-                        if let Some(ui) = uw2.upgrade() {
-                            ui.set_entered(true);
-                        }
-                    });
-                }
-                // ana pencere görünür olduktan sonra gizlenir (olay döngüsü pencere kalmayınca kapanır)
-                if let Some(s) = sw.upgrade() {
-                    let _ = s.hide();
-                }
-            });
-        });
+        play_paper_opening(&ui, &handoff, health)?;
     }
     // pencere gizlenince (tepsi) döngü sürer; çıkış yalnız quit_event_loop ile
     let looped = slint::run_event_loop_until_quit();
@@ -1400,6 +1334,65 @@ fn health_after_show(health: Option<std::path::PathBuf>) {
     });
 }
 
+/// Çekirdek cevap verdi ve arka plan hazır: açılışın altındaki ekran gösterilebilir.
+fn screen_ready(ui: &MainWindow) -> bool {
+    READY.with(|r| r.get()).is_some() && ui.get_backdrop().size().width > 0
+}
+
+/// vulu temasının açılışı: pencere kâğıt zeminle görünür, kalem "vulu" yazar. Yazı bitip ekran hazır olunca zemin solar,
+/// yazı logonun yerine süzülür, arayüz yerine kayar. Ekran kartı kullanılmaz.
+fn play_paper_opening(ui: &MainWindow, timer: &slint::Timer, health: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    let ink = std::rc::Rc::new(slint::VecModel::from(vec![0.0f32; signature_paths::LETTERS.len()]));
+    ui.set_pen_ink(slint::ModelRc::from(ink.clone()));
+    ui.set_paper(backdrop::paper());
+    ui.set_entered(false);
+    ui.set_opening(true);
+    ui.show()?;
+    window_shown(ui);
+    health_after_show(health);
+    let (weak, shown, sig) = (ui.as_weak(), Instant::now(), signature::Signature::new());
+    let (mut written, mut left) = (false, false);
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(16), move || {
+        let Some(ui) = weak.upgrade().filter(|_| !left) else { return };
+        if !written {
+            let ms = shown.elapsed().as_secs_f32() * 1000.0;
+            let f = sig.frame(ms);
+            ui.set_pen_commands(f.pen.into());
+            for (i, k) in f.ink.iter().enumerate() {
+                if ink.row_data(i) != Some(*k) {
+                    ink.set_row_data(i, *k);
+                }
+            }
+            ui.set_pen_on(f.tip.is_some());
+            if let Some((x, y)) = f.tip {
+                ui.set_pen_x(x);
+                ui.set_pen_y(y);
+            }
+            written = ms > signature::DONE_MS;
+        }
+        if !written || !splash::paper_leaves(shown.elapsed(), screen_ready(&ui)) {
+            return;
+        }
+        left = true;
+        tracing::info!(ms = shown.elapsed().as_millis() as u64, "vulu açılışı");
+        ui.set_opening_leaving(true);
+        let after = |d: Duration, f: fn(&MainWindow)| {
+            let weak = weak.clone();
+            slint::Timer::single_shot(d, move || {
+                if let Some(ui) = weak.upgrade() {
+                    f(&ui);
+                }
+            });
+        };
+        after(splash::PAPER_ENTER, |ui| ui.set_entered(true));
+        after(splash::PAPER_GONE, |ui| {
+            ui.set_opening(false);
+            ui.set_paper(slint::Image::default());
+        });
+    });
+    Ok(())
+}
+
 /// Kuantum temasının açılışı: pencere karanlıkta tek bir ışık çizgisiyle görünür; çekirdek, arka plan ve ekran kartı
 /// hazır olunca çizgi açılıp ekranı kurar. Ekran kartı yoksa ya da animasyonlar kapalıysa çizgi söner.
 fn play_light_opening(ui: &MainWindow, timer: &slint::Timer, health: Option<std::path::PathBuf>) -> anyhow::Result<()> {
@@ -1420,7 +1413,7 @@ fn play_light_opening(ui: &MainWindow, timer: &slint::Timer, health: Option<std:
     let mut done = false;
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(30), move || {
         let Some(ui) = weak.upgrade().filter(|_| !done) else { return };
-        let screen = READY.with(|r| r.get()).is_some() && ui.get_backdrop().size().width > 0;
+        let screen = screen_ready(&ui);
         let gpu = fx::trigger::opening_ready().map(|g| g && light.get().is_some());
         let step = splash::line_step(shown.elapsed(), screen, gpu);
         if step == splash::LineStep::Wait {
@@ -1487,13 +1480,9 @@ fn apply_language(code: &str) {
     }
 }
 
-/// Ölçüm: VULU_STARTUP_PROBE=1 → açılış penceresinin ve ana pencerenin ilk karesinin süresini yazar, sonra çıkar.
+/// Ölçüm: VULU_STARTUP_PROBE=1 → pencerenin ilk karesinin süresini yazar, sonra çıkar.
 /// Not: notifier içinde pencere durumu değiştirilemez (RefCell); çıkış bir sonraki tura bırakılır.
-/// Açılış penceresi gösterildikten sonra kalemin yazmaya başlaması: ilk kare (Xwayland'de yazılım çizici ~250 ms) çizilmeden
-/// başlarsa imzanın başı görünmeden geçer.
-const SIGN_AFTER_SHOW_MS: f32 = 300.0;
-
-fn startup_probe(splash: &SplashWindow, ui: &MainWindow, started: Instant) {
+fn startup_probe(ui: &MainWindow, started: Instant) {
     if std::env::var_os("VULU_STARTUP_PROBE").is_none() {
         return;
     }
@@ -1503,17 +1492,6 @@ fn startup_probe(splash: &SplashWindow, ui: &MainWindow, started: Instant) {
             started.elapsed().as_secs_f64() * 1000.0,
             since_process_start_ms().map_or("?".into(), |ms| format!("{ms:.0}")),
         );
-    }
-    let mut done = false;
-    let s = splash.window().set_rendering_notifier(move |state, _| {
-        if !done && matches!(state, slint::RenderingState::AfterRendering) {
-            done = true;
-            report("açılış penceresi", "ilk kare", started);
-        }
-    });
-    if s.is_err() {
-        // Yazılım çizicide notifier yok: olay döngüsünün ilk turu (pencere gösterildikten sonra).
-        slint::Timer::single_shot(Duration::ZERO, move || report("açılış penceresi", "ilk tur", started));
     }
     let quit = || {
         slint::Timer::single_shot(Duration::ZERO, || {
@@ -1529,7 +1507,7 @@ fn startup_probe(splash: &SplashWindow, ui: &MainWindow, started: Instant) {
         }
     });
     if notifier.is_err() {
-        // Yazılım çizici: ana pencere görünür olduğu an (devirden sonra) ölçülür.
+        // Yazılım çizici: pencerenin görünür olduğu an ölçülür.
         let uw = ui.as_weak();
         let t = slint::Timer::default();
         t.start(slint::TimerMode::Repeated, Duration::from_millis(5), move || {

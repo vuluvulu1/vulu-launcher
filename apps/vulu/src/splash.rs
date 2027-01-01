@@ -1,25 +1,19 @@
-//! Açılış penceresi ile ana pencere arasındaki devir zamanlaması.
+//! Açılışların zamanlaması: launcher'ın ekranı ne zaman görünür.
 
 use std::time::Duration;
 
-/// İmzanın atılması: gösterildikten 0,3 sn sonra kalem başlar, harfler ve kuyruk ~2 sn (signature.rs DONE_MS), son
-/// harfin mürekkebi ve kısa bir duruş. Çekirdek bundan önce hazır olsa da açılış bu kadar görünür; imza yarıda kesilmez.
-pub const MIN_SPLASH: Duration = Duration::from_millis(2700);
-/// Çekirdek yavaşsa (ağ) en geç bu sürede ana pencereye geçilir ("Bağlanıyor…").
-pub const MAX_SPLASH: Duration = Duration::from_millis(3400);
-/// Açılış penceresinin çıkış animasyonu.
-pub const EXIT_ANIM: Duration = Duration::from_millis(380);
+/// vulu açılışında yazı en az bu kadar görünür: kalem yarıda kesilmez.
+pub const MIN_PAPER: Duration = Duration::from_millis(1780);
+/// Çekirdek yavaşsa (ağ) en geç bu sürede ekrana geçilir ("Bağlanıyor…").
+pub const MAX_PAPER: Duration = Duration::from_millis(3400);
+/// Zemin solmaya başladıktan sonra arayüzün yerine kaymaya başlaması.
+pub const PAPER_ENTER: Duration = Duration::from_millis(260);
+/// Logo yerine oturdu, açılış kalkar (`paper.slint` süreleri).
+pub const PAPER_GONE: Duration = Duration::from_millis(960);
 
-/// Süreç başından ne zaman devredilmeli. `ready`: çekirdeğin ilk cevabının geldiği an (başlangıçtan itibaren).
-pub fn handoff_delay(ready: Option<Duration>) -> Duration {
-    match ready {
-        Some(r) => r.clamp(MIN_SPLASH, MAX_SPLASH),
-        None => MAX_SPLASH,
-    }
-}
-
-pub fn should_leave(elapsed: Duration, ready: Option<Duration>) -> bool {
-    elapsed >= handoff_delay(ready)
+/// `screen`: launcher'ın ekranı hazır.
+pub fn paper_leaves(elapsed: Duration, screen: bool) -> bool {
+    elapsed >= if screen { MIN_PAPER } else { MAX_PAPER }
 }
 
 /// Kuantum açılışındaki çizginin en az ve en çok süresi: bu arada çekirdek, ekran kartı ve resimler hazırlanır.
@@ -65,30 +59,11 @@ mod tests {
     const MS: fn(u64) -> Duration = Duration::from_millis;
 
     #[test]
-    fn splash_hands_off_within_3_4s_when_core_slow() {
-        // çekirdek hiç hazır olmadıysa en geç 3,4 sn
-        assert_eq!(handoff_delay(None), MS(3400));
-        assert_eq!(handoff_delay(Some(MS(3500))), MS(3400));
-        // erken hazırsa imza bitene kadar
-        assert_eq!(handoff_delay(Some(MS(100))), MIN_SPLASH);
-        assert_eq!(handoff_delay(Some(MS(3000))), MS(3000));
-    }
-
-    #[test]
-    fn should_leave_follows_delay() {
-        assert!(!should_leave(MS(500), None));
-        assert!(should_leave(MS(3400), None));
-        assert!(!should_leave(MS(2600), Some(MS(100))));
-        assert!(should_leave(MS(2700), Some(MS(100))));
-    }
-}
-
-#[cfg(test)]
-mod signature_fits {
-    /// Açılış, imza bitmeden (kalem + son mürekkep) devretmez.
-    #[test]
-    fn min_splash_covers_the_signature() {
-        let need = super::super::SIGN_AFTER_SHOW_MS + crate::signature::DONE_MS + crate::signature::INK_MS;
-        assert!(super::MIN_SPLASH.as_secs_f32() * 1000.0 >= need, "{need} ms gerekli");
+    fn paper_waits_for_the_writing_and_the_screen_but_not_forever() {
+        assert!(!paper_leaves(MS(1700), true));
+        assert!(paper_leaves(MS(1780), true));
+        assert!(!paper_leaves(MS(3300), false));
+        assert!(paper_leaves(MS(3400), false));
+        assert!(MIN_PAPER.as_secs_f32() * 1000.0 >= crate::signature::DONE_MS);
     }
 }

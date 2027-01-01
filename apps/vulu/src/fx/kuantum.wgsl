@@ -4,6 +4,7 @@
 //   2 açılış: karanlıkta gergin ışık çizgisi dalga dalga açılır, cam kutular kenarları ışıkla çizilerek yerlerinde yanar.
 //   3 süperpozisyon (Kuantum temasına geçiş): ekran titreşen hayalet kopyalara ayrılır, iki tema aynı anda durur; ölçüm
 //     anında hepsi yeni temaya çöker.
+//   4 sayfa (vulu temasına geçiş): eski ekran kâğıt gibi köşesinden kıvrılır, altından yeni sayfa çıkar.
 //
 // Bağlamalar: 0 Params, 1 t_old, 2 t_new, 3 t_mask (RGBA: vulu, exclusive ve ikisinin bulanığı), 4 kullanılmaz, 5 samp.
 // t_old: heykelde ve süperpozisyonda eski ekran, açılışta temanın ışığı (yazısız arka plan).
@@ -264,6 +265,56 @@ fn superposition(uv: vec2<f32>, p: vec2<f32>, asp: f32, z: f32) -> vec3<f32> {
     return mix(c, next(uv), smoothstep(MEASURE + .40, MEASURE + .58, z));
 }
 
+// ---- 4: sayfa ----
+
+fn noise(a: vec2<f32>) -> f32 {
+    let i = floor(a);
+    let f = fract(a) * fract(a) * (3. - 2. * fract(a));
+    return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), f.x), f.y);
+}
+fn inside(u: vec2<f32>) -> bool {
+    return all(u > vec2(0.)) && all(u < vec2(1.));
+}
+
+fn page(uv: vec2<f32>, p: vec2<f32>, asp: f32, z: f32) -> vec3<f32> {
+    const PI = 3.14159265;
+    const R = .15;
+    // yeni ekranın görüntüsü gelene dek yalnız köşe kalkar
+    let t = max(smoothstep(0., 1.35, z - .35), .11 * smoothstep(0., .45, z));
+    let size = vec2(asp, 1.);
+    let dir = normalize(vec2(1., .62));
+    let reach = dot(size * .5, dir);
+    let edge = mix(reach + .02, -reach - PI * R - .05, t);
+    let x = dot(p, dir) - edge;
+    let base = p - dir * dot(p, dir);
+    // yeni sayfa; kıvrımın gölgesi üstüne düşer
+    var c = next(uv) * (1. - .62 * exp(-max(x - R, 0.) * 9.) * step(0., x));
+    if x < R {
+        let th = asin(clamp(x / R, -1., 1.));
+        let back = (base + dir * (edge + select(PI * R - x, R * (PI - th), x > 0.))) / size + .5;
+        if inside(back) {
+            // kâğıdın sırtı
+            let q = (back - .5) * size;
+            var paper = vec3(.80, .70, .56) * (.95 + .07 * noise(q * vec2(70., 55.))) * (.97 + .06 * noise(q * vec2(9., 140.)));
+            paper = mix(paper, paper * (.55 + .5 * was(back)), .16);
+            let lit = select(1. - .22 * exp(x * 9.), mix(.42, 1., pow(max(cos(th), 0.), .6)), x > 0.);
+            let g = (x - R * .45) / (R * .28);
+            c = paper * lit * .86 + vec3(1., .9, .72) * exp(-g * g) * .20;
+        } else if x > 0. {
+            let front = (base + dir * (edge + R * th)) / size + .5;
+            if inside(front) {
+                c = was(front) * mix(.55, 1., cos(th));
+            }
+        } else {
+            let k = p + dir * .035;
+            let kx = dot(k, dir) - edge;
+            let over = (k - dir * dot(k, dir) + dir * (edge + select(PI * R - kx, 0., kx > 0.))) / size + .5;
+            c = was(uv) * (1. - .45 * f32(inside(over)));
+        }
+    }
+    return mix(c, next(uv), smoothstep(1.66, 1.70, z));
+}
+
 @fragment
 fn fs_main(v: V) -> @location(0) vec4<f32> {
     let asp = P.res.x / P.res.y;
@@ -271,6 +322,8 @@ fn fs_main(v: V) -> @location(0) vec4<f32> {
     var c: vec3<f32>;
     if P.mode < 1.5 {
         c = sculpture(v.uv, p, asp, P.t);
+    } else if P.mode > 3.5 {
+        c = page(v.uv, p, asp, P.t);
     } else if P.mode > 2.5 {
         c = superposition(v.uv, p, asp, P.t);
     } else {

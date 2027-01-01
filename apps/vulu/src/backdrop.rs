@@ -39,21 +39,23 @@ thread_local! {
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Sahne ya da pencere boyutu değiştiyse resmi arka planda hazırlatır; hazır olunca eskisinin üstünde belirir.
-pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf) {
+/// `wipe`: paketten pakete geçerken temanın geçişi oynar; değilse yalnız belirir.
+pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf, wipe: bool) {
     let px = ui.window().size();
     // pencere daha gösterilmediyse ya da simge durumundaysa: görünce yeniden istenir
     if px.width < 200 || px.height < 200 {
         return;
     }
     let key = Key { scene, quantum: crate::light::on(), size: (px.width, px.height) };
-    let same_scene = LAST.with(|l| {
+    let (same_scene, wipe) = LAST.with(|l| {
         let mut l = l.borrow_mut();
         if l.as_ref() == Some(&key) {
-            return None;
+            return (None, false);
         }
+        let between = l.as_ref().is_some_and(|k| k.quantum == key.quantum && k.scene != Scene::Door && key.scene != Scene::Door);
         let same = l.as_ref().is_some_and(|k| k.scene == key.scene && k.quantum == key.quantum);
         *l = Some(key.clone());
-        Some(same)
+        (Some(same), wipe && between && !same && crate::fx::sys::os_animations_enabled())
     });
     let Some(same_scene) = same_scene else { return };
     let seq = SEQ.fetch_add(1, Ordering::AcqRel) + 1;
@@ -81,8 +83,22 @@ pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf)
                 return;
             }
             let old = ui.get_backdrop();
+            let (side, bar) = ((SIDE * scale) as usize, (h as f32 - BAR * scale).max(0.0) as usize);
+            if wipe
+                && !crate::fx::trigger::busy()
+                && let Some(w) = old.to_rgb8().and_then(|o| crate::wipe::Wipe::new(o, buf.clone(), side, bar, key.quantum))
+            {
+                ui.set_backdrop_old(slint::Image::default());
+                let weak = ui.as_weak();
+                return crate::wipe::play(w, move || SEQ.load(Ordering::Acquire) == seq, move |f| {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_backdrop(slint::Image::from_rgb8(f));
+                    }
+                });
+            }
             ui.set_backdrop(slint::Image::from_rgb8(buf));
-            if !same_scene {
+            // efekt oynuyorken resim altta hemen değişir
+            if !same_scene && !crate::fx::trigger::busy() {
                 ui.set_backdrop_old(old);
                 ui.set_backdrop_tick(ui.get_backdrop_tick().wrapping_add(1));
                 // belirme bitince eski resmin belleği bırakılır
@@ -164,6 +180,21 @@ fn cover(src: &RgbImage, (w, h): (u32, u32)) -> RgbImage {
     let k = (sw as f32 / w as f32).min(sh as f32 / h as f32);
     let (cw, ch) = (((w as f32 * k) as u32).clamp(1, sw), ((h as f32 * k) as u32).clamp(1, sh));
     imageops::crop_imm(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch).to_image()
+}
+
+/// vulu açılışının zemini: lamba vuran kâğıt, silik suluboya ve kabartma imza.
+pub fn paper() -> slint::Image {
+    const PAPER: &[u8] = include_bytes!("../assets/vulu-kagit.jpg");
+    match image::load_from_memory(PAPER) {
+        Ok(i) => {
+            let i = i.to_rgb8();
+            slint::Image::from_rgb8(SharedPixelBuffer::clone_from_slice(i.as_raw(), i.width(), i.height()))
+        }
+        Err(e) => {
+            tracing::warn!("açılış zemini okunamadı: {e}");
+            slint::Image::default()
+        }
+    }
 }
 
 /// Kuantum açılışındaki ışık: seçili paketin arka planındaki demet, pencerenin oranında, karartmasız.
