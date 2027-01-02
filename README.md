@@ -13,7 +13,7 @@ Private community Minecraft launcher.
 </div>
 
 vulu Launcher is the Minecraft: Java Edition launcher of the vulu community. It installs and runs the community's modpacks
-and connects to its servers. Playing requires a vulu account, and some accounts need admin approval.
+and connects to its servers. Playing requires a vulu account, and all accounts need admin approval.
 
 More information: [vuluvulu.com.tr](https://vuluvulu.com.tr)
 
