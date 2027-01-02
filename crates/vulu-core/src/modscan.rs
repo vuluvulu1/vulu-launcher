@@ -177,6 +177,69 @@ pub fn missing_dependencies(instance_dir: &Path, loader: &str) -> Vec<Missing> {
     scan(instance_dir, loader).missing
 }
 
+/// Açık modlar kurulu yükleyiciden yenisini istiyorsa hepsine yeten en düşük sürüm ve onu isteyen jar. Yükleyici eskiyse
+/// oyun "daha yeni Fabric/Forge gerekli" deyip açılmaz.
+pub fn newer_loader(instance_dir: &Path, loader: &str, current: &str) -> Option<(String, String)> {
+    let have = numbers(current);
+    let mut best: Option<(String, String)> = None;
+    for e in std::fs::read_dir(instance_dir.join("mods")).ok()?.flatten() {
+        let path = e.path();
+        if !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("jar")) {
+            continue;
+        }
+        let Some(mut zip) = std::fs::File::open(&path).ok().and_then(|f| ZipArchive::new(f).ok()) else { continue };
+        let Some(min) = loader_min(&mut zip, loader) else { continue };
+        let n = numbers(&min);
+        // "[47,)" gibi kısaltma indirilebilir bir sürüm değildir
+        if n.len() >= 3 && n > have && best.as_ref().is_none_or(|(b, _)| n > numbers(b)) {
+            best = Some((min, e.file_name().to_string_lossy().into_owned()));
+        }
+    }
+    best
+}
+
+/// "0.16.14+build.1" → [0, 16, 14]
+fn numbers(v: &str) -> Vec<u64> {
+    v.split(['-', '+']).next().unwrap_or("").split('.').map_while(|p| p.parse().ok()).collect()
+}
+
+/// Modun yükleyiciden istediği en düşük sürüm.
+fn loader_min<R: Read + Seek>(zip: &mut ZipArchive<R>, loader: &str) -> Option<String> {
+    match loader {
+        "fabric" => {
+            let v: serde_json::Value = serde_json::from_str(&text(zip, "fabric.mod.json")?).ok()?;
+            let d = [&v["depends"]["fabricloader"], &v["depends"]["fabric-loader"]].into_iter().find(|d| !d.is_null())?;
+            let min = |s: &str| {
+                let p = s.split_whitespace().find_map(|p| p.strip_prefix(">=").or(p.strip_prefix('^')).or(p.strip_prefix('~')))?;
+                Some(p.to_string())
+            };
+            match d {
+                serde_json::Value::String(s) => min(s),
+                // dizi "ya da"dır: biri alt sınırsızsa istek yoktur
+                serde_json::Value::Array(a) => {
+                    a.iter().map(|s| s.as_str().and_then(min)).collect::<Option<Vec<_>>>()?.into_iter().min_by_key(|m| numbers(m))
+                }
+                _ => None,
+            }
+        }
+        "forge" | "neoforge" => {
+            let own = if loader == "neoforge" { text(zip, "META-INF/neoforge.mods.toml") } else { None };
+            let toml = own.or_else(|| text(zip, "META-INF/mods.toml"))?;
+            let toml = toml.lines().map(strip_comment).collect::<Vec<_>>().join("\n");
+            toml.split("[[").filter(|b| b.trim_start().starts_with("dependencies")).find_map(|b| {
+                let get = |k: &str| {
+                    b.lines().skip(1).find_map(|l| l.split_once('=').filter(|(n, _)| n.trim() == k).map(|(_, v)| unquote(v)))
+                };
+                let required = get("type").map_or_else(|| get("mandatory").is_some_and(|m| m == "true"), |t| t.eq_ignore_ascii_case("required"));
+                let range = get("versionRange").filter(|_| required && get("modId").as_deref() == Some(loader))?;
+                let min = range.strip_prefix('[')?.split([',', ']', ')']).next()?.trim().to_string();
+                Some(min)
+            })
+        }
+        _ => None,
+    }
+}
+
 type OwnerFn = dyn Fn(&str) -> Option<String>;
 
 /// Sınıf yolu (`com/ornek/Sinif.class`) → onu taşıyan modun asıl kimliği; jar'ların ve gömülü jar'ların giriş adları bir kez
@@ -553,6 +616,30 @@ mod tests {
 
     fn missing_ids(dir: &Path, loader: &str) -> Vec<String> {
         missing_dependencies(dir, loader).into_iter().map(|m| m.id).collect()
+    }
+
+    #[test]
+    fn newer_loader_is_the_highest_minimum_of_enabled_mods() {
+        let d = tempfile::tempdir().unwrap();
+        let fabric = |dep: &str| jar(&[("fabric.mod.json", format!(r#"{{"id":"a","depends":{{"fabricloader":{dep}}}}}"#).as_bytes())]);
+        put(d.path(), "a.jar", &fabric(r#""\u003e\u003d0.16.10""#));
+        put(d.path(), "jei.jar", &fabric(r#"">=0.19.4""#));
+        put(d.path(), "c.jar", &fabric(r#"[">=0.20.0","*"]"#));
+        put(d.path(), "kapali.jar.disabled", &fabric(r#"">=0.25.1""#));
+        put(d.path(), "bozuk.jar", b"x");
+        assert_eq!(newer_loader(d.path(), "fabric", "0.16.14"), Some(("0.19.4".into(), "jei.jar".into())));
+        assert_eq!(newer_loader(d.path(), "fabric", "0.19.4"), None);
+        assert_eq!(newer_loader(d.path(), "fabric", "0.20.1"), None);
+        assert_eq!(newer_loader(d.path(), "forge", "47.1.0"), None);
+
+        let toml = |range: &str| format!("modLoader=\"javafml\"\n[[mods]]\nmodId=\"m\"\n[[dependencies.m]] #x\n modId=\"forge\" #zorunlu\n mandatory=true #[[a]]\n versionRange=\"{range}\" #son\n[[dependencies.m]]\nmodId=\"minecraft\"\nmandatory=true\nversionRange=\"[1.20.1,)\"\n");
+        put(d.path(), "create.jar", &jar(&[("META-INF/mods.toml", toml("[47.1.3,)").as_bytes())]));
+        put(d.path(), "kisa.jar", &jar(&[("META-INF/mods.toml", toml("[48,)").as_bytes())]));
+        assert_eq!(newer_loader(d.path(), "forge", "47.1.0"), Some(("47.1.3".into(), "create.jar".into())));
+        assert_eq!(newer_loader(d.path(), "forge", "47.4.32"), None);
+        let neo = "[[dependencies.\"m\"]]\nmodId = \"neoforge\"\ntype = \"required\"\nversionRange = \"[21.1.262,)\"\n";
+        put(d.path(), "sodium.jar", &jar(&[("META-INF/neoforge.mods.toml", neo.as_bytes())]));
+        assert_eq!(newer_loader(d.path(), "neoforge", "21.1.9"), Some(("21.1.262".into(), "sodium.jar".into())));
     }
 
     #[test]

@@ -233,9 +233,29 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
     };
 
     let loader = (meta.loader != "vanilla").then(|| format!("{}:{}", meta.loader, meta.loader_version.clone().unwrap_or_default()));
-    let parts = vulu_launch::mmc::Parts::open(&dir, &meta.mc_version, meta.loader_version.as_deref()).map_err(|e| PlayError::Other(e.into()))?;
-    let ready =
-        prepare(p.net, &core, &meta.mc_version, loader.as_deref(), java_override(settings), parts, p.existing, &p.events).await?;
+    let open_parts = || vulu_launch::mmc::Parts::open(&dir, &meta.mc_version, meta.loader_version.as_deref()).map_err(|e| PlayError::Other(e.into()));
+    let parts = open_parts()?;
+    // eklenen mod kurulu yükleyiciden yenisini istiyorsa oyun açılmaz: istenen sürümle açılır
+    let newer = match meta.loader_version.clone().filter(|_| !parts.as_ref().is_some_and(vulu_launch::mmc::Parts::own_loader)) {
+        Some(current) => {
+            let (d, l) = (dir.clone(), meta.loader.clone());
+            tokio::task::spawn_blocking(move || vulu_core::modscan::newer_loader(&d, &l, &current)).await.ok().flatten()
+        }
+        None => None,
+    };
+    let mut raised = None;
+    if let Some((v, file)) = newer {
+        let wanted = format!("{}:{v}", meta.loader);
+        (p.events)(Event::Log(format!("{file} daha yeni bir yükleyici istiyor: {wanted} ile açılıyor.")));
+        match prepare(p.net, &core, &meta.mc_version, Some(&wanted), java_override(settings), open_parts()?, p.existing, &p.events).await {
+            Ok(r) => raised = Some(r),
+            Err(e) => (p.events)(Event::Log(format!("{wanted} kurulamadı, kurulu sürümle açılıyor: {e:#}"))),
+        }
+    }
+    let ready = match raised {
+        Some(r) => r,
+        None => prepare(p.net, &core, &meta.mc_version, loader.as_deref(), java_override(settings), parts, p.existing, &p.events).await?,
+    };
 
     (p.events)(Event::Stage(Stage::Skins));
     let outcome = match tokio::time::timeout(Duration::from_secs(6), skins).await {
