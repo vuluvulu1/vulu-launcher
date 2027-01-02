@@ -158,10 +158,11 @@ impl Net {
         drop(file);
         check(item, len, &hasher)?;
         let (from, to) = (part.to_path_buf(), item.path.clone());
-        tokio::task::spawn_blocking(move || crate::place::rename(&from, &to))
-            .await
-            .expect("taşıma görevi")
-            .map_err(|e| io_err(&item.path, e))
+        match tokio::task::spawn_blocking(move || crate::place::rename(&from, &to)).await.expect("taşıma görevi") {
+            // aynı dosyayı indiren başka bir paket önce koyup açmış: yerindeki dosya doğruysa iş bitmiştir
+            Err(e) if !is_valid(&DownloadItem { size: Some(len), ..item.clone() }, Existing::Hash).await.unwrap_or(false) => Err(io_err(&item.path, e)),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -312,6 +313,33 @@ mod tests {
         let item = DownloadItem { sha512: None, url, path: path.clone(), sha1: Some(sha1_hex(b"merhaba vulu")), size: Some(12) };
         Net::new().unwrap().download_all(vec![item], 4, |_, _| {}).await.unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"merhaba vulu");
+    }
+
+    /// Aynı dosyayı indiren öteki paket onu koymuş, kurucusu da okuyor: taşınamaz ama doğru dosya yerindedir.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn file_placed_and_held_by_another_download_is_accepted() {
+        use std::os::windows::fs::OpenOptionsExt;
+        for (there, ok) in [(&b"govde"[..], true), (b"eskii", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("x.jar");
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/f", listener.local_addr().unwrap());
+            let p = path.clone();
+            let other = tokio::spawn(async move {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let _ = s.read(&mut [0u8; 2048]).await;
+                std::fs::write(&p, there).unwrap();
+                // okunabilir ama silinemez/değiştirilemez (çalışan Java'nın açtığı jar gibi)
+                let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&p).unwrap();
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\ngovde").await;
+                held
+            });
+            let item = DownloadItem { sha512: None, url, path, sha1: Some(sha1_hex(b"govde")), size: None };
+            let r = Net::new().unwrap().download_all(vec![item], 1, |_, _| {}).await;
+            assert_eq!(r.is_ok(), ok, "{r:?}");
+            drop(other.await.unwrap());
+        }
     }
 
     #[tokio::test]
