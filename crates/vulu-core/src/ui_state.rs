@@ -63,6 +63,9 @@ pub struct UiState {
     /// Ana ekranın sağındaki kutular, sırasıyla (`boxes::Kind::id`); seçilmediyse yok.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_boxes: Option<Vec<String>>,
+    /// vulu temasının en son oynayan açılışı: aynısı üst üste gelmesin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_opening: Option<u8>,
 }
 
 impl UiState {

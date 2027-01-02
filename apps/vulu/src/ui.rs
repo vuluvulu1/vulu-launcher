@@ -475,12 +475,15 @@ pub fn sync_backdrop(ui: &MainWindow, h: &Home) {
 
 /// Ekran kartı yalnız pencere görünürken ve oyun kapalıyken kullanılabilir.
 pub fn sync_fx(ui: &MainWindow, h: &Home) {
-    crate::fx::trigger::allow(ui.window().is_visible() && h.settings.pack_fx && !h.in_game());
+    // Geliştirme: VULU_DEV_IN_GAME=1 → efektler oyun açıkmış gibi davranır
+    let in_game = h.in_game() || (cfg!(debug_assertions) && std::env::var_os("VULU_DEV_IN_GAME").is_some());
+    crate::fx::trigger::allow(ui.window().is_visible() && h.settings.pack_fx && !in_game);
 }
 
 /// Durumu pencereye yazar.
 pub fn render(ui: &MainWindow, h: &Home) {
     sync_fx(ui, h);
+    crate::fx::trigger::screen_changed(ui);
     // Geliştirme: VULU_DEV_SCREEN=<0|1|2> → o ekran gösterilir (oturumu kapatmadan görsel denetim)
     static DEV_SCREEN: std::sync::OnceLock<Option<i32>> = std::sync::OnceLock::new();
     let dev = *DEV_SCREEN.get_or_init(|| if cfg!(debug_assertions) { std::env::var("VULU_DEV_SCREEN").ok().and_then(|v| v.parse().ok()) } else { None });

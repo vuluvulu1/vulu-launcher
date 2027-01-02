@@ -29,6 +29,11 @@ use super::trigger::Effect;
 /// (odak iki pencere arasında geçerken arada bir an hiçbiri odaklı değildir).
 const FOCUS_GRACE: Duration = Duration::from_millis(50);
 
+/// Efekt bitince alttaki pencerenin çizdiği karenin ekrana gelmesi için.
+const END_AFTER: Duration = Duration::from_millis(35);
+/// Alttaki pencere çizmese de efekt en geç bu kadar sonra kapanır.
+const END_LATEST: Duration = Duration::from_millis(250);
+
 /// Atlanan efekt bu sürede yeni ekrana solar.
 const SKIP_FADE: Duration = Duration::from_millis(380);
 /// Solma en erken bu anda başlar: yeni ekranın görüntüsü alınmış ve alttaki pencere onu çizmiş olsun.
@@ -60,6 +65,8 @@ pub struct Overlay {
     started: Option<Instant>,
     /// Atlama istendiğinde efektin yaşı.
     skipped: Option<Duration>,
+    /// Efekt bitti: son kare, alttaki pencere kendini çizene kadar durur.
+    ending: bool,
     main_focused: bool,
     overlay_focused: bool,
     on_end: Option<Box<dyn FnOnce()>>,
@@ -120,6 +127,7 @@ pub fn start(main: &slint::Window, effect: Effect, old: SharedPixelBuffer<Rgba8P
             old: Some(old),
             started: None,
             skipped: None,
+            ending: false,
             main_focused,
             overlay_focused: false,
             on_end: Some(on_end),
@@ -159,6 +167,31 @@ fn skip() {
     });
 }
 
+/// Efekt sürerken alttaki pencere çizilmemiş olabilir (Windows sırayı sürekli çizilen efekte verir); hemen kapanırsa bir an
+/// eski ekran görünür. Onun için önce alttaki pencere çizdirilir, efekt onun ardından kapanır.
+fn finish() {
+    let session = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let st = s.as_mut().filter(|st| !st.ending)?;
+        st.ending = true;
+        if let Some(m) = &st.main {
+            m.request_redraw();
+        }
+        Some(st.session)
+    });
+    if let Some(session) = session {
+        stop_later(session, END_LATEST);
+    }
+}
+
+fn stop_later(session: u64, after: Duration) {
+    slint::Timer::single_shot(after, move || {
+        if STATE.with(|s| s.borrow().as_ref().is_some_and(|st| st.session == session)) {
+            stop();
+        }
+    });
+}
+
 /// Efekti hemen bitirir (idempotent): pencereyi ve yüzeyi bırakır, gerekiyorsa odağı ana pencereye verir, `on_end`
 /// çağrılır.
 pub fn stop() {
@@ -166,8 +199,15 @@ pub fn stop() {
     let Some(mut st) = STATE.with(|s| s.borrow_mut().take()) else {
         return;
     };
+    tracing::info!(effect = ?st.effect, ms = st.started.map_or(0, |t| t.elapsed().as_millis() as u64), skipped = st.skipped.is_some(), "efekt bitti");
     // odak efekt penceresindeyse ana pencereye döner; başka uygulamaya geçildiyse odak çalınmaz
     let give_focus = st.window.as_ref().is_some_and(|w| w.has_focus());
+    // pencere gizlenmeden önce: etkin pencere gizlenince Windows bir an başka bir uygulamayı öne getirebilir
+    if let Some(m) = st.main.take()
+        && give_focus
+    {
+        m.focus_window();
+    }
     if let Some(w) = &st.window {
         w.set_visible(false);
     }
@@ -177,11 +217,6 @@ pub fn stop() {
         g.clear_frames();
     }
     st.old.take();
-    if let Some(m) = st.main.take()
-        && give_focus
-    {
-        m.focus_window();
-    }
     if let Some(f) = st.on_end.take() {
         f();
     }
@@ -208,6 +243,7 @@ fn fake_start(on_end: Box<dyn FnOnce()>) {
             old: None,
             started: None,
             skipped: None,
+            ending: false,
             main_focused: true,
             overlay_focused: false,
             on_end: Some(on_end),
@@ -245,10 +281,10 @@ fn open(el: &ActiveEventLoop, session: u64) {
     let prepared = STATE.with(|s| {
         let s = s.borrow();
         let st = s.as_ref().filter(|st| st.session == session && st.window.is_none())?;
-        Some((st.rect, st.main.clone(), st.gpu.clone(), st.effect.span().0))
+        Some((st.rect, st.main.clone(), st.gpu.clone(), st.effect.span().0, st.main_focused))
     });
     // arada durduysa (ya da yeni bir oynatma başladıysa) bir şey yapma
-    let Some((rect, main, Some(g), from)) = prepared else {
+    let Some((rect, main, Some(g), from, focus)) = prepared else {
         return;
     };
     match create(el, rect, main.as_deref(), &g) {
@@ -261,7 +297,10 @@ fn open(el: &ActiveEventLoop, session: u64) {
                 return;
             }
             window.set_visible(true);
-            window.focus_window();
+            // launcher önde değilken odak çalınmaz
+            if focus {
+                window.focus_window();
+            }
             tracing::debug!(
                 "paket geçişi efekti: pencere {:?} {:?}, ana iç alan {:?}",
                 window.inner_position().ok(),
@@ -298,6 +337,9 @@ fn create(
     let attrs = platform_attributes(attrs, main);
     let window = Arc::new(el.create_window(attrs).map_err(|e| FxError::Surface(format!("pencere: {e}")))?);
     no_system_animation(&window);
+    if main.is_none_or(|m| !m.is_maximized()) {
+        crate::chrome::round(&window);
+    }
     let surface = g
         .instance()
         .create_surface(window.clone())
@@ -398,7 +440,7 @@ fn focus_changed(role: Role, focused: bool) {
 fn redraw() {
     let result = STATE.with(|s| {
         let s = s.borrow();
-        let st = s.as_ref()?;
+        let st = s.as_ref().filter(|st| !st.ending)?;
         let (Some(w), Some(surface), Some(g), Some(started)) = (&st.window, &st.surface, &st.gpu, st.started) else {
             return None;
         };
@@ -417,7 +459,7 @@ fn redraw() {
         }))
     });
     match result {
-        Some(Ok(false)) => stop(),
+        Some(Ok(false)) => finish(),
         Some(Err(e)) => fail(e),
         _ => {}
     }
@@ -460,6 +502,13 @@ impl CustomApplicationHandler for Handler {
                     return EventResult::Propagate;
                 }
                 match event {
+                    // Slint bu olayın ardından çizer; efekt, çizilen kare ekrana gelince kapanır
+                    WindowEvent::RedrawRequested => {
+                        if let Some(session) = STATE.with(|s| s.borrow().as_ref().filter(|st| st.ending).map(|st| st.session)) {
+                            stop_later(session, END_AFTER);
+                        }
+                        EventResult::Propagate
+                    }
                     WindowEvent::Focused(f) => {
                         focus_changed(Role::Main, *f);
                         EventResult::Propagate
@@ -514,6 +563,19 @@ mod tests {
         stop();
         assert_eq!(n.get(), 1);
         assert!(!is_playing());
+    }
+
+    #[test]
+    fn finished_effect_stays_until_the_window_below_is_drawn() {
+        let n = Rc::new(Cell::new(0));
+        let n2 = n.clone();
+        fake_start(Box::new(move || n2.set(n2.get() + 1)));
+        finish();
+        finish();
+        assert!(is_playing(), "son kare hemen kalkmaz");
+        assert_eq!(n.get(), 0);
+        stop();
+        assert_eq!(n.get(), 1);
     }
 
     #[test]

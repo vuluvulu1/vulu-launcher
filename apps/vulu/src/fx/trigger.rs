@@ -124,18 +124,22 @@ mod live {
 
     /// Ekran kartı son kullanımdan bu kadar sonra bırakılır.
     const IDLE: Duration = Duration::from_secs(10);
-    /// Tıklandığında ekran kartı hazır değilse en çok bu kadar beklenir; eski ekran bu sırada usulca kararır.
-    const MAX_WAIT: Duration = Duration::from_millis(3000);
+    /// Tıklandığında ekran kartı hazır değilse en çok bu kadar beklenir; eski ekran bu sırada usulca kararır. Oyun
+    /// açıkken hazırlık 3 saniyeyi geçebilir.
+    const MAX_WAIT: Duration = Duration::from_secs(10);
+    /// Efekt sürerken değişen ekran bu kadar sonra, arka arkaya değişenler bir kerede efekte verilir.
+    const CHANGE_AFTER: Duration = Duration::from_millis(80);
 
     thread_local! {
         /// Açılış oynayacak ya da oynuyor: ekran kartı bırakılmaz.
         static HOLD: Cell<bool> = const { Cell::new(false) };
         /// Tıklandı, ekran kartı hazırlanıyor.
         static WAITING: Cell<bool> = const { Cell::new(false) };
-        /// Pencere görünür, oyun kapalı, ayar açık.
+        /// Pencere görünür, oyun kapalı, ayar açık: ekran kartı tıklanmadan da hazırlanabilir.
         static ALLOWED: Cell<bool> = const { Cell::new(false) };
         static RELEASE: slint::Timer = slint::Timer::default();
         static WAIT: slint::Timer = slint::Timer::default();
+        static CHANGE: slint::Timer = slint::Timer::default();
     }
 
     /// Bir efekt oynuyor ya da oynamak üzere: arka plan kendi geçişini yapmaz.
@@ -236,7 +240,7 @@ mod live {
             t.start(slint::TimerMode::Repeated, Duration::from_millis(30), move || {
                 let Some(ui) = weak.upgrade() else { return };
                 let ready = gpu::installed(effect.kit());
-                let give_up = !gpu::available() || since.elapsed() > MAX_WAIT || !ALLOWED.get();
+                let give_up = !gpu::available() || since.elapsed() > MAX_WAIT || !ui.window().is_visible();
                 if !ready && !give_up {
                     // başka temanın takımı hazırlanıyorduysa sıra buna gelir
                     return gpu::warm_in_background(effect.kit());
@@ -346,6 +350,23 @@ mod live {
         }
     }
 
+    /// Launcher'ın ekranı değişti (resim hazırlandı, çekirdekten haber geldi). Efekt sürüyorsa yeni hâlini alır: bitince
+    /// alttan başka bir ekran çıkmaz.
+    pub fn screen_changed(ui: &MainWindow) {
+        if !overlay::is_playing() {
+            return;
+        }
+        let weak = ui.as_weak();
+        CHANGE.with(|t| {
+            t.start(slint::TimerMode::SingleShot, CHANGE_AFTER, move || {
+                // örtü ya da açılış çizgisi daha duruyorsa kalktıktan sonra zaten yeni görüntü alınır
+                if let Some(ui) = weak.upgrade().filter(|ui| !ui.get_veil() && !ui.get_opening()) {
+                    refresh_screen(&ui);
+                }
+            })
+        });
+    }
+
     /// Açılıştan vazgeçildi.
     pub fn cancel_opening() {
         HOLD.set(false);
@@ -360,7 +381,7 @@ mod live {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-pub use live::{allow, busy, cancel_opening, hint_pack, hint_theme, on_select, on_theme, opening_ready, play_opening, prepare_opening, refresh_screen, shutdown};
+pub use live::{allow, busy, cancel_opening, hint_pack, hint_theme, on_select, on_theme, opening_ready, play_opening, prepare_opening, refresh_screen, screen_changed, shutdown};
 
 /// Ekran kartı yolu olmayan platformlar: her zaman sade.
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -392,6 +413,7 @@ mod no_opening {
     }
     pub fn refresh_screen(_ui: &crate::MainWindow) {}
     pub fn cancel_opening() {}
+    pub fn screen_changed(_ui: &crate::MainWindow) {}
     pub fn allow(_on: bool) {}
     pub fn busy() -> bool {
         false

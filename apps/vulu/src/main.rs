@@ -20,13 +20,13 @@ mod menu_art;
 mod messages;
 mod modes;
 mod notify;
+mod opening;
 mod light;
 mod boxes;
 mod pack_info;
 mod setup;
 mod single;
 mod skin;
-mod signature;
 mod signature_paths;
 mod splash;
 mod state;
@@ -39,7 +39,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, Model};
+use slint::ComponentHandle;
 use vulu_core::Paths;
 use vulu_core::ui_state::UiState;
 
@@ -280,16 +280,17 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         ui.global::<Theme>().set_mono("Consolas".into());
     }
     PATHS.with(|p| *p.borrow_mut() = Some((art::dir(&paths.data), paths.instances())));
+    let mut opening = opening::Kind::pick(None, 0);
     HOME.with(|h| {
-        let st = UiState::load(&paths.ui_state());
+        let mut st = UiState::load(&paths.ui_state());
         let mut h = h.borrow_mut();
-        h.saved = st.selected;
-        h.groups = st.groups;
+        h.saved = st.selected.clone();
+        h.groups = st.groups.clone();
         h.pending_action = Some(first_action.clone());
         if let Some(n) = takeover.clone() {
             h.notice = Some(n);
         }
-        h.seen_announcement = st.seen_announcement;
+        h.seen_announcement = st.seen_announcement.clone();
         h.boxes.kinds = boxes::parse(st.home_boxes.as_deref());
         h.radio.genre = st.radio_genre.clone().unwrap_or_default();
         h.radio.saved_station = st.radio_station.clone();
@@ -297,6 +298,11 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         h.radio.volume = Settings::load_or_default(&paths.settings()).music_volume();
         h.settings = SettingsForm::from_settings(&Settings::load_or_default(&paths.settings()));
         light::set(h.settings.quantum);
+        // ilk kare de temanın renginde: çekirdekten ilk haber gelene kadar `render` çağrılmaz
+        ui.global::<Theme>().set_quantum(h.settings.quantum);
+        if !h.settings.quantum {
+            opening = next_opening(&mut st, &paths.ui_state());
+        }
         h.ask_theme = !h.settings.theme_chosen;
         apply_language(&h.settings.language);
         discord::start(h.settings.discord);
@@ -1393,7 +1399,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     if light::on() {
         play_light_opening(&ui, &handoff, health)?;
     } else {
-        play_paper_opening(&ui, &handoff, health)?;
+        play_paper_opening(&ui, &handoff, opening, &paths, health)?;
     }
     // pencere gizlenince (tepsi) döngü sürer; çıkış yalnız quit_event_loop ile
     let looped = slint::run_event_loop_until_quit();
@@ -1433,69 +1439,43 @@ fn health_after_show(health: Option<std::path::PathBuf>) {
 
 /// Çekirdek cevap verdi ve arka plan hazır: açılışın altındaki ekran gösterilebilir.
 fn screen_ready(ui: &MainWindow) -> bool {
-    READY.with(|r| r.get()).is_some() && ui.get_backdrop().size().width > 0
+    // paketler daha gelmemişken görünen giriş resmi sayılmaz
+    let pack = ui.get_screen() == 2 && HOME.with(|h| h.borrow().saved.is_some());
+    READY.with(|r| r.get()).is_some() && backdrop::settled(pack)
 }
 
-/// vulu temasının açılışı: pencere kâğıt zeminle görünür, kalem "vulu" yazar. Yazı bitip ekran hazır olunca zemin solar,
-/// yazı logonun yerine süzülür, arayüz yerine kayar. Ekran kartı kullanılmaz.
-fn play_paper_opening(ui: &MainWindow, timer: &slint::Timer, health: Option<std::path::PathBuf>) -> anyhow::Result<()> {
-    let ink = std::rc::Rc::new(slint::VecModel::from(vec![0.0f32; signature_paths::LETTERS.len()]));
-    ui.set_pen_ink(slint::ModelRc::from(ink.clone()));
-    ui.set_paper(backdrop::paper());
+/// Bu açılışta oynayacak sahne; sonraki açılışta başkası gelsin diye yazılır.
+fn next_opening(st: &mut UiState, file: &std::path::Path) -> opening::Kind {
+    let dice = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::from(d.subsec_nanos()) / 1000);
+    // Geliştirme: VULU_DEV_OPENING=0|1|2 → istenen sahne
+    let forced = std::env::var("VULU_DEV_OPENING").ok().filter(|_| cfg!(debug_assertions)).and_then(|v| v.parse::<u8>().ok());
+    let kind = match forced {
+        Some(0) => opening::Kind::Hills,
+        Some(1) => opening::Kind::Blot,
+        Some(_) => opening::Kind::Pen,
+        None => opening::Kind::pick(st.last_opening, dice),
+    };
+    st.last_opening = Some(kind as u8);
+    if let Err(e) = st.save(file) {
+        tracing::debug!("açılış sırası yazılamadı: {e}");
+    }
+    kind
+}
+
+/// vulu temasının açılışı (`opening`): pencere kâğıtla görünür, sahne oynar, el yazısı logonun yerine oturur ve arayüz
+/// yerine kayar. Ekran kartı kullanılmaz.
+fn play_paper_opening(ui: &MainWindow, timer: &slint::Timer, kind: opening::Kind, paths: &Paths, health: Option<std::path::PathBuf>) -> anyhow::Result<()> {
     ui.set_entered(false);
     ui.set_opening(true);
+    let scene = HOME.with(|h| h.borrow().saved.clone()).map_or(backdrop::Scene::Door, |folder| {
+        let cover = vulu_core::instances::InstanceStore::new(&paths.instances()).get(&folder).ok().and_then(|m| look::paths(&m, &paths.data).cover);
+        backdrop::Scene::Pack { folder, cover }
+    });
+    let under = opening::Under { scene, dirs: (art::dir(&paths.data), paths.instances()) };
+    opening::play(ui, timer, kind, under, !fx::sys::os_animations_enabled(), screen_ready);
     ui.show()?;
     window_shown(ui);
     health_after_show(health);
-    let (weak, shown, sig) = (ui.as_weak(), Instant::now(), signature::Signature::new());
-    let (mut written, mut left) = (false, false);
-    // tıklanınca yazı kesilmez: kalem hızlanıp bitirir, açılış aynı yumuşak sonla geçer
-    let hurry = std::rc::Rc::new(std::cell::Cell::new(false));
-    ui.on_skip_opening({
-        let hurry = hurry.clone();
-        move || hurry.set(true)
-    });
-    let (mut pen_ms, mut last) = (0.0f32, Instant::now());
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(16), move || {
-        let Some(ui) = weak.upgrade().filter(|_| !left) else { return };
-        if !written {
-            pen_ms += last.elapsed().as_secs_f32() * 1000.0 * if hurry.get() { 4.0 } else { 1.0 };
-            last = Instant::now();
-            let ms = pen_ms;
-            let f = sig.frame(ms);
-            ui.set_pen_commands(f.pen.into());
-            for (i, k) in f.ink.iter().enumerate() {
-                if ink.row_data(i) != Some(*k) {
-                    ink.set_row_data(i, *k);
-                }
-            }
-            ui.set_pen_on(f.tip.is_some());
-            if let Some((x, y)) = f.tip {
-                ui.set_pen_x(x);
-                ui.set_pen_y(y);
-            }
-            written = ms > signature::DONE_MS;
-        }
-        if !written || !splash::paper_leaves(shown.elapsed(), screen_ready(&ui), hurry.get()) {
-            return;
-        }
-        left = true;
-        tracing::info!(ms = shown.elapsed().as_millis() as u64, "vulu açılışı");
-        ui.set_opening_leaving(true);
-        let after = |d: Duration, f: fn(&MainWindow)| {
-            let weak = weak.clone();
-            slint::Timer::single_shot(d, move || {
-                if let Some(ui) = weak.upgrade() {
-                    f(&ui);
-                }
-            });
-        };
-        after(splash::PAPER_ENTER, |ui| ui.set_entered(true));
-        after(splash::PAPER_GONE, |ui| {
-            ui.set_opening(false);
-            ui.set_paper(slint::Image::default());
-        });
-    });
     Ok(())
 }
 

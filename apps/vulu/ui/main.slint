@@ -77,13 +77,15 @@ export component MainWindow inherits Window {
     in property <bool> opening;
     in property <bool> opening-hidden;
     in property <bool> opening-leaving;
-    /// vulu temasının açılışı: zemin ve kalemin o anki hâli (signature.rs)
-    in property <image> paper;
-    in property <string> pen-commands;
-    in property <[float]> pen-ink;
-    in property <float> pen-x;
-    in property <float> pen-y;
-    in property <bool> pen-on;
+    /// vulu temasının açılışı: sahnenin karesi ve logoya giden el yazısı (src/opening)
+    in property <color> opening-ground;
+    in property <image> opening-frame;
+    in property <float> opening-shown: 1;
+    in property <bool> opening-word;
+    in property <float> opening-fly;
+    in property <length> opening-word-x;
+    in property <length> opening-word-y;
+    in property <length> opening-word-width;
     callback skip-opening();
     /// efekt hazırlanırken eski ekran örtü olarak durur ve kararır
     in property <bool> veil;
@@ -829,8 +831,9 @@ export component MainWindow inherits Window {
     }
 
     if root.opening && !Theme.quantum: PaperOpening {
-        ground: root.paper; leaving: root.opening-leaving; home: root.screen == 2 && !root.ask-theme;
-        pen-commands: root.pen-commands; ink: root.pen-ink; tip-x: root.pen-x; tip-y: root.pen-y; pen-on: root.pen-on;
+        ground: root.opening-ground; frame: root.opening-frame; shown: root.opening-shown;
+        word: root.opening-word; fly: root.opening-fly;
+        word-x: root.opening-word-x; word-y: root.opening-word-y; word-width: root.opening-word-width;
         skip => { root.skip-opening(); }
     }
     if root.opening && Theme.quantum: LightLine {

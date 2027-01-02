@@ -25,6 +25,19 @@ pub enum Scene {
     Pack { folder: String, cover: Option<PathBuf> },
 }
 
+/// Giriş ekranındaki manzaranın adı.
+pub const DOOR: &str = "vulu-giris-1";
+
+impl Scene {
+    /// Çizilen manzaranın türetildiği ad.
+    pub fn key(&self) -> &str {
+        match self {
+            Scene::Door => DOOR,
+            Scene::Pack { folder, .. } => folder,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Key {
     scene: Scene,
@@ -34,6 +47,8 @@ struct Key {
 
 thread_local! {
     static LAST: RefCell<Option<Key>> = const { RefCell::new(None) };
+    /// Ekrandaki resmin sahnesi.
+    static SHOWN: std::cell::Cell<Option<Scene>> = const { std::cell::Cell::new(None) };
 }
 /// En son istek; geç kalan iş sonucunu bırakır.
 static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -83,6 +98,8 @@ pub fn sync(ui: &MainWindow, scene: Scene, art_dir: PathBuf, instances: PathBuf)
             // önceki belirme sürüyorsa ekranda o an görünen karışımdan başlanır: hızlı geçişte sıçrama olmaz
             let old = showing(&ui.get_backdrop_old(), ui.get_backdrop(), ui.get_bg_fade());
             ui.set_backdrop(slint::Image::from_rgb8(buf));
+            SHOWN.set(Some(key.scene));
+            crate::fx::trigger::screen_changed(&ui);
             // efekt oynuyorken resim altta hemen değişir
             if !same_scene && !crate::fx::trigger::busy() {
                 ui.set_backdrop_old(old);
@@ -145,19 +162,17 @@ fn newest_shot(dir: &Path) -> Option<PathBuf> {
         .map(|(_, p)| p)
 }
 
+/// Paketin kendi resmi: kapağı, yoksa oyundan son ekran görüntüsü.
+pub fn own_picture(scene: &Scene, instances: &Path) -> Option<RgbImage> {
+    let Scene::Pack { folder, cover } = scene else { return None };
+    cover.as_deref().and_then(open).or_else(|| open(&newest_shot(&instances.join(folder))?))
+}
+
 fn source(scene: &Scene, art: &Path, instances: &Path, quantum: bool) -> Option<RgbImage> {
-    let key = match scene {
-        Scene::Door => "vulu-giris-1",
-        Scene::Pack { folder, cover } => {
-            if let Some(img) = cover.as_deref().and_then(open) {
-                return Some(img);
-            }
-            if let Some(img) = newest_shot(&instances.join(folder)).as_deref().and_then(open) {
-                return Some(img);
-            }
-            folder.as_str()
-        }
-    };
+    if let Some(img) = own_picture(scene, instances) {
+        return Some(img);
+    }
+    let key = scene.key();
     // ışık çabuk çizilir: diskte yer tutmaz
     if quantum {
         return Some(crate::light::paint(key, 1600, 900));
@@ -186,19 +201,23 @@ fn cover(src: &RgbImage, (w, h): (u32, u32)) -> RgbImage {
     imageops::crop_imm(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch).to_image()
 }
 
-/// vulu açılışının zemini: lamba vuran kâğıt, silik suluboya ve kabartma imza.
-pub fn paper() -> slint::Image {
-    const PAPER: &[u8] = include_bytes!("../assets/vulu-kagit.jpg");
-    match image::load_from_memory(PAPER) {
-        Ok(i) => {
-            let i = i.to_rgb8();
-            slint::Image::from_rgb8(SharedPixelBuffer::clone_from_slice(i.as_raw(), i.width(), i.height()))
-        }
-        Err(e) => {
-            tracing::warn!("açılış zemini okunamadı: {e}");
-            slint::Image::default()
-        }
-    }
+/// Kaynağın `size`ı dolduran, ortadan kırpılmış hâli.
+pub fn fit(src: &RgbImage, size: (u32, u32)) -> RgbImage {
+    imageops::resize(&cover(src, size), size.0, size.1, FilterType::Triangle)
+}
+
+/// vulu temasında sahnenin arka planı, ekrandaki karartmalarıyla (`sync` ile aynı resim).
+pub fn picture(scene: &Scene, (art, instances): &(PathBuf, PathBuf), size: (u32, u32), scale: f32) -> Option<RgbImage> {
+    Some(compose(&source(scene, art, instances, false)?, size, scale, *scene == Scene::Door, false))
+}
+
+/// Ekrandaki arka plan istenen sahnenin: hazırlanmakta olan başka bir resim yok.
+pub fn settled(pack: bool) -> bool {
+    let shown = SHOWN.take();
+    let last = LAST.with(|l| l.borrow().as_ref().map(|k| k.scene.clone()));
+    let ok = shown.is_some() && shown == last && (!pack || matches!(shown, Some(Scene::Pack { .. })));
+    SHOWN.set(shown);
+    ok
 }
 
 /// Kuantum açılışındaki ışık: seçili paketin arka planındaki demet, pencerenin oranında, karartmasız.

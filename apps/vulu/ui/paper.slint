@@ -1,40 +1,26 @@
 import { Theme } from "theme.slint";
-import { Signature } from "signature.slint";
+import { Wordmark } from "wordmark.slint";
 
-/// vulu temasının açılışı: lamba vuran kâğıda el yazısı "vulu" yazılır; zemin solarken yazı sol üstteki yerine süzülüp
-/// logo olur (aynı anda arayüz kenarlardan yerine kayar, home.slint). Giriş ekranı gelecekse yazı zeminle birlikte söner.
+/// vulu temasının açılışı: sahnenin kareleri Rust'ta çizilir (src/opening). Sahne çekilirken el yazısı ayrıca çizilir ve
+/// sol üstteki logonun yerine oturur; aynı anda arayüz kenarlardan yerine kayar (home.slint).
 export component PaperOpening inherits Rectangle {
-    in property <image> ground;
-    in property <bool> leaving;
-    /// ana ekran geliyor: yazının gideceği logo var
-    in property <bool> home;
-    in property <string> pen-commands;
-    in property <[float]> ink;
-    in property <float> tip-x;
-    in property <float> tip-y;
-    in property <bool> pen-on;
-    /// 0: ortada, 1: logonun yerinde
-    property <float> fly: root.leaving && root.home ? 1 : 0;
-    animate fly { duration: 800ms; delay: 90ms; easing: ease-in-out; }
-    property <length> big: min(root.width * 0.37, 620px);
+    /// ilk kare gelene kadar düz zemin
+    in property <color> ground;
+    in property <image> frame;
+    in property <float> shown;
+    in property <bool> word;
+    /// 0: sahnedeki yerinde, 1: logonun yerinde
+    in property <float> fly;
+    in property <length> word-x;
+    in property <length> word-y;
+    in property <length> word-width;
     callback skip();
     // arkasındaki ekrana tıklanmasın; tıklama açılışı çabuklaştırır
     TouchArea { clicked => { root.skip(); } }
-    Rectangle {
-        background: #1d140d;
-        opacity: root.leaving ? 0 : 1;
-        animate opacity { duration: 700ms; easing: ease-in-out; }
-        Image { width: parent.width; height: parent.height; source: root.ground; image-fit: ImageFit.cover; accessible-role: none; }
-    }
-    Signature {
-        // yer ve boy, sol üstteki Wordmark ile aynı yerde biter (home.slint)
-        width: root.big + (64px - root.big) * root.fly;
-        x: (root.width - root.big) / 2 * (1 - root.fly) + 16px * root.fly;
-        y: (root.height * 0.49 - root.big * 0.254) * (1 - root.fly) + 11px * root.fly - root.height * 0.035 * sin(root.fly * 180deg);
-        opacity: root.leaving && !root.home ? 0 : 1;
-        animate opacity { duration: 420ms; }
-        pen-commands: root.pen-commands; ink: root.ink;
-        tip-x: root.tip-x; tip-y: root.tip-y; pen-on: root.pen-on;
-        pen: #ffcf8f; ink-color: #ffedd1.mix(Theme.ink-bright, 1 - root.fly);
+    if root.frame.width == 0: Rectangle { background: root.ground; }
+    Image { width: root.width; height: root.height; source: root.frame; opacity: root.shown; accessible-role: none; }
+    Wordmark {
+        visible: root.word; x: root.word-x; y: root.word-y; width: root.word-width;
+        ink: #fff5e2.mix(Theme.ink-bright, 1 - root.fly);
     }
 }

@@ -62,7 +62,7 @@ fn noise(seed: u64, x: f32) -> f32 {
     a + (b - a) * smooth(0.0, 1.0, x - i)
 }
 
-const LAYERS: usize = 5;
+pub(crate) const LAYERS: usize = 5;
 
 /// Tepelerin sütun yükseklikleri (alttan, 0..1) ve üstündeki ağaçlar; bloklar uzaktan yakına büyür.
 struct Hill {
@@ -108,47 +108,77 @@ impl Hill {
     }
 }
 
-/// `key` için `w`×`h` manzara.
-pub fn paint(key: &str, w: u32, h: u32) -> RgbImage {
-    let seed = hash(key);
-    let m = &MOODS[(seed % MOODS.len() as u64) as usize];
-    let aspect = w as f32 / h as f32;
-    // güneş yazının (sol alt) karşısında: sağda
-    let sun = (aspect * (0.56 + 0.26 * rnd(seed, 1)), 0.64 + 0.09 * rnd(seed, 2));
-    let sun_r = 0.052 + 0.022 * rnd(seed, 3);
-    let water = 0.115;
-    let hills: Vec<Hill> = (0..LAYERS)
-        .map(|i| {
-            let n = i as f32 / (LAYERS - 1) as f32;
-            Hill {
-                block: 0.0075 + 0.0085 * n,
-                base: 0.40 - 0.31 * n,
-                amp: 0.30 - 0.13 * n,
-                freq: 1.5 + 0.9 * n,
-                seed: seed.wrapping_add(1000 * (i as u64 + 1)),
-            }
-        })
-        .collect();
+/// Bir paketin manzarası: `x` 0..en-boy oranı, `up` alttan yükseklik (0..1).
+pub(crate) struct Land {
+    seed: u64,
+    mood: &'static Mood,
+    pub sun: (f32, f32),
+    pub sun_r: f32,
+    hills: Vec<Hill>,
+}
 
-    // gökyüzü + tepeler; `up`: alttan yükseklik (0..1), `x`: 0..aspect
-    let scene = |x: f32, up: f32| -> C {
-        for (i, hill) in hills.iter().enumerate().rev() {
-            let Some(depth) = hill.hit(x, up) else { continue };
-            let n = i as f32 / (LAYERS - 1) as f32;
-            let mut col = mix(m.far, m.near, n.powf(0.8));
-            // üst blok ışık alır; güneşe yakın sütunlar daha çok
-            let near_sun = (-((x - sun.0) / 0.55).powi(2)).exp();
-            if depth < 1.0 {
-                col = mix(col, m.light, (0.10 + 0.26 * near_sun) * (1.0 - 0.45 * n));
-            }
-            // blok dokusu
-            let cell = rnd(hill.seed ^ 13, (x / hill.block).floor() as i64 * 4099 + (up / hill.block).floor() as i64);
-            let k = 1.0 + (cell - 0.5) * 0.10;
-            col = [col[0] * k, col[1] * k, col[2] * k];
-            // katlar arasında sis: tepenin eteği açılır
-            let fog = smooth(hill.base + hill.amp * 0.75, hill.base - 0.06, up) * (0.62 - 0.50 * n);
-            return mix(col, mix(m.low, m.mid, 0.35), fog);
+impl Land {
+    pub fn new(key: &str, aspect: f32) -> Land {
+        let seed = hash(key);
+        // güneş yazının (sol alt) karşısında: sağda
+        let hills = (0..LAYERS)
+            .map(|i| {
+                let n = i as f32 / (LAYERS - 1) as f32;
+                Hill {
+                    block: 0.0075 + 0.0085 * n,
+                    base: 0.40 - 0.31 * n,
+                    amp: 0.30 - 0.13 * n,
+                    freq: 1.5 + 0.9 * n,
+                    seed: seed.wrapping_add(1000 * (i as u64 + 1)),
+                }
+            })
+            .collect();
+        Land {
+            seed,
+            mood: &MOODS[(seed % MOODS.len() as u64) as usize],
+            sun: (aspect * (0.56 + 0.26 * rnd(seed, 1)), 0.64 + 0.09 * rnd(seed, 2)),
+            sun_r: 0.052 + 0.022 * rnd(seed, 3),
+            hills,
         }
+    }
+
+    pub fn light(&self) -> C {
+        self.mood.light
+    }
+
+    /// `i`. tepenin blok boyu (0 en uzak).
+    pub fn block(&self, i: usize) -> f32 {
+        self.hills[i].block
+    }
+
+    /// `i`. tepenin bu sütundaki yüksekliği, ağaçsız.
+    pub fn ground(&self, i: usize, x: f32) -> f32 {
+        self.hills[i].ground((x / self.hills[i].block).floor() as i64)
+    }
+
+    /// `i`. tepenin bu noktadaki rengi; tepe ya da ağaç yoksa `None`.
+    pub fn hill(&self, i: usize, x: f32, up: f32) -> Option<C> {
+        let (m, hill) = (self.mood, &self.hills[i]);
+        let depth = hill.hit(x, up)?;
+        let n = i as f32 / (LAYERS - 1) as f32;
+        let mut col = mix(m.far, m.near, n.powf(0.8));
+        // üst blok ışık alır; güneşe yakın sütunlar daha çok
+        let near_sun = (-((x - self.sun.0) / 0.55).powi(2)).exp();
+        if depth < 1.0 {
+            col = mix(col, m.light, (0.10 + 0.26 * near_sun) * (1.0 - 0.45 * n));
+        }
+        // blok dokusu
+        let cell = rnd(hill.seed ^ 13, (x / hill.block).floor() as i64 * 4099 + (up / hill.block).floor() as i64);
+        let k = 1.0 + (cell - 0.5) * 0.10;
+        col = [col[0] * k, col[1] * k, col[2] * k];
+        // katlar arasında sis: tepenin eteği açılır
+        let fog = smooth(hill.base + hill.amp * 0.75, hill.base - 0.06, up) * (0.62 - 0.50 * n);
+        Some(mix(col, mix(m.low, m.mid, 0.35), fog))
+    }
+
+    /// Gökyüzü; `sun`: güneş ve halesi de.
+    pub fn sky(&self, x: f32, up: f32, sun: bool) -> C {
+        let (m, seed) = (self.mood, self.seed);
         let mut col = if up > 0.68 { mix(m.mid, m.top, smooth(0.68, 1.0, up)) } else { mix(m.low, m.mid, smooth(0.34, 0.70, up)) };
         // yıldızlar
         if m.stars > 0.0 {
@@ -163,15 +193,30 @@ pub fn paint(key: &str, w: u32, h: u32) -> RgbImage {
         let cloud = noise(seed ^ 31, cx * 3.0 + cy * 9.0) * 0.6 + noise(seed ^ 32, cx * 8.0 - cy * 21.0) * 0.4;
         let band = smooth(0.52, 0.66, cy) * smooth(0.94, 0.78, cy);
         col = mix(col, mix(m.low, m.light, 0.45), smooth(0.60, 0.74, cloud) * band * 0.34);
+        if !sun {
+            return col;
+        }
         // kare güneş/ay ve halesi
-        let (dx, dy) = ((x - sun.0).abs(), (up - sun.1).abs());
+        let (dx, dy) = ((x - self.sun.0).abs(), (up - self.sun.1).abs());
         let d = (dx * dx + dy * dy).sqrt();
         col = mix(col, m.light, 0.55 * (-(d / 0.20)).exp());
-        if dx < sun_r && dy < sun_r {
+        if dx < self.sun_r && dy < self.sun_r {
             col = mix(m.light, [1.0; 3], 0.35);
         }
         col
-    };
+    }
+
+    fn scene(&self, x: f32, up: f32) -> C {
+        (0..LAYERS).rev().find_map(|i| self.hill(i, x, up)).unwrap_or_else(|| self.sky(x, up, true))
+    }
+}
+
+/// `key` için `w`×`h` manzara.
+pub fn paint(key: &str, w: u32, h: u32) -> RgbImage {
+    let land = Land::new(key, w as f32 / h as f32);
+    let (seed, m, sun) = (land.seed, land.mood, land.sun);
+    let water = 0.115;
+    let scene = |x: f32, up: f32| land.scene(x, up);
 
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 4);
     let mut buf = vec![0u8; (w * h * 3) as usize];
