@@ -9,6 +9,7 @@ pub mod forge;
 pub mod forge_legacy;
 pub mod install;
 pub mod java;
+pub mod javafix;
 pub mod jvm;
 pub mod launch;
 pub mod library;

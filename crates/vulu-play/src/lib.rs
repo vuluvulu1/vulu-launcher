@@ -245,6 +245,12 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
     (p.events)(Event::Log(note));
 
     ready.prepared.place_resources(&dir).map_err(|e| PlayError::Other(e.into()))?;
+    match vulu_launch::javafix::ensure(p.net, &p.paths.core(), &dir, &meta.mc_version, &ready.prepared.libs).await {
+        Ok(true) => (p.events)(Event::Log("Bu Forge sürümü Java 8'de çökmesin diye LegacyJavaFixer eklendi.".into())),
+        Ok(false) => {}
+        // ağ yoksa oyun yine denenir
+        Err(e) => (p.events)(Event::Log(format!("LegacyJavaFixer eklenemedi, oyun açılmayabilir: {e}"))),
+    }
     let max_ram_mb = ram_for(&meta, settings) * 1024;
     let typed = vulu_launch::jvm::split(settings.jvm_args.as_deref().unwrap_or(""));
     let (user_jvm, dropped) = vulu_launch::jvm::fit(typed, vulu_launch::jvm::major_of(&ready.java), max_ram_mb);
