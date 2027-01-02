@@ -199,6 +199,13 @@ pub fn java_override(s: &Settings) -> Option<PathBuf> {
         .flatten()
 }
 
+/// Yükleyici yükseltilirken denenecek sürümler: `min`'e yeten ilk önerilen, sonra `min`'in kendisi.
+fn newer_choices(listed: Vec<String>, min: String) -> Vec<String> {
+    use vulu_core::modscan::numbers;
+    let best = listed.into_iter().find(|v| numbers(v) >= numbers(&min));
+    best.into_iter().filter(|b| *b != min).chain([min.clone()]).collect()
+}
+
 /// Instance'ı açar (C# `LaunchAsync`). Dönen `Running` beklenerek oyunun çıktısı ve çıkışı alınır.
 pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
     let store = InstanceStore::new(&p.paths.instances());
@@ -243,17 +250,37 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
         }
         None => None,
     };
+    // Prism parçaları paketin yazdığı sürüme bağlıdır: onlarda yükseltme kaydedilmez
+    let keep = parts.is_none();
     let mut raised = None;
-    if let Some((v, file)) = newer {
-        let wanted = format!("{}:{v}", meta.loader);
-        (p.events)(Event::Log(format!("{file} daha yeni bir yükleyici istiyor: {wanted} ile açılıyor.")));
-        match prepare(p.net, &core, &meta.mc_version, Some(&wanted), java_override(settings), open_parts()?, p.existing, &p.events).await {
-            Ok(r) => raised = Some(r),
-            Err(e) => (p.events)(Event::Log(format!("{wanted} kurulamadı, kurulu sürümle açılıyor: {e:#}"))),
+    if let Some((min, file)) = newer {
+        // modun yazdığı en düşük sürüm çoğu zaman yetmez (Create "47.1.3" der, 47.2 ister): önce önerilen sürüm
+        let listed = match vulu_launch::loader::Loader::parse(&meta.loader) {
+            Some(l) => vulu_launch::catalog::loader_versions(p.net, l, &meta.mc_version).await.unwrap_or_default(),
+            None => vec![],
+        };
+        for v in newer_choices(listed, min) {
+            let wanted = format!("{}:{v}", meta.loader);
+            (p.events)(Event::Log(format!("{file} daha yeni bir yükleyici istiyor: {wanted} ile açılıyor.")));
+            match prepare(p.net, &core, &meta.mc_version, Some(&wanted), java_override(settings), open_parts()?, p.existing, &p.events).await {
+                Ok(r) => {
+                    raised = Some((r, v));
+                    break;
+                }
+                Err(e) => (p.events)(Event::Log(format!("{wanted} kurulamadı: {e:#}"))),
+            }
         }
     }
     let ready = match raised {
-        Some(r) => r,
+        Some((r, v)) => {
+            // sonraki açılışta aynı iş yapılmasın, çevrimdışı da açılsın
+            if keep {
+                let mut saved = store.get(folder).map_err(|e| PlayError::Other(e.into()))?;
+                saved.loader_version = Some(v);
+                store.save(&saved).map_err(|e| PlayError::Other(e.into()))?;
+            }
+            r
+        }
         None => prepare(p.net, &core, &meta.mc_version, loader.as_deref(), java_override(settings), parts, p.existing, &p.events).await?,
     };
 
@@ -323,6 +350,14 @@ mod tests {
         assert_eq!(ram_for(&meta, &s), 12);
         meta.ram_gb = 10; // seçenekte yok → en yakın küçük
         assert_eq!(ram_for(&meta, &s), 8);
+    }
+
+    #[test]
+    fn newer_loader_prefers_the_recommended_version_that_is_enough() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(newer_choices(l(&["47.4.10", "47.4.32", "47.1.3"]), "47.1.3".into()), ["47.4.10", "47.1.3"]);
+        assert_eq!(newer_choices(l(&["47.1.0", "47.4.32"]), "47.2.0".into()), ["47.4.32", "47.2.0"]);
+        assert_eq!(newer_choices(vec![], "0.19.4".into()), ["0.19.4"]);
     }
 
     fn gs() -> vulu_auth::GameSession {

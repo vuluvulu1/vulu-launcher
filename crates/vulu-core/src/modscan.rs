@@ -216,7 +216,7 @@ pub fn newer_loader(instance_dir: &Path, loader: &str, current: &str) -> Option<
 }
 
 /// "0.16.14+build.1" → [0, 16, 14]
-fn numbers(v: &str) -> Vec<u64> {
+pub fn numbers(v: &str) -> Vec<u64> {
     v.split(['-', '+']).next().unwrap_or("").split('.').map_while(|p| p.parse().ok()).collect()
 }
 
