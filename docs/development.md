@@ -4,6 +4,11 @@ vulu Launcher is written in Rust with a [Slint](https://slint.dev) interface. Th
 release notes are in `releases/`, measurements in `measurements/`. Code signing notes are in [code-signing.md](code-signing.md);
 the SignPath application was rejected, so `vulu.exe` is released without an Authenticode signature.
 
+**Türkçe:** `crates/` altında launcher'ın parçaları, `apps/` altında launcher, komut satırı aracı ve vulu Admin var.
+`cargo run -p vulu` launcher'ı açar, `cargo test --workspace` testleri çalıştırır. Yayın için sürüm notu yazılır, dosyalar
+GitHub Actions'ta derlenir ve `tools/publish-release.sh --publish` ile yayınlanır; `VULU_ALLOW_PUBLISH=1` verilmeden yayın
+yapılmaz.
+
 ## Layout
 
 | Path | Purpose |
@@ -59,8 +64,3 @@ tools/publish-release.sh --version X --notes-file notes.md --local --linux-only
 tools/local-test.sh         # serves it on http://127.0.0.1:5319
 VULU_UPDATE_FEED=http://127.0.0.1:5319/latest/vulu-linux.json sh tools/install.sh
 ```
-
-> **Türkçe:** `crates/` altında launcher'ın parçaları, `apps/` altında launcher, komut satırı aracı ve vulu Admin var.
-> `cargo run -p vulu` launcher'ı açar, `cargo test --workspace` testleri çalıştırır. Yayın için sürüm notu yazılır, dosyalar
-> GitHub Actions'ta derlenir ve `tools/publish-release.sh --publish` ile yayınlanır; `VULU_ALLOW_PUBLISH=1` verilmeden yayın
-> yapılmaz.
