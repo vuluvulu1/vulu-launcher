@@ -6,6 +6,7 @@ mod backdrop;
 mod community;
 mod dms;
 mod radio;
+mod reports;
 mod runs;
 mod scenery;
 mod controller;
@@ -304,6 +305,8 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             opening = next_opening(&mut st, &paths.ui_state());
         }
         h.ask_theme = !h.settings.theme_chosen;
+        h.ask_reports = h.settings.reports.is_none();
+        reports::init(&paths.data, h.settings.reports == Some(true));
         apply_language(&h.settings.language);
         discord::start(h.settings.discord);
         if let Some(v) = &updated_from {
@@ -360,6 +363,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             }
             HOME.with(|h| {
                 let offered = matches!(&u, Update::UpdateAvailable { .. });
+                reports::on_update(&u, &h.borrow());
                 h.borrow_mut().apply(u);
                 quit_if_restart_due();
                 // Deneme (yalnız VULU_DEV_AUTO_UPDATE ile derlenen yapı): sunulan güncellemeyi, katman görülebilsin diye
@@ -1263,6 +1267,13 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     {
         let act = act.clone();
         ui.on_set_beta(move |v| act(&|h| h.on_settings(|f| f.beta = v)));
+    }
+    {
+        let act = act.clone();
+        ui.on_set_reports(move |v| {
+            reports::set_enabled(v);
+            act(&|h| h.on_reports(v));
+        });
     }
     {
         let act = act.clone();

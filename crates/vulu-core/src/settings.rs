@@ -55,6 +55,9 @@ pub struct Settings {
     /// Görünüm: "kuantum" ya da "vulu"; seçilmediyse yok. Eski launcher'ın `theme` alanı başka adlar taşır, ona dokunulmaz.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_theme: Option<String>,
+    /// Hata raporları vulu sunucusuna gönderilsin mi; sorulmadıysa yok (o zaman gönderilmez).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_reports: Option<bool>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }

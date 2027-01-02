@@ -6809,6 +6809,7 @@ dependencies = [
  "png",
  "pollster",
  "rand_core",
+ "regex",
  "rfd",
  "serde",
  "serde_json",

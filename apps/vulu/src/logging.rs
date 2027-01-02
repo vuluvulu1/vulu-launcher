@@ -63,7 +63,8 @@ impl Write for Shared {
 /// `tracing` çıktısını günlük dosyasına yönlendirir.
 pub fn init(dir: &Path) {
     let w = Shared(Arc::new(Mutex::new(Rotating::new(dir, MAX_BYTES))));
-    let _ = tracing_subscriber::fmt().with_ansi(false).with_writer(move || w.clone()).try_init();
+    let log = tracing_subscriber::fmt().with_ansi(false).with_writer(move || w.clone()).finish();
+    let _ = tracing::subscriber::set_global_default(tracing_subscriber::layer::SubscriberExt::with(log, crate::reports::LogLayer));
 }
 
 #[cfg(test)]

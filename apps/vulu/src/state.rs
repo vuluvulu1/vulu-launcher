@@ -674,6 +674,8 @@ pub struct SettingsForm {
     pub quantum: bool,
     /// Kullanıcı temasını seçti mi; seçmediyse ilk açılışta sorulur.
     pub theme_chosen: bool,
+    /// Hata raporu izni (settings.json `errorReports`); sorulmadıysa yok.
+    pub reports: Option<bool>,
 }
 
 impl Default for SettingsForm {
@@ -701,6 +703,7 @@ impl SettingsForm {
             pack_fx: s.pack_fx_enabled(),
             quantum: s.quantum_theme(),
             theme_chosen: s.ui_theme.is_some(),
+            reports: s.error_reports,
         }
     }
 
@@ -720,6 +723,7 @@ impl SettingsForm {
         s.discord_presence = Some(self.discord);
         s.dm_notifications = Some(self.notify);
         s.pack_fx = Some(self.pack_fx);
+        s.error_reports = self.reports;
         if self.theme_chosen {
             s.ui_theme = Some(if self.quantum { "kuantum" } else { "vulu" }.into());
         }
@@ -943,6 +947,8 @@ pub struct PackLayout {
 pub struct Home {
     /// İlk açılış: tema seçilmedi, sorulur.
     pub ask_theme: bool,
+    /// Hata raporu izni hiç sorulmadı: (varsa tema sorusundan sonra) sorulur.
+    pub ask_reports: bool,
     pub screen: Screen,
     pub account: Option<String>,
     pub online: bool,
@@ -1062,6 +1068,7 @@ impl Default for Home {
     fn default() -> Self {
         Self {
             ask_theme: false,
+            ask_reports: false,
             screen: Screen::Connecting,
             account: None,
             online: true,
@@ -1263,7 +1270,7 @@ impl Home {
 
     /// Yeni sürüm, ana ekran boştayken bir kez kendiliğinden gösterilir (oyunun ya da açık bir katmanın üstüne çıkmaz).
     fn show_update(&mut self) {
-        let free = self.screen == Screen::Home && self.modal == Modal::None && !self.game_active() && !self.ask_theme;
+        let free = self.screen == Screen::Home && self.modal == Modal::None && !self.game_active() && !self.ask_theme && !self.ask_reports;
         if let Some(u) = self.update.as_mut().filter(|u| free && !u.shown && !u.applying) {
             u.shown = true;
             self.modal = Modal::LauncherUpdate;
@@ -1800,6 +1807,12 @@ impl Home {
             f.quantum = quantum;
             f.theme_chosen = true;
         })
+    }
+
+    /// Hata raporu izni verildi ya da verilmedi (açılıştaki soru ya da ayarlar).
+    pub fn on_reports(&mut self, on: bool) -> Option<Cmd> {
+        self.ask_reports = false;
+        self.on_settings(|f| f.reports = Some(on))
     }
 
     // --- CurseForge ---
@@ -3622,6 +3635,18 @@ mod tests {
             let back = SettingsForm::from_settings(&s);
             assert_eq!((back.quantum, back.theme_chosen), (quantum, true));
         }
+    }
+
+    #[test]
+    fn report_permission_is_unset_until_answered() {
+        let mut h = Home { ask_reports: true, ..Home::default() };
+        let mut s = Settings::default();
+        h.settings.apply_to(&mut s);
+        assert_eq!(s.error_reports, None, "sorulmadan başka ayar kaydedilince izin verilmiş sayılmaz");
+        let Some(Cmd::SaveSettings(f)) = h.on_reports(false) else { panic!() };
+        f.apply_to(&mut s);
+        assert_eq!((s.error_reports, h.ask_reports), (Some(false), false));
+        assert_eq!(SettingsForm::from_settings(&s).reports, Some(false));
     }
 
     #[test]

@@ -1,0 +1,33 @@
+import { Theme } from "theme.slint";
+import { PrimaryButton, GhostButton } from "widgets.slint";
+
+/// Açılışta bir kez: hata raporları gönderilsin mi? Seçilene kadar hiçbir şey gönderilmez.
+export component ReportAsk inherits Rectangle {
+    callback choose(bool);
+    callback drag();
+    background: Theme.paper;
+    // arkadaki ekrana tıklanmasın; boş yerinden pencere sürüklenir
+    TouchArea {
+        pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.drag(); } }
+    }
+    VerticalLayout {
+        alignment: center; spacing: 6px;
+        Text { text: @tr("Hatalar vulu'ya bildirilsin mi?"); color: Theme.ink-bright; font-size: 26px; font-weight: 600; horizontal-alignment: center; }
+        Text { text: @tr("Sonra ayarlardan değiştirebilirsin."); color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
+        Rectangle { height: 14px; }
+        HorizontalLayout {
+            alignment: center;
+            Text {
+                width: 430px;
+                text: @tr("Bir hata çıkınca hata mesajı, launcher sürümü ve oyun sürümü kendiliğinden gönderilir; böylece düzeltebiliriz. Adın, dosya yolların ve oturum bilgilerin önce silinir.");
+                color: Theme.ink-soft; font-size: 14px; wrap: word-wrap; horizontal-alignment: center;
+            }
+        }
+        Rectangle { height: 18px; }
+        HorizontalLayout {
+            alignment: center; spacing: 10px;
+            GhostButton { text: @tr("Bildirme"); width: 130px; height: 36px; clicked => { root.choose(false); } }
+            PrimaryButton { text: @tr("Bildir"); width: 130px; clicked => { root.choose(true); } }
+        }
+    }
+}

@@ -690,6 +690,8 @@ pub fn render(ui: &MainWindow, h: &Home) {
         ui.set_ask_quantum(slint::Image::default());
     }
     ui.set_ask_theme(h.ask_theme);
+    ui.set_ask_reports(h.ask_reports);
+    ui.set_s_reports(f.reports == Some(true));
     ui.set_s_beta(f.beta);
     ui.set_s_presence(f.presence.clone().into());
     ui.set_s_discord(f.discord);

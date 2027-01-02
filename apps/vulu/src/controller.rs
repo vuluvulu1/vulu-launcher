@@ -521,6 +521,7 @@ pub fn spawn(rt: &tokio::runtime::Runtime, paths: Paths, sink: Sink, updater: Op
         });
     }
     rt.spawn(w.clone().presence_loop());
+    rt.spawn(crate::reports::send_loop(w.net.clone()));
     let w2 = w.clone();
     rt.spawn(async move {
         // Çökmüş kurulumların yarım instance'ları: yalnız burada, hiçbir komut işlenmeden ve liste ilk gönderilmeden
@@ -3373,6 +3374,7 @@ mod tests {
             pack_fx: false,
             quantum: false,
             theme_chosen: false,
+            reports: None,
         };
         w.clone().handle(Cmd::SaveSettings(form.clone())).await;
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(w.paths.settings()).unwrap()).unwrap();
