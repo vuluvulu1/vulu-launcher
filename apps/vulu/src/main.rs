@@ -506,6 +506,24 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         let a = act.clone();
         ui.on_reorder(move |from, to| a(&|h| h.on_reorder(from.max(0) as usize, to)));
         ui::wire_packs(&ui);
+        let a = act.clone();
+        ui.on_pack_filter_edited(move |q| {
+            a(&|h| {
+                h.pack_filter = q.to_string();
+                None
+            })
+        });
+        let (a, w) = (act.clone(), ui.as_weak());
+        ui.on_pack_filter_done(move |pick| {
+            let found = std::cell::Cell::new(None);
+            a(&|h| {
+                found.set(h.on_pack_filter_done(pick));
+                None
+            });
+            if let (Some(i), Some(ui)) = (found.get(), w.upgrade()) {
+                ui.invoke_select(i as i32);
+            }
+        });
         let w = ui.as_weak();
         ui.on_step_pack(move |by| {
             let next = HOME.with(|h| h.borrow().pack_beside(by));

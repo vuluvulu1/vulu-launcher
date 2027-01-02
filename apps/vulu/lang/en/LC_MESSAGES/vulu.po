@@ -1052,3 +1052,9 @@ msgstr "Turn off"
 msgctxt "mod"
 msgid "Aç"
 msgstr "Turn on"
+
+msgid "Paket ara"
+msgstr "Search packs"
+
+msgid "Eşleşen paket yok"
+msgstr "No matching packs"

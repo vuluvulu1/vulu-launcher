@@ -483,6 +483,10 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_account(h.account.clone().unwrap_or_default().into());
     ui.set_online(h.online);
     set_packs(ui, h.instances.iter().map(instance_row).collect(), &h.pack_layout());
+    ui.set_pack_search(h.pack_search());
+    if ui.get_pack_filter() != h.pack_filter.as_str() {
+        ui.set_pack_filter(h.pack_filter.as_str().into());
+    }
     ui.set_selected(h.selected as i32);
     sync_backdrop(ui, h);
     sync_boxes(ui, h, ui.get_boxes_room());
@@ -1014,6 +1018,33 @@ mod tests {
         drag(&[2.0, 1.0, -3.0]);
         drag(&[0.0, 9.0]);
         assert_eq!(*got.borrow(), ["select 1", "select 1", "0 -> 102.6", "2 -> 0.0", "0 -> 108.0"]);
+    }
+
+    #[test]
+    fn ctrl_f_searches_packs_and_escape_leaves_the_search() {
+        use slint::platform::{Key, WindowEvent as E};
+        let ui = window();
+        ui.set_screen(2);
+        ui.set_entered(true);
+        show_packs(&ui, &["a", "b"]);
+        let got = Rc::new(RefCell::new(Vec::<String>::new()));
+        let (g1, g2, g3, w) = (got.clone(), got.clone(), got.clone(), ui.as_weak());
+        ui.on_boxes_search(move || g1.borrow_mut().push("kutu".into()));
+        ui.on_pack_filter_edited(move |q| g2.borrow_mut().push(format!("ara {q}")));
+        ui.on_pack_filter_done(move |ok| {
+            w.unwrap().set_pack_filter("".into());
+            g3.borrow_mut().push(format!("bitti {ok}"));
+        });
+        ui.window().dispatch_event(E::WindowActiveChanged(true));
+        ui.invoke_find();
+        ui.set_pack_search(true);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+        ui.invoke_find();
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+        for k in ["x".into(), Key::Escape.into(), "y".into()] {
+            ui.window().dispatch_event(E::KeyPressed { text: k });
+        }
+        assert_eq!(*got.borrow(), ["kutu", "ara x", "bitti false"], "Esc'ten sonra yazılan aramaya gitmez");
     }
 
     #[test]

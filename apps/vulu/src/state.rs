@@ -918,6 +918,8 @@ impl Console {
     }
 }
 
+/// Bundan çok paket varsa listenin üstünde arama görünür.
+pub const PACKS_TO_SEARCH: usize = 10;
 /// Sol sütunda bir paketin kapladığı yer (boşluğuyla).
 pub const PACK_STEP: f32 = 54.0;
 
@@ -938,6 +940,8 @@ pub struct Home {
     pub can_offline: bool,
     pub instances: Vec<InstanceView>,
     pub selected: usize,
+    /// Paket aramasındaki metin.
+    pub pack_filter: String,
     pub play: PlayButton,
     pub modal: Modal,
     pub console: Console,
@@ -1050,6 +1054,7 @@ impl Default for Home {
             can_offline: false,
             instances: vec![],
             selected: 0,
+            pack_filter: String::new(),
             play: PlayButton::Play,
             modal: Modal::None,
             console: Console::default(),
@@ -1149,11 +1154,25 @@ impl Home {
     /// Sol sütun: paketlerin yeri (görünmeyenin yok) ve listenin yüksekliği.
     pub fn pack_layout(&self) -> PackLayout {
         let mut l = PackLayout::default();
-        for _ in &self.instances {
-            l.rows.push(Some(l.height));
-            l.height += PACK_STEP;
+        let q = if self.pack_search() { fold(self.pack_filter.trim()) } else { String::new() };
+        for v in &self.instances {
+            let seen = fold(&v.name).contains(&q);
+            l.rows.push(seen.then_some(l.height));
+            l.height += if seen { PACK_STEP } else { 0.0 };
         }
         l
+    }
+
+    /// Paket araması yalnız liste uzunken görünür.
+    pub fn pack_search(&self) -> bool {
+        self.instances.len() > PACKS_TO_SEARCH
+    }
+
+    /// Arama bitti: metin silinir; Enter'la bittiyse uyan ilk paket döner.
+    pub fn on_pack_filter_done(&mut self, pick: bool) -> Option<usize> {
+        let first = self.pack_layout().rows.iter().position(Option::is_some).filter(|_| pick && !self.pack_filter.trim().is_empty());
+        self.pack_filter.clear();
+        first
     }
 
     /// Görünen listede seçilinin önündeki ya da ardındaki paket.
@@ -2936,6 +2955,25 @@ mod tests {
         // paket bu arada silindiyse hiçbir şey olmaz
         h.apply(Update::Instances(vec![inst("a")]));
         assert!(h.on_menu_delete().is_none() && h.on_menu_select().is_none());
+    }
+
+    #[test]
+    fn pack_search_appears_above_ten_packs_and_picks_the_first_match() {
+        let names: Vec<String> = (0..11).map(|i| format!("paket{i}")).chain(["İnşaat".to_string()]).collect();
+        let list: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut h = home(&list[..10]);
+        h.pack_filter = "yok".into();
+        assert!(!h.pack_search() && h.pack_layout().rows.iter().all(Option::is_some), "az pakette arama yok");
+        let mut h = home(&list);
+        assert!(h.pack_search());
+        h.pack_filter = " inş".into();
+        let l = h.pack_layout();
+        assert_eq!((l.height, l.rows[11], l.rows[0]), (PACK_STEP, Some(0.0), None));
+        assert_eq!(h.pack_beside(1), Some(11), "oklar görünmeyenleri atlar");
+        assert_eq!(h.on_pack_filter_done(true), Some(11));
+        assert!(h.pack_filter.is_empty() && h.on_pack_filter_done(true).is_none());
+        h.pack_filter = "yok".into();
+        assert!(h.on_pack_filter_done(true).is_none(), "uyan yoksa seçim değişmez");
     }
 
     #[test]

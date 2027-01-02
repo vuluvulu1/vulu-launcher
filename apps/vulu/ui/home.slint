@@ -1,6 +1,6 @@
 import { Wordmark } from "wordmark.slint";
 import { Theme } from "theme.slint";
-import { Scroll, Icon, IconButton, Hint, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot, Bar, TabStop } from "widgets.slint";
+import { Scroll, Icon, IconButton, Hint, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot, Bar, TabStop, Field, Keyboard } from "widgets.slint";
 import { HomeBoxes, BoxesView } from "boxes.slint";
 
 export struct InstanceRow {
@@ -222,6 +222,11 @@ export component HomeScreen inherits Rectangle {
     /// listenin bu yüksekliğindeki paket; yoksa -1
     pure callback pack-at(length) -> int;
     in property <length> packs-h;
+    /// paket araması: çok paket varken listenin üstünde
+    in property <bool> pack-search;
+    in-out property <string> pack-filter;
+    callback pack-filter-edited(string);
+    callback pack-filter-done(bool);
     /// ekran göründü: parçalar kenarlardan sırayla yerine kayar
     in property <bool> arrived: true;
     /// açılışta el yazısı logonun yerine süzülürken logo gizlidir
@@ -309,8 +314,18 @@ export component HomeScreen inherits Rectangle {
         Rectangle { x: parent.width - 1px; width: 1px; background: #ffffff14; }
         Wordmark { visible: root.logo; x: 16px; y: 11px; width: 64px; ink: Theme.quantum ? @linear-gradient(100deg, #ffffff 0%, #d6ecff 55%, #cfc4ff 100%) : Theme.ink-bright; }
         Heading { x: 18px; y: 50px; height: 14px; text: @tr("PAKETLER"); }
+        if root.pack-search: Field {
+            x: 10px; y: 70px; width: parent.width - 20px; placeholder: @tr("Paket ara"); finder: Keyboard.modal == 0; esc: true;
+            text <=> root.pack-filter;
+            edited(q) => { root.pack-filter-edited(q); }
+            accepted => { root.pack-filter-done(true); }
+            left => { root.pack-filter-done(false); }
+        }
+        if root.pack-search && root.packs-h == 0: Text {
+            x: 22px; y: 122px; text: @tr("Eşleşen paket yok"); color: Theme.dim; font-size: 12.5px;
+        }
         packs := Scroll {
-            x: 10px; y: 72px; width: parent.width - 20px; height: parent.height - self.y - 58px - root.install-h - root.job-h;
+            x: 10px; y: !root.pack-search ? 72px : root.packs-h == 0 ? 146px : 114px; width: parent.width - 20px; height: parent.height - self.y - 58px - root.install-h - root.job-h;
             content-height: list.preferred-height;
             // basılı sürükleme paketi taşır; liste tekerlek ve dokunmayla kayar
             mouse-drag-pan-enabled: false;
@@ -383,7 +398,7 @@ export component HomeScreen inherits Rectangle {
                 mouse-cursor: packs.dragging ? grabbing : pointer;
                 moved => {
                     packs.hand = self.mouse-y + packs.content-y;
-                    if (packs.from >= 0 && root.count > 1 && abs(self.mouse-y - self.pressed-y) > 6px) { packs.dragging = true; }
+                    if (packs.from >= 0 && root.count > 1 && !(root.pack-search && root.pack-filter != "") && abs(self.mouse-y - self.pressed-y) > 6px) { packs.dragging = true; }
                 }
                 pointer-event(e) => {
                     if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {

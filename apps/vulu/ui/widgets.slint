@@ -70,6 +70,9 @@ export component Field inherits Rectangle {
     in-out property <string> text;
     callback accepted();
     callback edited(string);
+    /// Esc'e basıldı; `esc` açıksa tuş burada kalır
+    in property <bool> esc;
+    callback left();
     /// Ctrl+F bu alana gelir
     in property <bool> finder;
     property <int> find: Keyboard.find;
@@ -97,6 +100,10 @@ export component Field inherits Rectangle {
                 accessible-label: root.label != "" ? root.label : root.placeholder;
                 accepted => { root.accepted(); }
                 edited => { root.edited(self.text); }
+                key-pressed(e) => {
+                    if (root.esc && e.text == Key.Escape) { root.left(); return accept; }
+                    return reject;
+                }
             }
             if root.text == "" && !input.has-focus: Text {
                 x: 12px; text: root.placeholder; color: Theme.muted; font-size: 14px; vertical-alignment: center;

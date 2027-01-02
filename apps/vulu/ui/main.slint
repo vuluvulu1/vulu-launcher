@@ -367,6 +367,10 @@ export component MainWindow inherits Window {
     callback reorder(int, length);
     pure callback pack-at(length) -> int;
     in property <length> packs-h;
+    in property <bool> pack-search;
+    in-out property <string> pack-filter;
+    callback pack-filter-edited(string);
+    callback pack-filter-done(bool);
     /// oklarla önceki (-1) ya da sonraki (1) pakete
     callback step-pack(int);
     callback pack-menu(int);
@@ -394,9 +398,9 @@ export component MainWindow inherits Window {
     open-modal(m) => { root.modal = m; keys.focus(); root.modal-changed(m); }
     close-modal => { root.modal = 0; keys.focus(); root.modal-changed(0); }
     changed screen => { if (root.screen == 2) { keys.focus(); } }
-    /// Ctrl+F: açık sayfanın araması; ana ekranda Modlar kutusununki
+    /// Ctrl+F: açık sayfanın araması; ana ekranda paket araması, o yoksa Modlar kutusununki
     public function find() {
-        if (root.screen == 2 && root.modal == 0) { if (!root.boxes.search) { root.boxes-search(); } }
+        if (root.screen == 2 && root.modal == 0 && !root.pack-search) { if (!root.boxes.search) { root.boxes-search(); } }
         else { Keyboard.find += 1; }
     }
     // Esc katmanı kapatır; ana ekranda yukarı/aşağı paket seçer, Enter oynatır
@@ -484,6 +488,9 @@ export component MainWindow inherits Window {
         hint-pack(i) => { root.hint-pack(i); }
         reorder(a, b) => { root.reorder(a, b); }
         pack-at(y) => { return root.pack-at(y); } packs-h: root.packs-h;
+        pack-search: root.pack-search; pack-filter <=> root.pack-filter;
+        pack-filter-edited(q) => { root.pack-filter-edited(q); }
+        pack-filter-done(ok) => { keys.focus(); root.pack-filter-done(ok); }
         pack-menu(i) => { root.pack-menu(i); }
         pack-menu-action(k) => { root.pack-menu-action(k); }
         open-modal(m) => { root.open-modal(m); }
