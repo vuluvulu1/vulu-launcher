@@ -15,6 +15,12 @@ Private community Minecraft launcher.
 vulu Launcher is the Minecraft: Java Edition launcher of the vulu community. It installs and runs the community's modpacks
 and connects to its servers. Playing requires a vulu account, and all accounts need admin approval.
 
+**Türkçe:** vulu Launcher, vulu topluluğunun Minecraft: Java Edition launcher'ıdır; Windows ve Linux'ta çalışır. Oynamak
+için vulu hesabı gerekir, her hesabı bir admin onaylar. Üyeler [siteden](https://vuluvulu.com.tr/launcher) giriş yapıp
+indirebilir, katılmak için [istek gönderilir](https://vuluvulu.com.tr/kayit). `vulu.exe` imzalı olmadığı için SmartScreen
+uyarabilir: *Ek bilgi → Yine de çalıştır*. Kaynak kodu AGPL-3.0 lisanslıdır; "vulu" adı ve VL logosu lisansa dahil değildir.
+Resmî bir Minecraft ürünü değildir.
+
 ## Download
 
 Members can sign in and download it for Windows and Linux (x86_64) at
@@ -49,9 +55,3 @@ Setup, project layout and release steps: [docs/development.md](docs/development.
 
 Minecraft is a trademark of Mojang Studios. vulu Launcher is not an official Minecraft product and is not affiliated with
 Mojang or Microsoft.
-
-> **Türkçe:** vulu Launcher, vulu topluluğunun Minecraft: Java Edition launcher'ıdır; Windows ve Linux'ta çalışır. Oynamak
-> için vulu hesabı gerekir, her hesabı bir admin onaylar. Üyeler [siteden](https://vuluvulu.com.tr/launcher) giriş yapıp
-> indirebilir, katılmak için [istek gönderilir](https://vuluvulu.com.tr/kayit). `vulu.exe` imzalı olmadığı için SmartScreen
-> uyarabilir: *Ek bilgi → Yine de çalıştır*. Kaynak kodu AGPL-3.0 lisanslıdır; "vulu" adı ve VL logosu lisansa dahil değildir.
-> Resmî bir Minecraft ürünü değildir.

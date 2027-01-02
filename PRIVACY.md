@@ -6,6 +6,18 @@ vulu Launcher contains no advertising, tracking or usage analytics. Error report
 you allow them. The launcher makes the connections below. As with any internet connection, the other side can see your IP
 address and the program's name and version.
 
+**Türkçe:** Reklam, izleme ve kullanım istatistiği yok. Hata raporu (0.34.0 ve sonrası) yalnız izin verirsen gönderilir;
+adların, dosya yolların, oturum anahtarların, e-posta ve IP adresleri önce silinir. Ayarlar → Launcher'dan kapatılır.
+
+Şifren bilgisayara yazılmaz. vulu sunucusu giriş bilgilerini, çevrimiçi durumunu, açıksa ne oynadığını, paket aramalarını,
+yüklediğin skini ve sohbet mesajlarını alır. Direkt mesajlar uçtan uca şifrelidir: sunucu kime ve ne zaman yazdığını görür,
+içeriğini göremez.
+
+Oyun, mod yükleyici ve mod dosyaları kendi kaynaklarından iner; bu siteler IP adresini görebilir. Ely.by, radyo, Discord ve
+mclo.gs bağlantıları yalnız o özellikler kullanılınca kurulur. Paketler, dünyalar, ayarlar ve günlükler bilgisayarında kalır.
+
+Soru ve silme isteği: [GitHub Issues](https://github.com/vuluvulu1/vulu-launcher/issues). Herkese açıktır, kişisel bilgi yazma.
+
 ## vulu server (vuluvulu.com.tr)
 
 | When | What is sent | How to turn it off |
@@ -47,15 +59,3 @@ uninstalling.
 ## Questions and deletion requests
 
 https://github.com/vuluvulu1/vulu-launcher/issues (public; do not post personal information).
-
-> **Türkçe:** Reklam, izleme ve kullanım istatistiği yok. Hata raporu (0.34.0 ve sonrası) yalnız izin verirsen gönderilir;
-> adların, dosya yolların, oturum anahtarların, e-posta ve IP adresleri önce silinir. Ayarlar → Launcher'dan kapatılır.
->
-> Şifren bilgisayara yazılmaz. vulu sunucusu giriş bilgilerini, çevrimiçi durumunu, açıksa ne oynadığını, paket aramalarını,
-> yüklediğin skini ve sohbet mesajlarını alır. Direkt mesajlar uçtan uca şifrelidir: sunucu kime ve ne zaman yazdığını görür,
-> içeriğini göremez.
->
-> Oyun, mod yükleyici ve mod dosyaları kendi kaynaklarından iner; bu siteler IP adresini görebilir. Ely.by, radyo, Discord ve
-> mclo.gs bağlantıları yalnız o özellikler kullanılınca kurulur. Paketler, dünyalar, ayarlar ve günlükler bilgisayarında kalır.
->
-> Soru ve silme isteği: [GitHub Issues](https://github.com/vuluvulu1/vulu-launcher/issues). Herkese açıktır, kişisel bilgi yazma.
