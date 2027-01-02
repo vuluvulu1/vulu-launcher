@@ -883,6 +883,21 @@ mod tests {
         el(&ui, "Giriş");
     }
 
+    /// Hata raporu sorusu: düğmeler seçimi bildirir, ayarlardaki anahtar aynı izni değiştirir.
+    #[test]
+    fn report_question_sends_the_choice() {
+        let ui = window();
+        ui.set_ask_reports(true);
+        let got = Rc::new(RefCell::new(Vec::new()));
+        let g = got.clone();
+        ui.on_set_reports(move |v| g.borrow_mut().push(v));
+        el(&ui, "Hayır").invoke_accessible_default_action();
+        el(&ui, "Evet").invoke_accessible_default_action();
+        assert_eq!(*got.borrow(), [false, true]);
+        ui.set_ask_reports(false);
+        assert!(ElementHandle::find_by_accessible_label(&ui, "Hayır").next().is_none());
+    }
+
     /// Sohbet açıkken yazı alanı kartın dibinde durur (mesaj alanı boş yüksekliği alır).
     #[test]
     fn dm_input_sits_at_the_bottom_of_the_card() {

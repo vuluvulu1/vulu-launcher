@@ -19,15 +19,15 @@ export component ReportAsk inherits Rectangle {
             alignment: center;
             Text {
                 width: 430px;
-                text: @tr("Bir hata çıkınca hata mesajı, launcher sürümü ve oyun sürümü kendiliğinden gönderilir; böylece düzeltebiliriz. Adın, dosya yolların ve oturum bilgilerin önce silinir.");
+                text: @tr("Bir hata çıkınca hata mesajı, önceki uyarı kayıtları, launcher, oyun ve sistem bilgisi kendiliğinden gönderilir. Adın, dosya yolların ve oturum bilgilerin önce silinir.");
                 color: Theme.ink-soft; font-size: 14px; wrap: word-wrap; horizontal-alignment: center;
             }
         }
         Rectangle { height: 18px; }
         HorizontalLayout {
             alignment: center; spacing: 10px;
-            GhostButton { text: @tr("Bildirme"); width: 130px; height: 36px; clicked => { root.choose(false); } }
-            PrimaryButton { text: @tr("Bildir"); width: 130px; clicked => { root.choose(true); } }
+            GhostButton { text: @tr("Hayır"); width: 130px; height: 36px; clicked => { root.choose(false); } }
+            PrimaryButton { text: @tr("Evet"); width: 130px; clicked => { root.choose(true); } }
         }
     }
 }
