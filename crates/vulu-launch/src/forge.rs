@@ -325,10 +325,11 @@ async fn run_processor(p: &Processor, vars: &BTreeMap<String, String>, lib_dir: 
 
 /// Processor çıktıları: sha1 tutmasa da yerinde ve sağlam zip ise kabul edilir. Araçlar jar'ı Java'nın zlib'iyle yeniden
 /// sıkıştırır; Mojang Java'sı Linux'ta sistem zlib'ini kullanır ve Fedora'daki zlib-ng aynı içeriği farklı baytlarla
-/// sıkıştırır (Forge'un beklediği sha1 resmi zlib'in çıktısı). sha1 yalnız adımı atlamak için kullanılır.
+/// sıkıştırır (Forge'un beklediği sha1 resmi zlib'in çıktısı). Zip olmayan çıktıda (1.21.11'in `mappings.tsrg`'si) sha1
+/// tutmalıdır.
 fn check_outputs(outputs: &[(PathBuf, String)]) -> Result<()> {
-    for (path, _) in outputs {
-        if !crate::install::is_complete_zip(path) {
+    for (path, sha) in outputs {
+        if !crate::install::is_complete_zip(path) && !sha1_of(path).is_some_and(|a| a.eq_ignore_ascii_case(sha)) {
             return Err(Error::Other(format!("kurucu çıktısı eksik ya da bozuk: {}", path.display())));
         }
     }
@@ -453,6 +454,12 @@ mod tests {
         assert!(check_outputs(&[(jar.clone(), "8c5a95cbce940cfdb304376ae9fea47968d02587".into())]).is_ok());
         // eksik → hata
         assert!(check_outputs(&[(dir.path().join("yok.jar"), "x".into())]).is_err());
+        // zip olmayan çıktı sha1 ile doğrulanır
+        let text = dir.path().join("mappings.tsrg");
+        std::fs::write(&text, b"merhaba").unwrap();
+        let sha = sha1_of(&text).unwrap();
+        assert!(check_outputs(&[(text.clone(), sha.to_uppercase())]).is_ok());
+        assert!(check_outputs(&[(text, "x".into())]).is_err());
         // yarım → hata
         let half = dir.path().join("half.jar");
         std::fs::write(&half, &std::fs::read(&jar).unwrap()[..10]).unwrap();
