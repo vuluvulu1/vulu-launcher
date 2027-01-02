@@ -4,9 +4,9 @@
 
 ## Türkçe
 
-Bu politika vulu Launcher'ı (Windows ve Linux) kapsar. Son güncelleme: 26 Aralık 2026.
+Bu politika vulu Launcher'ı (Windows ve Linux) kapsar. Son güncelleme: 2 Ocak 2027.
 
-vulu Launcher reklam, izleme ya da kullanım istatistiği toplamaz ve çökme raporu göndermez. Aşağıdaki bağlantıları kurar.
+vulu Launcher reklam, izleme ya da kullanım istatistiği toplamaz. Hata raporu yalnız izin verirsen gönderilir. Aşağıdaki bağlantıları kurar.
 Her bağlantıda karşı taraf, internetin çalışması gereği IP adresini ve programın adını/sürümünü görebilir.
 
 ### vulu sunucusu (vuluvulu.com.tr)
@@ -17,6 +17,7 @@ Her bağlantıda karşı taraf, internetin çalışması gereği IP adresini ve 
 | Açılışta ve 6 saatte bir | Güncelleme denetimi; girişliysen istek oturum anahtarını da taşır | Yok (güvenlik düzeltmeleri için) |
 | Girişliyken | Çevrimiçi durumun; "Ne oynadığım görünsün" açıksa oynadığın paket, oyun sürümü ve sunucu | Ayarlar → Topluluk: "Yalnız çevrimiçi" ya da "Gizli" |
 | Paket ararken, kurarken, güncellerken | Aradığın kelime, istenen paket ve mod kimlikleri, mod dosyalarının özetleri | Bu özellikleri kullanma |
+| Bir hata çıkınca, yalnız izin verdiysen | Hata mesajı, önceki uyarı ve hata kayıtları, launcher sürümü, işletim sistemi, oyun ve yükleyici sürümü. Bilgisayar ve hesap adın, dosya yolların, oturum anahtarların, e-posta ve IP adresleri önce silinir; raporun kimden geldiği kaydedilmez. 90 gün görülmeyen hata silinir | Ayarlar → Launcher: "Hataları vulu'ya bildir" (açılışta sorulur, sorulmadan kapalıdır) |
 | Skin yüklerken, sunucu sohbetinde | Yüklediğin skin, yazdığın mesaj | Kullanma |
 | Direkt mesajlar | Uçtan uca şifreli mesaj; kime ve ne zaman yazıldığını sunucu görür, içeriğini göremez. Gizli anahtarının yedeği şifrenle şifrelenmiş olarak saklanır | Kullanma |
 
@@ -49,9 +50,9 @@ https://github.com/vuluvulu1/vulu-launcher/issues (herkese açıktır; kişisel 
 
 ## English
 
-This policy covers vulu Launcher (Windows and Linux). Last updated: 26 December 2026.
+This policy covers vulu Launcher (Windows and Linux). Last updated: 2 January 2027.
 
-vulu Launcher contains no advertising, tracking or usage analytics, and sends no crash reports. It makes the connections
+vulu Launcher contains no advertising, tracking or usage analytics. Error reports are sent only if you allow them. It makes the connections
 below. As with any internet connection, the other side can see your IP address and the program's name and version.
 
 ### vulu server (vuluvulu.com.tr)
@@ -62,6 +63,7 @@ below. As with any internet connection, the other side can see your IP address a
 | At start and every 6 hours | Update check; if you are signed in, the request also carries your session token | Not available (needed for security fixes) |
 | While signed in | Your online status; with "show what I play" on, also the pack, game version and server | Settings → Community: "Online only" or "Hidden" |
 | Searching, installing or updating packs | Search words, requested pack and mod ids, hashes of mod files | Do not use these features |
+| When an error occurs, only if you allowed it | The error message, preceding warning and error log lines, launcher version, operating system, game and mod loader version. Your computer and account names, file paths, session tokens, e-mail and IP addresses are removed first; who sent the report is not stored. Errors not seen for 90 days are deleted | Settings → Launcher: "Report errors to vulu" (asked at start; off until you answer) |
 | Uploading a skin, server chat | The skin or the message | Do not use |
 | Direct messages | End-to-end encrypted messages; the server sees who wrote to whom and when, not the content. A backup of your private key is stored encrypted with your password | Do not use |
 
