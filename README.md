@@ -17,8 +17,8 @@ and connects to its servers. Playing requires a vulu account, and all accounts n
 
 ## Download
 
-Create an account and download the launcher at [vuluvulu.com.tr/launcher](https://vuluvulu.com.tr/launcher). It runs on
-Windows and Linux (x86_64).
+Members can sign in and download it for Windows and Linux (x86_64) at
+[vuluvulu.com.tr/launcher](https://vuluvulu.com.tr/launcher). To join, [send a request](https://vuluvulu.com.tr/kayit).
 
 ## Signing
 
@@ -53,6 +53,7 @@ Mojang or Microsoft.
 ## Türkçe özet
 
 vulu Launcher, vulu topluluğunun Minecraft: Java Edition launcher'ıdır. Windows ve Linux'ta çalışır. Oynamak için vulu hesabı
-gerekir ve her hesabı bir adminin onaylaması gerekir. [vuluvulu.com.tr/launcher](https://vuluvulu.com.tr/launcher)
-sayfasından hesap açıp indirebilirsin. `vulu.exe` imzalı olmadığı için SmartScreen uyarabilir: *Ek bilgi → Yine de çalıştır*.
+gerekir ve her hesabı bir adminin onaylaması gerekir. Üyeler [vuluvulu.com.tr/launcher](https://vuluvulu.com.tr/launcher)
+sayfasından giriş yapıp indirebilir; katılmak için [istek gönder](https://vuluvulu.com.tr/kayit).
+`vulu.exe` imzalı olmadığı için SmartScreen uyarabilir: *Ek bilgi → Yine de çalıştır*.
 Kaynak kodu AGPL-3.0 lisanslıdır; "vulu" adı ve VL logosu lisansa dahil değildir. Resmî bir Minecraft ürünü değildir.
