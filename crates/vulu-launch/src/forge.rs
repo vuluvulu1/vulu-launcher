@@ -214,9 +214,11 @@ pub async fn install(
     if profile.minecraft != mc {
         return Err(Error::Other(format!("kurucu {} için, istenen {mc}", profile.minecraft)));
     }
-    let version_bytes = read_entry(&mut zip, profile.json.trim_start_matches('/'), &installer)?;
+    let mut version_bytes = read_entry(&mut zip, profile.json.trim_start_matches('/'), &installer)?;
     let version = crate::Version::from_json(std::str::from_utf8(&version_bytes).unwrap_or_default())?;
-    if version.id != id {
+    if let Some(fixed) = same_id(&version.id, &id).then(|| with_id(&version_bytes, &id)).flatten() {
+        version_bytes = fixed;
+    } else if version.id != id {
         return Err(Error::Other(format!("beklenmeyen sürüm kimliği: {} (beklenen {id})", version.id)));
     }
 
@@ -321,6 +323,18 @@ async fn run_processor(p: &Processor, vars: &BTreeMap<String, String>, lib_dir: 
         )));
     }
     check_outputs(&outputs)
+}
+
+/// Forge 1.20.3-49.0.2 kendini `1.20.3-forge49.0.2` diye yazar (tire eksik): aynı sürümdür.
+fn same_id(found: &str, want: &str) -> bool {
+    found != want && found.replace('-', "") == want.replace('-', "")
+}
+
+/// Sürüm JSON'u, kimliği `id` yapılmış hâliyle.
+fn with_id(json: &[u8], id: &str) -> Option<Vec<u8>> {
+    let mut v: serde_json::Value = serde_json::from_slice(json).ok()?;
+    v["id"] = id.into();
+    serde_json::to_vec(&v).ok()
 }
 
 /// Processor çıktıları: sha1 tutmasa da yerinde ve sağlam zip ise kabul edilir. Araçlar jar'ı Java'nın zlib'iyle yeniden
@@ -464,6 +478,14 @@ mod tests {
         let half = dir.path().join("half.jar");
         std::fs::write(&half, &std::fs::read(&jar).unwrap()[..10]).unwrap();
         assert!(check_outputs(&[(half, "x".into())]).is_err());
+    }
+
+    #[test]
+    fn id_written_without_a_dash_is_the_same_version() {
+        assert!(same_id("1.20.3-forge49.0.2", "1.20.3-forge-49.0.2"));
+        assert!(!same_id("1.20.3-forge-49.0.1", "1.20.3-forge-49.0.2") && !same_id("a", "a"));
+        let v = crate::Version::from_json(std::str::from_utf8(&with_id(br#"{"id":"x","mainClass":"M"}"#, "y").unwrap()).unwrap()).unwrap();
+        assert_eq!((v.id.as_str(), v.main_class.as_deref()), ("y", Some("M")));
     }
 
     #[test]
