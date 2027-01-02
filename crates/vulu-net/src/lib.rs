@@ -115,6 +115,18 @@ pub struct Net {
     bulk: reqwest::Client,
     server: Option<Arc<State>>,
     token: Arc<RwLock<Option<String>>>,
+    /// `MIRRORS`; testler kendi sunucusunu koyar.
+    mirrors: Arc<Vec<(String, String)>>,
+}
+
+/// Aynı dosyaları sunan ikinci adresler (asıl → ayna). Forge'un deposu ara sıra var olan dosyaya da 404 der; CreeperHost,
+/// Forge kurucusunun kendi ayna listesindeki adrestir (`files.minecraftforge.net/mirror-brand.list`).
+const MIRRORS: &[(&str, &str)] = &[("https://maven.minecraftforge.net/", "https://maven.creeperhost.net/")];
+/// Asıl adres ve aynası kaç tur denenir; turlar arasında beklenir.
+const MIRROR_ROUNDS: u64 = 3;
+
+fn default_mirrors() -> Arc<Vec<(String, String)>> {
+    Arc::new(MIRRORS.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect())
 }
 
 static TLS: Once = Once::new();
@@ -140,7 +152,7 @@ impl Net {
     /// Yedeksiz istemci (yalnız dış kaynaklar).
     pub fn new() -> Result<Self> {
         let client = builder().build()?;
-        Ok(Self { bulk: client.clone(), client, server: None, token: Default::default() })
+        Ok(Self { bulk: client.clone(), client, server: None, token: Default::default(), mirrors: default_mirrors() })
     }
 
     /// vulu sunucusuna yedekli bağlanan istemci.
@@ -148,7 +160,7 @@ impl Net {
         let state = Arc::new(State::new(cfg));
         let client = builder().dns_resolver(Arc::new(ServerResolver(state.clone()))).build()?;
         let bulk = builder().dns_resolver(Arc::new(ServerResolver(state.clone()))).http1_only().build()?;
-        Ok(Self { client, bulk, server: Some(state), token: Default::default() })
+        Ok(Self { client, bulk, server: Some(state), token: Default::default(), mirrors: default_mirrors() })
     }
 
     /// Sunucu isteklerine eklenecek Bearer token (JWT).
@@ -284,8 +296,35 @@ impl Net {
         }
     }
 
-    /// Dış adres: bağlantı kurulamazsa (ağın DNS'i adı çözmüyor ya da yanlış yere gönderiyor) DoH adresleriyle bir kez daha.
+    /// Dış adres. Aynası olan adreste 404 dosyanın olmadığını göstermez: aynaya sorulur, o da veremezse kısa aralarla
+    /// ikisi yeniden denenir. Hiçbiri vermezse asıl adresin yanıtı döner.
     async fn send_other(&self, client: &reqwest::Client, req: &Request) -> Result<reqwest::Response> {
+        let mirror = self.mirrors.iter().find_map(|(from, to)| Some(format!("{to}{}", req.url.strip_prefix(from.as_str())?)));
+        let Some(mirror) = mirror.filter(|_| req.method == reqwest::Method::GET) else { return self.send_direct(client, req).await };
+        let mirror = Request::get(&mirror);
+        let status = |r: &Result<reqwest::Response>| r.as_ref().ok().map(reqwest::Response::status);
+        let mut round = 1;
+        loop {
+            let own = self.send_direct(client, req).await;
+            if status(&own).is_some_and(|s| s.is_success()) {
+                return own;
+            }
+            let other = self.send_direct(client, &mirror).await;
+            if status(&other).is_some_and(|s| s.is_success()) {
+                return other;
+            }
+            let missing = |r| status(r) == Some(reqwest::StatusCode::NOT_FOUND);
+            // 404 dışındaki hataları indirme katmanı yineler; iki turda da ikisi "yok" dediyse dosya gerçekten yoktur
+            if !missing(&own) || round == MIRROR_ROUNDS || (round > 1 && missing(&other)) {
+                return own;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(round)).await;
+            round += 1;
+        }
+    }
+
+    /// Bağlantı kurulamazsa (ağın DNS'i adı çözmüyor ya da yanlış yere gönderiyor) DoH adresleriyle bir kez daha.
+    async fn send_direct(&self, client: &reqwest::Client, req: &Request) -> Result<reqwest::Response> {
         let since = std::time::Instant::now();
         let result = self.build(client, req, &req.url, false).send().await;
         if let Err(e) = &result
@@ -456,5 +495,24 @@ mod tests {
         let seen = srv.seen.lock().unwrap().clone();
         assert_eq!((seen[0].method.as_str(), seen[0].body.as_str()), ("PUT", r#"{"model":"slim"}"#));
         assert_eq!(seen[1].method, "DELETE");
+    }
+
+    /// Forge'un deposu var olan dosyaya ara sıra 404 der: aynası, o da veremezse sonraki tur verir.
+    #[tokio::test]
+    async fn false_404_falls_back_to_mirror_then_retries() {
+        let own = serve(|i, p| if i == 0 || p.contains("yok") { Reply::status(404, "") } else { Reply::json("asil") }).await;
+        let mirror = serve(|_, p| if p == "/m/a.jar" { Reply::json("ayna") } else { Reply::status(404, "") }).await;
+        let mut net = Net::new().unwrap();
+        net.mirrors = Arc::new(vec![(format!("http://127.0.0.1:{}/", own.port), format!("http://127.0.0.1:{}/m/", mirror.port))]);
+        let url = |p: &str| format!("http://127.0.0.1:{}/{p}", own.port);
+        assert_eq!(net.get_bytes(&url("a.jar")).await.unwrap(), "ayna");
+        assert_eq!(net.get_bytes(&url("b.jar")).await.unwrap(), "asil");
+        assert_eq!(mirror.hits(), 1, "asıl adres verince aynaya gidilmez");
+
+        let dir = tempfile::tempdir().unwrap();
+        let item = |p: &str| DownloadItem { sha512: None, url: url(p), path: dir.path().join("x"), sha1: None, size: None };
+        let err = net.download_all(vec![item("yok.jar")], 1, |_, _| {}).await.unwrap_err();
+        assert!(err.to_string().contains("404"), "{err}");
+        assert_eq!(mirror.hits(), 3, "gerçekten olmayan dosya iki turda bırakılır");
     }
 }
