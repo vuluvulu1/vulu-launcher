@@ -199,6 +199,8 @@ pub struct ContentRow {
     pub icon: String,
     /// Kullanıcının koyduğu grup (yoksa boş).
     pub group: String,
+    /// Güncellemesi kilitli.
+    pub held: bool,
 }
 
 /// İçerik için CurseForge aramasının anahtarı (eski cevaplar atılsın).
@@ -2392,7 +2394,24 @@ impl Home {
 
     /// Satırdaki içerik için bulunan güncelleme.
     pub fn update_for(&self, row: &ContentRow) -> Option<&vulu_core::content::ModUpdate> {
-        self.content.updates.iter().find(|u| u.file == row.file)
+        self.content.updates.iter().find(|u| u.file == row.file && !row.held)
+    }
+
+    /// Kilitli olmayan güncellemeler.
+    pub fn open_updates(&self) -> impl Iterator<Item = &vulu_core::content::ModUpdate> {
+        let held = |u: &vulu_core::content::ModUpdate| self.content.rows.iter().any(|r| r.held && r.project_id == u.project_id);
+        self.content.updates.iter().filter(move |u| !held(u))
+    }
+
+    /// Satırdaki içeriğin güncellemesini kilitler ya da açar.
+    pub fn on_content_hold(&mut self, i: usize) -> Option<Cmd> {
+        if !self.content_can_change() {
+            return None;
+        }
+        let row = self.content_rows().get(i).filter(|r| !r.locked && r.project_id > 0).map(|r| (r.project_id, !r.held))?;
+        self.content.confirm = None;
+        self.content.msg = None;
+        Some(Cmd::HoldContent { folder: self.content.folder.clone(), project_id: row.0, on: row.1 })
     }
 
     pub fn on_content_update(&mut self, i: usize) -> Option<Cmd> {
@@ -2410,7 +2429,7 @@ impl Home {
         if !self.content_can_change() {
             return None;
         }
-        let items: Vec<(u32, u32)> = self.content.updates.iter().filter(|u| u.stable).map(|u| (u.project_id, u.file_id)).collect();
+        let items: Vec<(u32, u32)> = self.open_updates().filter(|u| u.stable).map(|u| (u.project_id, u.file_id)).collect();
         if items.is_empty() {
             return None;
         }
@@ -2732,9 +2751,9 @@ impl Home {
                     self.content.checking = false;
                     match result {
                         Ok(v) => {
-                            let n = v.len();
-                            self.content.msg = Some((true, if n == 0 { t(Msg::ContentUpToDate).to_string() } else { t(Msg::ContentUpdatesFound).replace("{}", &n.to_string()) }));
                             self.content.updates = v;
+                            let n = self.open_updates().count();
+                            self.content.msg = Some((true, if n == 0 { t(Msg::ContentUpToDate).to_string() } else { t(Msg::ContentUpdatesFound).replace("{}", &n.to_string()) }));
                         }
                         Err(e) => self.content.msg = Some((false, e)),
                     }
@@ -3963,7 +3982,7 @@ mod tests {
     // --- F5c: kendi instance ve içerik ---
 
     fn content_row(kind: u8, file: &str, locked: bool) -> ContentRow {
-        ContentRow { kind, file: file.into(), title: file.into(), meta: String::new(), enabled: true, locked, project_id: 0, can_rollback: false, icon: String::new(), group: String::new() }
+        ContentRow { kind, file: file.into(), title: file.into(), meta: String::new(), enabled: true, locked, project_id: 0, can_rollback: false, icon: String::new(), group: String::new(), held: false }
     }
 
     fn own_home() -> Home {
@@ -4007,6 +4026,28 @@ mod tests {
         h.on_content_pick_all();
         assert!(h.content_picked_grouped());
         assert!(matches!(h.on_content_picked_group(None), Some(Cmd::SetContentGroup { group: None, .. })));
+    }
+
+    #[test]
+    fn held_mod_is_skipped_by_updates_until_unlocked() {
+        let mut h = own_home();
+        h.on_modal(Modal::Content);
+        loaded(&mut h, "own");
+        for (i, id) in [(0, 7), (1, 8)] {
+            (h.content.rows[i].project_id, h.content.rows[i].locked) = (id, false);
+        }
+        assert!(matches!(h.on_content_hold(0), Some(Cmd::HoldContent { project_id: 7, on: true, .. })));
+        h.content.rows[0].held = true;
+        let u = |file: &str, id| vulu_core::content::ModUpdate { file: file.into(), title: String::new(), project_id: id, file_id: id * 10, from: "1".into(), to: "2".into(), stable: true };
+        h.content.checking = true;
+        h.apply(Update::ModUpdates { folder: "own".into(), result: Ok(vec![u("mods/a.jar", 7), u("mods/b.jar", 8)]) });
+        assert_eq!(h.content.msg.as_ref().unwrap().1, t(Msg::ContentUpdatesFound).replace("{}", "1"), "kilitli sayılmaz");
+        assert_eq!(h.content_count(Only::Updates), 1);
+        assert!(h.on_content_update(0).is_none());
+        assert!(matches!(h.on_content_update_all(), Some(Cmd::UpdateMods { items, .. }) if items == [(8, 80)]));
+        h.job = None;
+        h.content.rows[0].held = false;
+        assert!(h.update_for(&h.content.rows[0]).is_some(), "kilit açılınca güncelleme yine görünür");
     }
 
     #[test]

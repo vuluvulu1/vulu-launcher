@@ -1091,3 +1091,12 @@ msgstr "Group"
 
 msgid "Gruba al"
 msgstr "Add to group"
+
+msgid "güncellenmez"
+msgstr "stays on this version"
+
+msgid "Güncelleme kilidini aç"
+msgstr "Unlock updates"
+
+msgid "Bu sürümde kal"
+msgstr "Stay on this version"

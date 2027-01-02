@@ -69,6 +69,8 @@ pub struct ContentItem {
     pub can_rollback: bool,
     /// Kullanıcının koyduğu grup.
     pub group: Option<String>,
+    /// Bu sürümde kalsın: güncellemesi önerilmez.
+    pub held: bool,
 }
 
 /// İki içerik yolu aynı dosyayı mı gösteriyor (Windows'ta büyük/küçük harf farksız).
@@ -161,6 +163,7 @@ pub fn list(store: &InstanceStore, folder: &str) -> Result<Vec<ContentItem>> {
                 size: md.len(),
                 can_rollback: info.is_some_and(|c| c.source.as_deref() == Some(CURSEFORGE) && meta.update_history.iter().any(|r| r.project_id == c.project_id)),
                 group: meta.content_groups.get(&key_of(&meta, &base)).cloned(),
+                held: info.is_some_and(|c| meta.update_locks.contains(&c.project_id)),
                 file: base,
             });
         }
@@ -186,6 +189,17 @@ pub fn set_group(store: &InstanceStore, folder: &str, kind: Kind, files: &[Strin
             Some(g) => meta.content_groups.insert(key, g.to_string()),
             None => meta.content_groups.remove(&key),
         };
+    }
+    store.save(&meta)
+}
+
+/// İçeriğin güncellemesini kilitler ya da açar.
+pub fn set_held(store: &InstanceStore, folder: &str, project_id: u32, on: bool) -> Result<()> {
+    let mut meta = writable(store, folder)?;
+    let id = project_id.to_string();
+    meta.update_locks.retain(|x| *x != id);
+    if on {
+        meta.update_locks.push(id);
     }
     store.save(&meta)
 }
@@ -270,6 +284,7 @@ pub fn remove(store: &InstanceStore, folder: &str, kind: Kind, file: &str, how: 
     meta.content_groups.remove(&key);
     let removed: Vec<String> = meta.content.iter().filter(|c| own_record(c, &c.project_id) && same(&base_of(&c.file), &base)).map(|c| c.project_id.clone()).collect();
     meta.content.retain(|c| !same(&base_of(&c.file), &base));
+    meta.update_locks.retain(|x| !removed.contains(x));
     // Silinen modun geri alma kaydı ve yedeği de gider
     while let Some(i) = meta.update_history.iter().position(|r| removed.contains(&r.project_id)) {
         forget_record(&dir, &mut meta, i);
@@ -1880,6 +1895,24 @@ mod tests {
         remove(&e.store, &m.folder, Kind::Mod, "mods/mod-2.jar", crate::trash::Remove::Forever).unwrap();
         assert!(e.store.get(&m.folder).unwrap().content_groups.is_empty());
         assert!(set_group(&e.store, &m.folder, Kind::Mod, &["../x.jar".into()], Some("y")).is_err());
+    }
+
+    #[test]
+    fn update_lock_is_kept_with_the_mod_and_goes_when_it_is_removed() {
+        let e = Env::new();
+        let m = e.inst("fabric");
+        e.put(&m.folder, "mods/mod-1.jar", b"v1");
+        track(&e, &m.folder, "10", "1", "mods/mod-1.jar", false);
+        let held = || list(&e.store, &m.folder).unwrap()[0].held;
+        assert!(!held());
+        set_held(&e.store, &m.folder, 10, true).unwrap();
+        set_held(&e.store, &m.folder, 10, true).unwrap();
+        assert!(held() && e.store.get(&m.folder).unwrap().update_locks.len() == 1);
+        set_held(&e.store, &m.folder, 10, false).unwrap();
+        assert!(!held());
+        set_held(&e.store, &m.folder, 10, true).unwrap();
+        remove(&e.store, &m.folder, Kind::Mod, "mods/mod-1.jar", crate::trash::Remove::Forever).unwrap();
+        assert!(e.store.get(&m.folder).unwrap().update_locks.is_empty());
     }
 
     #[tokio::test]

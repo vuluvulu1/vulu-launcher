@@ -220,6 +220,9 @@ pub fn content_view(h: &Home) -> ContentView {
             meta: r.meta.clone().into(),
             enabled: r.enabled,
             locked: r.locked,
+            held: r.held,
+            // kilit, güncellemeyle ilgisi olan satırlarda durur
+            can_hold: r.project_id > 0 && (r.held || r.can_rollback || h.update_for(r).is_some()),
             confirm: c.confirm.as_deref() == Some(r.file.as_str()),
             picked: c.picked.as_ref().is_some_and(|p| p.contains(&r.file)),
         }})
@@ -248,7 +251,7 @@ pub fn content_view(h: &Home) -> ContentView {
         cf_enabled: h.content_cf_enabled(),
         cf_open: c.cf_open,
         checking: c.checking,
-        has_stable_updates: c.updates.iter().any(|u| u.stable),
+        has_stable_updates: h.open_updates().any(|u| u.stable),
         updates: h.content_count(Only::Updates) as i32,
         off: h.content_count(Only::Off) as i32,
         only: c.only.map_or(0, |o| match o {

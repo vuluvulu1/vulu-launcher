@@ -968,6 +968,8 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     {
         let act = act.clone();
+        let b = act.clone();
+        ui.on_content_hold(move |i| b(&|h| h.on_content_hold(i.max(0) as usize)));
         ui.on_content_check_updates(move || act(&|h| h.on_content_check()));
     }
     {

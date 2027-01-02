@@ -132,6 +132,8 @@ pub enum Cmd {
     SetContentEnabled { folder: String, kind: ContentKind, file: String, on: bool },
     /// Çoklu seçimle aç/kapat.
     SetManyEnabled { folder: String, kind: ContentKind, files: Vec<String>, on: bool },
+    /// Modun güncellemesini kilitle/aç.
+    HoldContent { folder: String, project_id: u32, on: bool },
     SetContentGroup { folder: String, kind: ContentKind, files: Vec<String>, group: Option<String> },
     /// Çökmenin suçlusu görünen modları kapat.
     TurnModsOff { folder: String, mods: Vec<content::Culprit> },
@@ -1236,6 +1238,7 @@ impl Worker {
                 self.content_change(&folder, each).await;
                 self.warn_needed(folder, ids).await;
             }
+            Cmd::HoldContent { folder, project_id, on } => self.content_change(&folder, move |s, f| content::set_held(s, f, project_id, on)).await,
             Cmd::SetContentGroup { folder, kind, files, group } => {
                 self.content_change(&folder, move |s, f| content::set_group(s, f, kind, &files, group.as_deref())).await;
             }
@@ -2648,6 +2651,7 @@ fn content_row(i: &content::ContentItem, base: &std::path::Path) -> ContentRow {
         project_id: i.project_id.as_deref().and_then(|p| p.parse().ok()).filter(|_| i.source.as_deref() == Some("curseforge")).unwrap_or(0),
         can_rollback: i.can_rollback,
         group: i.group.clone().unwrap_or_default(),
+        held: i.held,
         // adres varsa oradan; yoksa mod ya da kaynak paketi dosyasının içindeki simge (shader'da yok)
         icon: match &i.icon_url {
             Some(u) if u.starts_with("https://") => u.clone(),
