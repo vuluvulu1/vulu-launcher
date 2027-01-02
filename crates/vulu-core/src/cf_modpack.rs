@@ -71,6 +71,9 @@ struct Mc {
     version: Option<String>,
     #[serde(default, rename = "modLoaders")]
     mod_loaders: Option<Vec<ModLoader>>,
+    /// Yapımcının önerdiği bellek (MB).
+    #[serde(default, rename = "recommendedRam")]
+    recommended_ram: Option<f64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -103,6 +106,10 @@ fn read_loader(m: &Manifest) -> (String, Option<String>) {
     match id.split_once('-') {
         Some((loader, version)) if !version.is_empty() => {
             let loader = loader.to_ascii_lowercase();
+            // "neoforge-1.20.1-47.1.106", "fabric-0.15.7-1.20.1" gibi Minecraft sürümünü de taşıyan adlar
+            let mc = m.minecraft.as_ref().and_then(|mc| mc.version.as_deref()).unwrap_or("?");
+            let version = version.strip_prefix(mc).and_then(|v| v.strip_prefix('-')).unwrap_or(version);
+            let version = version.strip_suffix(mc).and_then(|v| v.strip_suffix('-')).unwrap_or(version);
             if matches!(loader.as_str(), "forge" | "neoforge" | "fabric" | "quilt") {
                 return (loader, Some(version.to_string()));
             }
@@ -377,6 +384,7 @@ async fn create_from_zip(ctx: &Ctx<'_>, store: &InstanceStore, zip_path: &Path, 
         store.mark_installing(&meta.folder)?;
         let dir = store.path_of(&meta.folder);
         meta.icon_url = origin.icon.clone();
+        meta.ram_gb = ram_of(&manifest, crate::memory::total());
         meta.modpack_project_id = origin.project_ref.clone();
         meta.modpack_version = origin.version.clone().or_else(|| manifest.version.clone());
         store.save(&meta)?;
@@ -502,6 +510,17 @@ pub(crate) async fn import_zip_in(ctx: &Ctx<'_>, store: &InstanceStore, zip_path
 }
 
 /// Manifestin Minecraft sürümü ve yükleyicisi (yol olarak kullanılacağı için doğrulanır).
+/// Yapımcının önerdiği bellek (GB): varsayılan 4 GB büyük paketleri ana menüye bile getirmez. Bilgisayarın
+/// kaldırabileceği en büyük seçeneği aşmaz; 4 GB ve altı için 0 (kullanıcının varsayılanı).
+fn ram_of(m: &Manifest, total: Option<u64>) -> u32 {
+    let mb = m.minecraft.as_ref().and_then(|m| m.recommended_ram).unwrap_or(0.0);
+    let gb = (mb / 1024.0).ceil() as u32;
+    let fits = |o: &u32| crate::memory::too_much(*o, total).is_none();
+    let options = crate::settings::RAM_OPTIONS_GB;
+    let want = options.iter().copied().find(|o| *o >= gb).unwrap_or(options[options.len() - 1]);
+    options.into_iter().filter(|o| *o <= want && fits(o)).max().filter(|o| *o > options[0]).unwrap_or(0)
+}
+
 fn pack_versions(manifest: &Manifest) -> Result<(String, String, Option<String>)> {
     let mc = manifest
         .minecraft
@@ -1175,11 +1194,24 @@ mod tests {
     }
 
     #[test]
+    fn recommended_ram_is_taken_within_what_the_computer_has() {
+        let ram = |mb: &str, gb: u64| ram_of(&serde_json::from_str(&format!(r#"{{"minecraft":{{"version":"1.21.1"{mb}}}}}"#)).unwrap(), Some(gb << 30));
+        assert_eq!(ram("", 16), 0);
+        assert_eq!(ram(r#","recommendedRam":4096"#, 16), 0, "varsayılan kalır");
+        assert_eq!(ram(r#","recommendedRam":6144"#, 16), 6);
+        assert_eq!(ram(r#","recommendedRam":10240"#, 32), 12);
+        assert_eq!(ram(r#","recommendedRam":16384"#, 16), 12, "bilgisayarın kaldıracağı kadar");
+        assert_eq!(ram(r#","recommendedRam":8192"#, 8), 0);
+        assert_eq!(ram(r#","recommendedRam":null"#, 8), 0);
+    }
+
+    #[test]
     fn loader_ids_parse() {
         let m = |ids: &[(&str, bool)]| Manifest {
             minecraft: Some(Mc {
                 version: Some("1.20.1".into()),
                 mod_loaders: Some(ids.iter().map(|(i, p)| ModLoader { id: Some((*i).into()), primary: *p }).collect()),
+                recommended_ram: None,
             }),
             ..Default::default()
         };
@@ -1187,6 +1219,9 @@ mod tests {
         assert_eq!(read_loader(&m(&[("neoforge-20.4.190", true)])), ("neoforge".into(), Some("20.4.190".into())));
         assert_eq!(read_loader(&m(&[("Fabric-0.15.7", true)])), ("fabric".into(), Some("0.15.7".into())));
         assert_eq!(read_loader(&m(&[("quilt-0.20.0", false)])), ("quilt".into(), Some("0.20.0".into())));
+        for (id, want) in [("neoforge-1.20.1-47.1.106", "47.1.106"), ("fabric-0.15.7-1.20.1", "0.15.7"), ("forge-47.1.20", "47.1.20")] {
+            assert_eq!(read_loader(&m(&[(id, true)])).1.as_deref(), Some(want));
+        }
         assert_eq!(read_loader(&m(&[("forge-1", false), ("fabric-2", true)])), ("fabric".into(), Some("2".into())), "primary önce");
         for none in [m(&[]), m(&[("rift-1", true)]), m(&[("forge", true)]), m(&[("-1", true)])] {
             assert_eq!(read_loader(&none), ("vanilla".into(), None));
