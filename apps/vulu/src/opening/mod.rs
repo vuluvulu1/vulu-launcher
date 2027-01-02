@@ -328,7 +328,7 @@ pub fn play(ui: &MainWindow, timer: &slint::Timer, kind: Kind, under: Under, cal
         let gone = z - leave;
         if gone >= 0.0 && before < leave {
             // yazının gideceği logo var mı (giriş ekranında yok: yazı sahneyle söner)
-            home = ui.get_screen() == 2 && !ui.get_ask_theme() && !calm;
+            home = ui.get_screen() == 2 && !ui.get_ask_theme() && !ui.get_ask_reports() && !calm;
             tracing::info!(ms = shown.elapsed().as_millis() as u64, "vulu açılışı");
         }
         if gone >= if home { ENTER } else { 0.0 } && !ui.get_entered() {

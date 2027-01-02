@@ -58,6 +58,7 @@ export component SettingsBody inherits Scroll {
     callback storage-clean();
     in property <bool> pack-fx: true;
     in property <bool> beta;
+    in property <bool> reports;
     /// "full", "online", "hidden"
     in property <string> presence: "full";
     in property <bool> discord: true;
@@ -79,6 +80,7 @@ export component SettingsBody inherits Scroll {
     callback set-quantum(bool);
     callback hint-theme();
     callback set-beta(bool);
+    callback set-reports(bool);
     callback set-presence(string);
     callback set-discord(bool);
     callback set-notify(bool);
@@ -126,6 +128,7 @@ export component SettingsBody inherits Scroll {
             if root.can-notify: SwitchRow { label: @tr("Bildirimler (mesaj, arkadaşlık isteği, biten kurulum)"); on: root.notify; toggled(v) => { root.set-notify(v); } }
             SwitchRow { label: @tr("Paket geçişinde efekt"); on: root.pack-fx; toggled(v) => { root.set-pack-fx(v); } }
             SwitchRow { label: @tr("Beta sürümlerini de al"); on: root.beta; toggled(v) => { root.set-beta(v); } }
+            SwitchRow { label: @tr("Hataları vulu'ya bildir"); on: root.reports; toggled(v) => { root.set-reports(v); } }
             Row {
                 last: true;
                 label: @tr("Sürüm {}", root.version);

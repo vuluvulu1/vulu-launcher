@@ -1015,6 +1015,21 @@ msgstr "How should it look?"
 msgid "Sonra ayarlardan değiştirebilirsin."
 msgstr "You can change this later in settings."
 
+msgid "Hatalar vulu'ya bildirilsin mi?"
+msgstr "Report errors to vulu?"
+
+msgid "Bir hata çıkınca hata mesajı, önceki uyarı kayıtları, launcher, oyun ve sistem bilgisi kendiliğinden gönderilir. Adın, dosya yolların ve oturum bilgilerin önce silinir."
+msgstr "When something goes wrong, the error message, earlier warning lines, and launcher, game and system details are sent automatically. Your name, file paths and sign-in details are removed first."
+
+msgid "Hayır"
+msgstr "No"
+
+msgid "Evet"
+msgstr "Yes"
+
+msgid "Hataları vulu'ya bildir"
+msgstr "Report errors to vulu"
+
 msgid "Performans"
 msgstr "Performance"
 

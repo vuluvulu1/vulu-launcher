@@ -9,6 +9,7 @@ export { Theme }
 export struct Row { title: string, sub: string, kind: int }
 export struct EntryRow { path: string, info: string, on: bool }
 export struct RoleRow { name: string, on: bool }
+export struct ErrorRow { title: string, sub: string }
 export struct IssueRow { title: string, detail: string }
 
 component MultiField inherits Rectangle {
@@ -108,6 +109,19 @@ export component AdminWindow inherits Window {
     callback roles-close();
     callback roles-save();
 
+    // Launcher'lardan gelen hatalar
+    in property <bool> errors-open;
+    in property <bool> errors-done;
+    in property <[ErrorRow]> errors;
+    in property <int> error-selected: -1;
+    in property <string> error-text;
+    in property <string> errors-msg;
+    /// Açar, yeniler ya da sekme değiştirir (çözülenler mi).
+    callback open-errors(bool);
+    callback errors-close();
+    callback select-error(int);
+    callback mark-error();
+
     // Onay (denetim bulguları ya da kaldırma)
     in property <bool> confirm-open;
     in property <string> confirm-title;
@@ -157,6 +171,7 @@ export component AdminWindow inherits Window {
             Text { text: root.user; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
             Rectangle { horizontal-stretch: 1; }
             Text { text: root.root-dir; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 320px; }
+            GhostButton { text: "Hatalar"; enabled: !root.busy; clicked => { root.open-errors(false); } }
             GhostButton { icon: "folder"; text: "Klasörü değiştir"; enabled: !root.busy; clicked => { root.change-root(); } }
             GhostButton { icon: "refresh"; text: "Yenile"; enabled: !root.busy; clicked => { root.refresh(); } }
         }
@@ -310,6 +325,57 @@ export component AdminWindow inherits Window {
             spacing: 8px; alignment: end;
             GhostButton { text: "Vazgeç"; clicked => { root.roles-close(); } }
             PrimaryButton { text: "Kaydet"; width: 110px; enabled: !root.busy; clicked => { root.roles-save(); } }
+        }
+    }
+
+    // ── Hatalar ──
+    Modal {
+        open: root.errors-open; title: "Hatalar"; subtitle: "Bildirmeye izin veren launcher'lardan"; card-width: 760px; card-height: min(root.height - 30px, 500px);
+        close => { root.errors-close(); }
+        HorizontalLayout {
+            spacing: 6px; vertical-stretch: 0;
+            Chip { text: "Açık"; on: !root.errors-done; clicked => { root.open-errors(false); } }
+            Chip { text: "Çözülen"; on: root.errors-done; clicked => { root.open-errors(true); } }
+            Text { text: root.errors-msg; color: Theme.muted; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        }
+        HorizontalLayout {
+            spacing: 12px; vertical-stretch: 1;
+            Flickable {
+                width: 300px;
+                content-height: el.preferred-height;
+                el := VerticalLayout {
+                    spacing: 4px; alignment: start;
+                    for e[i] in root.errors: Rectangle {
+                        height: 46px; border-radius: 9px;
+                        background: i == root.error-selected || et.has-hover ? Theme.card : transparent;
+                        border-width: 1px; border-color: i == root.error-selected ? Theme.accent.with-alpha(0.85) : transparent;
+                        accessible-role: list-item; accessible-label: e.title;
+                        accessible-action-default => { root.select-error(i); }
+                        VerticalLayout {
+                            padding-left: 10px; padding-right: 8px; alignment: center;
+                            Text { text: e.title; color: Theme.ink; font-size: 13px; overflow: elide; }
+                            Text { text: e.sub; color: Theme.muted; font-size: 11px; overflow: elide; }
+                        }
+                        et := TouchArea { clicked => { root.select-error(i); } mouse-cursor: pointer; }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 8px; horizontal-stretch: 1;
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: detail.preferred-height;
+                    detail := TextInput {
+                        width: parent.width; text: root.error-text; read-only: true; single-line: false; wrap: word-wrap;
+                        color: Theme.ink-soft; font-size: 12px; accessible-label: "Hatanın ayrıntısı";
+                    }
+                }
+                if root.error-selected >= 0: HorizontalLayout {
+                    spacing: 8px; alignment: end;
+                    GhostButton { text: "Kopyala"; clicked => { detail.select-all(); detail.copy(); detail.clear-selection(); } }
+                    PrimaryButton { text: root.errors-done ? "Yeniden aç" : "Çözüldü"; width: 120px; enabled: !root.busy; clicked => { root.mark-error(); } }
+                }
+            }
         }
     }
 

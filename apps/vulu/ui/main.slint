@@ -24,6 +24,7 @@ import { CommunityBody, ServersBody, CommunityView, ServersView, PersonRow, Serv
 import { RadioBody, RadioView, RadioRow } from "radio.slint";
 import { SetupWindow } from "setup.slint";
 import { ThemeAsk } from "theme_ask.slint";
+import { ReportAsk } from "report_ask.slint";
 import { UninstallWindow } from "uninstall.slint";
 export { Theme, DialogBar, InstanceRow, CreateView, ContentView, ContentRowView, PackRow, CfView, CfVerView, CfRow, CfFileRow, ManualRow, CareRow, WorldRow, BackupRow, SetupWindow, UninstallWindow, CommunityView, ServersView, PersonRow, ServerRow, ChatRow, DmView, DmRow, RadioView, RadioRow, PackGameView, InfoRow, BoxesView, BoxPlace, ModRow, PairRow }
 
@@ -244,6 +245,7 @@ export component MainWindow inherits Window {
     callback set-minimize(bool);
     in property <bool> s-pack-fx: true;
     in property <bool> s-beta;
+    in property <bool> s-reports;
     in property <string> s-presence: "full";
     in property <bool> s-discord: true;
     in property <bool> s-notify: true;
@@ -273,6 +275,7 @@ export component MainWindow inherits Window {
     callback check-update();
     callback dismiss-banner();
     callback set-beta(bool);
+    callback set-reports(bool);
     callback set-presence(string);
     callback set-discord(bool);
     callback set-notify(bool);
@@ -287,6 +290,7 @@ export component MainWindow inherits Window {
     callback set-quantum(bool);
     /// ilk açılışta tema sorusu ve iki temanın küçük resmi
     in property <bool> ask-theme;
+    in property <bool> ask-reports;
     in property <image> ask-plain;
     in property <image> ask-quantum;
     // hesap
@@ -704,7 +708,7 @@ export component MainWindow inherits Window {
     Modal { open: root.modal == 3; title: @tr("Ayarlar"); card-width: 700px; card-height: 590px; close => { root.close-modal(); }
         SettingsBody {
             ram: root.s-ram; ram-warning: root.s-ram-warning; java-custom: root.s-java-custom; java-path: root.s-java-path; game-width: root.s-width;
-            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; minimize: root.s-minimize; pack-fx: root.s-pack-fx; beta: root.s-beta; presence: root.s-presence; discord: root.s-discord; notify: root.s-notify; can-notify: root.s-can-notify;
+            game-height: root.s-height; fullscreen: root.s-fullscreen; language: root.s-language; tray: root.s-tray; minimize: root.s-minimize; pack-fx: root.s-pack-fx; beta: root.s-beta; reports: root.s-reports; presence: root.s-presence; discord: root.s-discord; notify: root.s-notify; can-notify: root.s-can-notify;
             version: root.version; check-text: root.check-text; check-error: root.check-error;
             check-update => { root.check-update(); }
             set-ram(gb) => { root.set-default-ram(gb); }
@@ -720,6 +724,7 @@ export component MainWindow inherits Window {
             set-pack-fx(v) => { root.set-pack-fx(v); }
             set-quantum(v) => { root.set-quantum(v); }
             set-beta(b) => { root.set-beta(b); }
+            set-reports(v) => { root.set-reports(v); }
             set-presence(p) => { root.set-presence(p); }
             set-discord(d) => { root.set-discord(d); }
             set-notify(v) => { root.set-notify(v); }
@@ -830,6 +835,10 @@ export component MainWindow inherits Window {
         TouchArea { }
     }
 
+    if root.ask-reports: ReportAsk {
+        drag => { root.win-drag(); }
+        choose(v) => { root.set-reports(v); }
+    }
     // ilk kurulumun sorusu açılışın altında: açılış bitince görünür
     if root.ask-theme: ThemeAsk {
         hint => { root.hint-theme(); }

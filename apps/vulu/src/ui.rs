@@ -690,6 +690,8 @@ pub fn render(ui: &MainWindow, h: &Home) {
         ui.set_ask_quantum(slint::Image::default());
     }
     ui.set_ask_theme(h.ask_theme);
+    ui.set_ask_reports(h.ask_reports);
+    ui.set_s_reports(f.reports == Some(true));
     ui.set_s_beta(f.beta);
     ui.set_s_presence(f.presence.clone().into());
     ui.set_s_discord(f.discord);
@@ -879,6 +881,21 @@ mod tests {
         el(&ui, "Username");
         slint::select_bundled_translation("").unwrap();
         el(&ui, "Giriş");
+    }
+
+    /// Hata raporu sorusu: düğmeler seçimi bildirir, ayarlardaki anahtar aynı izni değiştirir.
+    #[test]
+    fn report_question_sends_the_choice() {
+        let ui = window();
+        ui.set_ask_reports(true);
+        let got = Rc::new(RefCell::new(Vec::new()));
+        let g = got.clone();
+        ui.on_set_reports(move |v| g.borrow_mut().push(v));
+        el(&ui, "Hayır").invoke_accessible_default_action();
+        el(&ui, "Evet").invoke_accessible_default_action();
+        assert_eq!(*got.borrow(), [false, true]);
+        ui.set_ask_reports(false);
+        assert!(ElementHandle::find_by_accessible_label(&ui, "Hayır").next().is_none());
     }
 
     /// Sohbet açıkken yazı alanı kartın dibinde durur (mesaj alanı boş yüksekliği alır).

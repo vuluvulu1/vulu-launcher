@@ -6819,6 +6819,7 @@ dependencies = [
  "png",
  "pollster",
  "rand_core",
+ "regex",
  "rfd",
  "serde",
  "serde_json",
@@ -6851,6 +6852,7 @@ name = "vulu-admin"
 version = "0.33.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "i-slint-backend-testing",
  "rfd",
  "serde",
