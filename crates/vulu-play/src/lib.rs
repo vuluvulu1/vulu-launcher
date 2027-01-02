@@ -245,12 +245,17 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
     (p.events)(Event::Log(note));
 
     ready.prepared.place_resources(&dir).map_err(|e| PlayError::Other(e.into()))?;
-    let user_jvm: Vec<String> = settings.jvm_args.as_deref().unwrap_or("").split_whitespace().map(str::to_string).collect();
+    let max_ram_mb = ram_for(&meta, settings) * 1024;
+    let typed = vulu_launch::jvm::split(settings.jvm_args.as_deref().unwrap_or(""));
+    let (user_jvm, dropped) = vulu_launch::jvm::fit(typed, vulu_launch::jvm::major_of(&ready.java), max_ram_mb);
+    if !dropped.is_empty() {
+        (p.events)(Event::Log(format!("Bu Java ile çalışmayan argümanlar verilmedi: {}", dropped.join(" "))));
+    }
     let ctx = LaunchContext {
         core: p.paths.core(),
         game_dir: dir,
         java: ready.java,
-        max_ram_mb: ram_for(&meta, settings) * 1024,
+        max_ram_mb,
         agent_jvm,
         user_jvm,
         session: session.clone(),

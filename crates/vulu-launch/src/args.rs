@@ -213,7 +213,9 @@ pub fn build(v: &Version, libs: &[LibFile], ctx: &LaunchContext, env: &Env) -> c
 
     let mut args: Vec<String> = ctx.agent_jvm.clone();
     expand(&arguments.jvm, &env, &vars, &mut args);
-    args.extend(CMLLIB_DEFAULT_JVM.iter().map(|s| s.to_string()));
+    // kullanıcı başka çöp toplayıcı seçtiyse G1 ile birlikte Java açılmaz
+    let other = crate::jvm::other_collector(&ctx.user_jvm);
+    args.extend(CMLLIB_DEFAULT_JVM.iter().filter(|a| !(other && a.contains("G1"))).map(|s| s.to_string()));
     args.extend(VULU_EXTRA_JVM.iter().map(|s| s.to_string()));
     args.extend(ctx.user_jvm.iter().cloned());
     args.push(format!("-Xmx{}m", ctx.max_ram_mb));
