@@ -174,7 +174,24 @@ pub fn missing_dependencies(instance_dir: &Path, loader: &str) -> Vec<Missing> {
     if loader == "vanilla" {
         return vec![];
     }
-    scan(instance_dir, loader).missing
+    let Scan { mods, mut missing } = scan(instance_dir, loader);
+    if loader == "forge" {
+        let old = crate::modscan_old::scan(instance_dir);
+        // yeni biçim modun eksiği eski biçim bir jar'da olabilir
+        missing.retain(|m| !has(&old.ids, &m.id));
+        for (by, id) in old.requires {
+            let built_in = BUILT_IN.iter().any(|b| b.eq_ignore_ascii_case(&id)) || id.eq_ignore_ascii_case("fml") || id.eq_ignore_ascii_case("mcp");
+            if built_in || has(&old.ids, &id) || mods.iter().any(|m| has(&m.ids, &id)) {
+                continue;
+            }
+            match missing.iter_mut().find(|x| x.id.eq_ignore_ascii_case(&id)) {
+                Some(x) => add_unique(&mut x.required_by, by),
+                None => missing.push(Missing { id, required_by: vec![by] }),
+            }
+        }
+        missing.sort_by_key(|m| m.id.to_ascii_lowercase());
+    }
+    missing
 }
 
 /// Açık modlar kurulu yükleyiciden yenisini istiyorsa hepsine yeten en düşük sürüm ve onu isteyen jar. Yükleyici eskiyse
@@ -640,6 +657,17 @@ mod tests {
         let neo = "[[dependencies.\"m\"]]\nmodId = \"neoforge\"\ntype = \"required\"\nversionRange = \"[21.1.262,)\"\n";
         put(d.path(), "sodium.jar", &jar(&[("META-INF/neoforge.mods.toml", neo.as_bytes())]));
         assert_eq!(newer_loader(d.path(), "neoforge", "21.1.9"), Some(("21.1.262".into(), "sodium.jar".into())));
+    }
+
+    #[test]
+    fn old_forge_mod_without_its_library_is_reported() {
+        use crate::modscan_old::tests::mod_class;
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), "core.jar", &jar(&[("a/Core.class", &mod_class("cofhcore", "required-after:forge;required-after:RedstoneFlux@[2,)"))]));
+        assert_eq!(missing_ids(d.path(), "forge"), ["RedstoneFlux"]);
+        let lib = jar(&[("b/Rf.class", &mod_class("redstoneflux", ""))]);
+        put(d.path(), "paket.jar", &jar(&[("META-INF/libraries/rf.jar", &lib)]));
+        assert!(missing_ids(d.path(), "forge").is_empty(), "gömülü kütüphane de sayılır");
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub mod manual;
 pub mod memory;
 pub mod migrate;
 pub mod modscan;
+mod modscan_old;
 pub mod pack_apply;
 pub mod pack_options;
 pub mod playtime;

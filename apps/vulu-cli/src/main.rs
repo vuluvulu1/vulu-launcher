@@ -25,6 +25,7 @@ const USAGE: &str = "kullanım:
   vulu-cli manual <klasör> [--data DIR]
                                       elle indirilen dosyaları DIR'den (varsayılan İndirilenler) yerine koyar
   vulu-cli instances                  kurulu instance'lar
+  vulu-cli missing <klasör>           modların isteyip bulamadığı modlar
   vulu-cli legacy [--data DIR]        eski launcher verisini yalnız okuyup listeler
   vulu-cli launch --instance <klasör> [--smoke] [--verify] [--world W] [--user U]
                                       --user: giriş yapmadan, çevrimdışı oturumla
@@ -122,6 +123,7 @@ async fn main() -> Result<()> {
         ["create", name, mc] => commands::create(&paths, name, mc, o.loader.as_deref()),
         ["manual", folder] => commands::manual(&paths, folder, o.data.clone()),
         ["instances"] => commands::instances(&paths),
+        ["missing", folder] => commands::missing(&paths, folder),
         ["legacy"] => {
             let legacy = match &o.data {
                 Some(d) => Paths::under(d),

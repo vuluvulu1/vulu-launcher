@@ -252,7 +252,8 @@ pub async fn cf_search(ctx: &Ctx, kind: &str, text: &str) -> Result<()> {
     ctx.require_login().await?;
     if let Ok(id) = text.parse() {
         for f in cf::files(&ctx.net, id).await? {
-            println!("{}  {}  {:?}{}", f.id, f.display_name, f.game_versions, if f.manual_only() { "  ELLE" } else { "" });
+            let needs: Vec<u32> = f.dependencies.iter().filter(|d| d.relation_type == cf::RELATION_REQUIRED).map(|d| d.mod_id).collect();
+            println!("{}  {}  {:?}{}  gerekli: {needs:?}", f.id, f.display_name, f.game_versions, if f.manual_only() { "  ELLE" } else { "" });
         }
         return Ok(());
     }
@@ -287,6 +288,18 @@ pub async fn cf_add(ctx: &Ctx, folder: &str, id: &str, file: Option<&str>) -> Re
 pub fn create(paths: &Paths, name: &str, mc: &str, loader: Option<&str>) -> Result<()> {
     let (loader, version) = loader.map_or(("vanilla", None), |l| l.split_once(':').map_or((l, None), |(l, v)| (l, Some(v))));
     report(&InstanceStore::new(&paths.instances()).create_custom(name, mc, loader, version)?);
+    Ok(())
+}
+
+pub fn missing(paths: &Paths, folder: &str) -> Result<()> {
+    let store = InstanceStore::new(&paths.instances());
+    let loader = store.get(folder)?.loader;
+    let started = std::time::Instant::now();
+    let found = vulu_core::modscan::missing_dependencies(&store.path_of(folder), &loader);
+    for m in &found {
+        println!("{} (isteyen: {})", m.id, m.required_by.join(", "));
+    }
+    println!("{folder}: {} eksik, {} ms", found.len(), started.elapsed().as_millis());
     Ok(())
 }
 
