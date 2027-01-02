@@ -16,10 +16,17 @@ const USAGE: &str = "kullanım:
   vulu-cli pack list | install <ad|id> | update <ad|id>
   vulu-cli pack publish <klasör> [--dry-run] [--note N] [--out ZIP] [--force]
                                       (admin) bağlı paketi günceller; --dry-run hiçbir şey yüklemez
-  vulu-cli import <zip|instance.cfg>  Prism, MultiMC ya da Technic paketini içe aktarır
+  vulu-cli import <zip|instance.cfg>  Prism, MultiMC, Technic ya da CurseForge paketini içe aktarır
+  vulu-cli cf install <proje> [dosya] CurseForge modpack'i kurar
+  vulu-cli cf add <klasör> <proje> [dosya]
+                                      instance'a CurseForge içeriği ekler (bağımlılıklarıyla)
+  vulu-cli create <ad> <sürüm> [--loader L:sürüm]
+  vulu-cli manual <klasör> [--data DIR]
+                                      elle indirilen dosyaları DIR'den (varsayılan İndirilenler) yerine koyar
   vulu-cli instances                  kurulu instance'lar
   vulu-cli legacy [--data DIR]        eski launcher verisini yalnız okuyup listeler
-  vulu-cli launch --instance <klasör> [--smoke] [--verify] [--world W]
+  vulu-cli launch --instance <klasör> [--smoke] [--verify] [--world W] [--user U]
+                                      --user: giriş yapmadan, çevrimdışı oturumla
 
   geliştirme:
   vulu-cli install <sürüm> [--verify] [--loader L]
@@ -105,7 +112,13 @@ async fn main() -> Result<()> {
             let opts = commands::PublishOpts { folder: folder.to_string(), dry_run: o.dry_run, note: o.note.clone(), out: o.out.clone(), force: o.force };
             commands::pack_publish(&Ctx::new(paths)?, opts).await
         }
-        ["import", path] => commands::import(&paths, std::path::Path::new(path)),
+        ["import", path] => commands::import(paths, std::path::Path::new(path)).await,
+        ["cf", "install", id] => commands::cf_install(&Ctx::new(paths)?, id, None).await,
+        ["cf", "install", id, file] => commands::cf_install(&Ctx::new(paths)?, id, Some(file)).await,
+        ["cf", "add", folder, id] => commands::cf_add(&Ctx::new(paths)?, folder, id, None).await,
+        ["cf", "add", folder, id, file] => commands::cf_add(&Ctx::new(paths)?, folder, id, Some(file)).await,
+        ["create", name, mc] => commands::create(&paths, name, mc, o.loader.as_deref()),
+        ["manual", folder] => commands::manual(&paths, folder, o.data.clone()),
         ["instances"] => commands::instances(&paths),
         ["legacy"] => {
             let legacy = match &o.data {
@@ -119,7 +132,7 @@ async fn main() -> Result<()> {
             _ => bail!("migrate: --from <dizin> ve --to <dizin> gerekli"),
         },
         ["launch"] if o.instance.is_some() => {
-            let opts = LaunchOpts { folder: o.instance.clone().unwrap(), smoke: o.smoke, verify: o.verify, world: o.world.clone() };
+            let opts = LaunchOpts { folder: o.instance.clone().unwrap(), smoke: o.smoke, verify: o.verify, world: o.world.clone(), offline: o.user.clone() };
             commands::launch_instance(&Ctx::new(paths)?, opts).await
         }
         [cmd @ ("install" | "argv" | "launch"), version] => dev(&o, &paths, cmd, version).await,

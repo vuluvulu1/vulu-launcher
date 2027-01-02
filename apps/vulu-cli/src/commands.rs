@@ -212,14 +212,69 @@ pub async fn pack_install(ctx: &Ctx, key: &str, update: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn import(paths: &Paths, path: &std::path::Path) -> Result<()> {
+pub async fn import(paths: Paths, path: &std::path::Path) -> Result<()> {
     let cancel = CancellationToken::new();
-    let log = |s: &str, pct: Option<u8>| if pct.is_none() { eprintln!("{s}") };
+    let job = Job { cancel: &cancel, log: &say };
     let store = InstanceStore::new(&paths.instances());
-    let Some(i) = vulu_core::prism::import(&store, path, &Job { cancel: &cancel, log: &log })? else { bail!("Prism, MultiMC ya da Technic paketi değil") };
-    println!("{}: {} {} {}", i.meta.folder, i.meta.mc_version, i.meta.loader, i.meta.loader_version.as_deref().unwrap_or(""));
-    for u in &i.unsupported {
-        println!("  desteklenmiyor: {u}");
+    if let Some(i) = vulu_core::prism::import(&store, path, &job)? {
+        report(&i.meta);
+        for u in &i.unsupported {
+            println!("  desteklenmiyor: {u}");
+        }
+        return Ok(());
+    }
+    let ctx = Ctx::new(paths)?;
+    ctx.require_login().await?;
+    report(&vulu_core::cf_modpack::import_zip(&ctx.net, &store, path, &job).await?);
+    Ok(())
+}
+
+fn say(s: &str, pct: Option<u8>) {
+    if pct.is_none() {
+        eprintln!("{s}");
+    }
+}
+
+fn report(m: &vulu_core::InstanceMeta) {
+    println!("{}: {} {} {}  {} içerik", m.folder, m.mc_version, m.loader, m.loader_version.as_deref().unwrap_or(""), m.content.len());
+    for p in &m.pending_manual {
+        println!("  elle indirilecek: {} → {}/{}  ({})", p.title, p.folder, p.file_name, p.url);
+    }
+}
+
+fn number(s: &str) -> Result<u32> {
+    s.parse().with_context(|| format!("sayı olmalı: {s}"))
+}
+
+pub async fn cf_install(ctx: &Ctx, id: &str, file: Option<&str>) -> Result<()> {
+    ctx.require_login().await?;
+    let cancel = CancellationToken::new();
+    let job = Job { cancel: &cancel, log: &say };
+    report(&vulu_core::cf_modpack::install_modpack(&ctx.net, &ctx.store(), number(id)?, file.map(number).transpose()?, &job).await?);
+    Ok(())
+}
+
+pub async fn cf_add(ctx: &Ctx, folder: &str, id: &str, file: Option<&str>) -> Result<()> {
+    ctx.require_login().await?;
+    let cancel = CancellationToken::new();
+    let job = Job { cancel: &cancel, log: &say };
+    let (done, manual) = vulu_core::content::install_cf(&ctx.net, &ctx.store(), folder, number(id)?, file.map(number).transpose()?, &job).await?;
+    println!("kuruldu: {done:?}");
+    println!("elle: {manual:?}");
+    Ok(())
+}
+
+pub fn create(paths: &Paths, name: &str, mc: &str, loader: Option<&str>) -> Result<()> {
+    let (loader, version) = loader.map_or(("vanilla", None), |l| l.split_once(':').map_or((l, None), |(l, v)| (l, Some(v))));
+    report(&InstanceStore::new(&paths.instances()).create_custom(name, mc, loader, version)?);
+    Ok(())
+}
+
+pub fn manual(paths: &Paths, folder: &str, dir: Option<std::path::PathBuf>) -> Result<()> {
+    use vulu_core::manual;
+    let dirs = dir.map_or_else(manual::download_dirs, |d| vec![d]);
+    for (m, s) in manual::place(&InstanceStore::new(&paths.instances()), folder, &dirs)? {
+        println!("{}: {s:?}", m.file_name);
     }
     Ok(())
 }
@@ -263,18 +318,24 @@ pub struct LaunchOpts {
     pub smoke: bool,
     pub verify: bool,
     pub world: Option<String>,
+    /// Girişsiz, bu adla çevrimdışı.
+    pub offline: Option<String>,
 }
 
 /// Instance'ı vulu oturumu ve skinlerle açar (akış `vulu_play::launch`'ta).
 pub async fn launch_instance(ctx: &Ctx, o: LaunchOpts) -> Result<()> {
-    let acc = ctx.require_login().await?;
+    let offline = o.offline.is_some();
+    let account = match o.offline {
+        Some(u) => u,
+        None => ctx.require_login().await?.username,
+    };
     let settings = Settings::load(&ctx.paths.settings()).unwrap_or_default();
     let play = vulu_play::Play {
         net: &ctx.net,
         paths: &ctx.paths,
         settings: &settings,
-        account: &acc.username,
-        offline: false,
+        account: &account,
+        offline,
         existing: if o.verify { Existing::Hash } else { Existing::Size },
         quick_play_world: o.world,
         quick_play_server: None,
