@@ -10,7 +10,7 @@ yükleme, iptal); controller yeni `Cmd`'lerle bunu iş/ilerleme deseniyle çağ�
 
 **Tech Stack:** Rust 2024, `zip` 9 (workspace), Slint 1.19, tokio, `vulu_core::fsutil::resolve_inside`.
 
-**Spec:** `docs/superpowers/specs/2026-12-11-f5a-dunya-yedekleri-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-11-f5a-world-backups-design.md`
 
 ## Global Constraints
 
@@ -95,5 +95,5 @@ ve güncelleme yapılmaz.
 - [ ] **Step 2–4:** FAIL → uygula → `cargo test -p vulu` PASS.
 - [ ] **Step 5:** Tam kontrol (Global Constraints'teki üç komut) → yeşil. Canlı: `cargo run -p vulu` dev kökünde (gerçek veriye
   dokunmadan) bir instance'ta dünya oluşturmak gerekmez — sahte `saves/Deneme/level.dat` koyup galeriyi aç, yedekle, geri yükle;
-  vulu penceresine kırpılmış görüntü `docs/olcumler/f5/yedekler.png` (tam ekran görüntüsünü sil).
+  vulu penceresine kırpılmış görüntü `docs/measurements/f5/backups.png` (tam ekran görüntüsünü sil).
 - [ ] **Step 6:** Commit `vulu: yedek galerisi — yedekle, geri yükle, sil, klasörü aç`.

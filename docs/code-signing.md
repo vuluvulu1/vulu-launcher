@@ -66,7 +66,7 @@ olarak "SignPath Foundation" görünür. Uyarının ilk günden kaybolması kesi
 3. `vulu-windows-signed` çıktısını indir ve aç.
 4. ```bash
    VULU_ALLOW_PUBLISH=1 VULU_RS_DIR=/srv/vulu-releases/rs \
-     tools/publish-release.sh --version X --notes-file docs/surumler/X.md --windows-exe vulu-X.exe --publish
+     tools/publish-release.sh --version X --notes-file docs/releases/X.md --windows-exe vulu-X.exe --publish
    ```
 
 İmza dosyanın özetini değiştirir. Bu yüzden önce Authenticode imzası atılır, güncelleme beslemesi sonra yazılır; betik bu

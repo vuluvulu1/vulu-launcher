@@ -12,7 +12,7 @@ ve kenarsız bir pencerede, kendi wgpu cihazıyla çizilir. Karar ayrı ve saf b
 **Teknolojiler:** Rust 2024, Slint 1.19.1 (`unstable-winit-030`), winit 0.30.13 (`slint::winit_030` üzerinden),
 wgpu 30.0.2, WGSL, naga (yalnız test).
 
-**Tasarım belgesi:** `docs/superpowers/specs/2026-12-20-paket-gecisi-efekti-design.md` (bölüm numaraları aşağıda "§" ile).
+**Tasarım belgesi:** `docs/superpowers/specs/2026-12-20-pack-transition-effect-design.md` (bölüm numaraları aşağıda "§" ile).
 Görsel referans: `.superpowers/brainstorm/paket-gecisi-v3.html`, `fs-J` shader'ı ve ortak GLSL yardımcıları (h21, h22,
 vn, fbm, S, goldRamp, glowText, rot).
 
@@ -321,7 +321,7 @@ bunu bir artırır.
 ### Task 8: Ölçüm ve kayıt
 
 **Dosyalar:**
-- Oluştur: `docs/olcumler/fx.md`
+- Oluştur: `docs/measurements/fx.md`
 - Oluştur (isteğe bağlı, ölçüm kolaylığı): `VULU_FX_PROBE=1` ortam değişkeniyle efekt sırasında kare ve ekran kartı
   sürelerini `eprintln!` eden kod, `fx/gpu.rs` içinde (yalnız ortam değişkeni varken)
 
@@ -331,4 +331,4 @@ bunu bir artırır.
   Bellek için Görev Yöneticisi "Bellek (etkin özel çalışma kümesi)" ve "Kaydedilen boyut"; ikisi de yazılır.
 - [ ] **Adım 2: Yaz:** ölçümler, Görev 7'nin elle kontrol listesinin sonuçları ve uyarlanır ölçeğin bu makinede
   seçtiği değer. Bellek farkı kullanıcıya gösterilecek (tasarıma göre kabul kararı onun).
-- [ ] **Adım 3: Commit** `-- docs/olcumler/fx.md apps/vulu/src/fx/gpu.rs`.
+- [ ] **Adım 3: Commit** `-- docs/measurements/fx.md apps/vulu/src/fx/gpu.rs`.

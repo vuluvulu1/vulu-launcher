@@ -1,4 +1,4 @@
-// Üretildi: tools/imza/uret.py (kaynak: eski launcher Shared/ScriptTitle.Letters.cs). Elle düzenlemeyin.
+// Üretildi: tools/signature/generate.py (kaynak: eski launcher Shared/ScriptTitle.Letters.cs). Elle düzenlemeyin.
 
 /// Harfler, yazılış sırasıyla (viewBox: x -3, y -650, 1320 × 670).
 pub const LETTERS: &[&str] = &[

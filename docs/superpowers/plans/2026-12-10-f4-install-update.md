@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 2024, Slint 1.19, tokio, reqwest (vulu-net), p256 (ECDSA), sha2, winreg + mslnk (yalnız Windows), winresource (build).
 
-**Spec:** `docs/superpowers/specs/2026-12-10-f4-kurulum-guncelleme-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-10-f4-install-update-design.md`
 
 ## Global Constraints
 - C# beslemelerine (`releases/release.json`, `release-linux.json`) dokunulmaz; Rust beslemeleri `https://vuluvulu.com.tr/releases/rs/` altında: `vulu-windows.json`, `vulu-linux.json`, `vulu-windows-beta.json`, `vulu-linux-beta.json`, her birinin yanında `.sig`.
@@ -167,7 +167,7 @@
 
 - [ ] **Step 1: Failing tests:** `decide_modes` (bayraklar, kurulu/kurulmamış exe), `setup_blocks_install_on_blocker` (Slint testing backend: engelleyici varken Kur `enabled=false`), `uninstall_default_keeps_data`, `po_covers_all_tr_strings`.
 - [ ] **Step 2–4:** FAIL → uygula → PASS.
-- [ ] **Step 5: Canlı (Linux):** `target/release/vulu` dosyasını scratchpad'e kopyala, çalıştır → kurulum penceresi; `XDG_DATA_HOME`/`HOME` scratchpad'e yönlendirilmiş geçici köke kur (gerçek menüye dokunmamak için); `.desktop` içeriğini ve exe'yi doğrula; vulu penceresi kırpılmış ekran görüntüsü `docs/olcumler/f4/kurulum.png`.
+- [ ] **Step 5: Canlı (Linux):** `target/release/vulu` dosyasını scratchpad'e kopyala, çalıştır → kurulum penceresi; `XDG_DATA_HOME`/`HOME` scratchpad'e yönlendirilmiş geçici köke kur (gerçek menüye dokunmamak için); `.desktop` içeriğini ve exe'yi doğrula; vulu penceresi kırpılmış ekran görüntüsü `docs/measurements/f4/install.png`.
 - [ ] **Step 6:** Commit `vulu: kendini kuran tek dosya — kurulum ve kaldırma pencereleri, uygulama simgesi`.
 
 ### Task 10: Güncelleme arayüzü ve akışı
@@ -188,14 +188,14 @@
 
 ### Task 11: Yayın araçları ve uçtan uca yerel deneme
 
-**Files:** Create `tools/publish-release.sh`, `tools/local-test.sh`, `tools/install.sh`, `docs/olcumler/f4.md`, `docs/olcumler/f4/*.png`; Modify `README.md`, `.gitignore` (`artifacts/`)
+**Files:** Create `tools/publish-release.sh`, `tools/local-test.sh`, `tools/install.sh`, `docs/measurements/f4.md`, `docs/measurements/f4/*.png`; Modify `README.md`, `.gitignore` (`artifacts/`)
 
 **Interfaces:**
 - `publish-release.sh --version V --notes-file F [--beta] (--local|--publish)`: `cargo test --workspace`, Linux release + `tools/build-windows.sh` release, asset adları `vulu-V-x86_64` / `vulu-V.exe`, `vulu-sign feed` + `vulu-sign sign` her besleme için, `artifacts/release/V/` ve `artifacts/release/latest/`; `--beta` yalnız `-beta` beslemelerini yazar, kararlı sürüm ikisini de yazar. `--publish` VDS `releases/rs/` (scp) + `gh release create v<V> --repo vuluvulu1/vulu-launcher` — **F4'te çalıştırılmaz**, betikte `--publish` F8'e kadar `VULU_ALLOW_PUBLISH=1` olmadan reddedilir.
 - `local-test.sh`: `python3 -I -m http.server 5319 --bind 127.0.0.1 --directory artifacts/release`.
 - `install.sh` (POSIX sh): `VULU_UPDATE_FEED` ya da canlı besleme → `asset`, `sha256` (python3 olmadan: `sed`), indir, `sha256sum -c`, `chmod +x`, `"$tmp" --install --quiet`.
 
-- [ ] **Step 1: Uçtan uca (Linux, yerel besleme, geçici `HOME`/`XDG_DATA_HOME`), her biri `docs/olcumler/f4.md`'ye çıktısıyla:**
+- [ ] **Step 1: Uçtan uca (Linux, yerel besleme, geçici `HOME`/`XDG_DATA_HOME`), her biri `docs/measurements/f4.md`'ye çıktısıyla:**
   1. `publish-release.sh --version 0.40.0 --local` ve `0.40.1 --local` (deneme numaraları, F8'de yayın numarası seçilir).
   2. `install.sh` ile 0.40.0 kur → `.desktop`, exe, `install.json`.
   3. 0.40.0'ı aç → şerit "0.40.1 hazır" → Güncelle → yeni süreç 0.40.1, `vulu.old` sağlıktan sonra silindi.
@@ -204,5 +204,5 @@
   6. Beta: `0.40.2-beta.1 --beta` → kararlı kanalda görünmez, beta açılınca görünür.
   7. `vulu --uninstall` → veri kaldı; "verileri de sil" ile ikinci deneme → veri kökü silindi.
   8. Gerçek `~/.local/share/vuluLauncher` ve gerçek menü klasörü öncesi/sonrası değişmedi (`find -newer` boş).
-- [ ] **Step 2:** `docs/olcumler/f4.md`: sonuçlar, boyutlar, "Windows'ta denenmedi" listesi, F8'e kalanlar (0.31 köprüsü, canlı yayın, Windows denemesi, devralmayı açma).
+- [ ] **Step 2:** `docs/measurements/f4.md`: sonuçlar, boyutlar, "Windows'ta denenmedi" listesi, F8'e kalanlar (0.31 köprüsü, canlı yayın, Windows denemesi, devralmayı açma).
 - [ ] **Step 3:** check.sh → CHECK-OK. Commit `F4: yayın araçları, Linux tek satır kurulum, uçtan uca yerel deneme notları`.

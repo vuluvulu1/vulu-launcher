@@ -1,7 +1,7 @@
 # Geliştirme
 
-vulu Launcher Rust ile yazıldı; arayüzü [Slint](https://slint.dev). Ölçümler ve aşama notları `olcumler/`, sürüm notları
-`surumler/` klasöründe; Windows imzalama hazırlığı: [kod-imzalama.md](kod-imzalama.md).
+vulu Launcher Rust ile yazıldı; arayüzü [Slint](https://slint.dev). Ölçümler ve aşama notları `measurements/`, sürüm notları
+`releases/` klasöründe; Windows imzalama hazırlığı: [code-signing.md](code-signing.md).
 
 ## Düzen
 
@@ -36,9 +36,9 @@ tools/local-test.sh                                                        # htt
 VULU_UPDATE_FEED=http://127.0.0.1:5319/latest/vulu-linux.json sh tools/install.sh
 curl -fsSL https://vuluvulu.com.tr/releases/rs/install.sh | sh             # canlı kurulum (Linux)
 VULU_ALLOW_PUBLISH=1 VULU_RS_DIR=/srv/vulu-releases/rs \
-  tools/publish-release.sh --version X --notes-file docs/surumler/X.md --publish   # canlı yayın: VDS + GitHub
+  tools/publish-release.sh --version X --notes-file docs/releases/X.md --publish   # canlı yayın: VDS + GitHub
 ```
 
 İndirme: Windows https://vuluvulu.com.tr/api/download/windows, Linux tek satır komut yukarıda (site: /launcher).
 `--publish` yanlışlıkla çalıştırmaya karşı `VULU_ALLOW_PUBLISH=1` olmadan reddedilir. Derleme `VULU_VERSION=<sürüm>` ile yapılır
-(çalışan sürümün tek kaynağı `vulu-core::VERSION`). Uçtan uca yerel deneme sonuçları: `docs/olcumler/f4.md`.
+(çalışan sürümün tek kaynağı `vulu-core::VERSION`). Uçtan uca yerel deneme sonuçları: `docs/measurements/f4.md`.

@@ -19,7 +19,7 @@ pub const MASK_PNG: &[u8] = include_bytes!("../../assets/fx/vulu-exclusive.png")
 pub const KUANTUM_WGSL: &str = include_str!("kuantum.wgsl");
 
 /// El yazısı "vulu exclusive": 1024×512 RGBA (vulu, exclusive, ikisinin bulanığı).
-pub const YAZI_PNG: &[u8] = include_bytes!("../../assets/fx/kuantum-yazi.png");
+pub const YAZI_PNG: &[u8] = include_bytes!("../../assets/fx/quantum-wordmark.png");
 
 #[cfg(test)]
 mod koridor_tests;

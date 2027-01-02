@@ -622,7 +622,7 @@ mod tests {
     fn decodes_mp3_ogg_and_adts_aac_files() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let net = Net::new().unwrap();
-        for name in ["ton.mp3", "ton.ogg", "ton.aac"] {
+        for name in ["tone.mp3", "tone.ogg", "tone.aac"] {
             let s = sink();
             let started = AtomicBool::new(false);
             decode(Source::File(asset(name)), rt.handle(), &net, &s, &|| started.store(true, Ordering::SeqCst)).unwrap();
@@ -637,7 +637,7 @@ mod tests {
     #[test]
     fn streams_from_http_without_seeking() {
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let body = std::fs::read(asset("ton.mp3")).unwrap();
+        let body = std::fs::read(asset("tone.mp3")).unwrap();
         let srv = rt.block_on(vulu_net::testsrv::serve(move |_, _| vulu_net::testsrv::Reply {
             status: 200,
             content_type: "audio/mpeg",
@@ -655,7 +655,7 @@ mod tests {
     #[test]
     fn chained_ogg_stream_keeps_playing() {
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let body = std::fs::read(asset("zincir.ogg")).unwrap();
+        let body = std::fs::read(asset("chained.ogg")).unwrap();
         let srv = rt.block_on(vulu_net::testsrv::serve(move |_, _| vulu_net::testsrv::Reply {
             status: 200,
             content_type: "application/ogg",

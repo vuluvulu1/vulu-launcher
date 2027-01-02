@@ -16,7 +16,7 @@ Tek dosya, yönetici izni istemez. Rust ile yazıldı.
 
 <br>
 
-<img src="docs/gorseller/ana-ekran.jpg" alt="Ana ekran: solda paketler, ortada seçili paketin manzarası ve Oyna düğmesi, altta radyo" width="92%" />
+<img src="docs/images/home-screen.jpg" alt="Ana ekran: solda paketler, ortada seçili paketin manzarası ve Oyna düğmesi, altta radyo" width="92%" />
 
 </div>
 

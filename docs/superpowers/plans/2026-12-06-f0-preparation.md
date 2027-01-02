@@ -9,7 +9,7 @@
 
 **Tech Stack:** Rust 1.100.1 (edition 2024), slint 1.19, tokio 1.54, cargo-xwin, x86_64-pc-windows-msvc.
 
-**Spec:** `docs/superpowers/specs/2026-12-06-f0-hazirlik-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-06-f0-preparation-design.md`
 
 ## Global Constraints
 
@@ -90,11 +90,11 @@
 
 - [ ] Kullanıcıdan çalışan launcher'ı kapatmasını iste (tek kopya kilidi).
 - [ ] `dotnet build -c Debug`; `VULU_PERF=<scratchpad>/perf-N.json` ile 1 soğuk + 4 sıcak açılış; sonuçların medyanı.
-- [ ] vulu resmi (26.3 Fabric) ve kurulu bir Forge/NeoForge paketini aç → StartInfo satırlarını `docs/olcumler/f0-startinfo/*.txt` olarak kaydet (token/UUID `<TOKEN>`/`<UUID>` ile maskelenir).
+- [ ] vulu resmi (26.3 Fabric) ve kurulu bir Forge/NeoForge paketini aç → StartInfo satırlarını `docs/measurements/f0-startinfo/*.txt` olarak kaydet (token/UUID `<TOKEN>`/`<UUID>` ile maskelenir).
 - [ ] Yamayı geri al: `git -C ~/proje/vulu-launcher checkout -- Core/Services/GameLauncher.cs`; `git status --short` boş.
 
 ### Task 7: Ölçüm notu
 
-- [ ] `docs/olcumler/f0.md`: tablo (0.30.2 ↔ prototip: boyut, açılış, bellek), yöntem, makine (Fedora 45, çekirdek, GPU), sapmalar.
+- [ ] `docs/measurements/f0.md`: tablo (0.30.2 ↔ prototip: boyut, açılış, bellek), yöntem, makine (Fedora 45, çekirdek, GPU), sapmalar.
 - [ ] Paylaşılan not klasörüne `f0-olcumler.md` (kısa özet + repo yolu).
 - [ ] Commit: `F0: başlangıç ölçümleri`

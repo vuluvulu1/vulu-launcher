@@ -6,7 +6,7 @@
 **Architecture:** API'ye rotasyonlu yenileme token'ı; `vulu-net` yedekli bağlantı + dayanıklı indirici; `vulu-auth`
 giriş/keyring/oyun oturumu/authlib-injector; `vulu-core` yollar/ayarlar/instance deposu/paket uygulama; `vulu-cli` komutları.
 **Tech Stack:** Express 5 + Mongoose (API); reqwest 0.13, tokio-util (CancellationToken), keyring 3, sha2, rpassword, base64.
-**Spec:** `docs/superpowers/specs/2026-12-06-f2-cekirdek-servisler-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-06-f2-core-services-design.md`
 
 ## Global Constraints
 - Gerçek veri (`~/.local/share/vuluLauncher`) yalnız okunur; yazma `~/.local/share/vulu-rs-dev`.
@@ -47,4 +47,4 @@ giriş/keyring/oyun oturumu/authlib-injector; `vulu-core` yollar/ayarlar/instanc
 **Files:** `apps/vulu-cli/src/main.rs` (komutlar ayrı modüllere bölünür).
 - [ ] `login` (rpassword), `logout`, `whoami`, `pack list|install|update`, `instances`, `legacy`, `launch --instance`.
 - [ ] Kullanıcı `vulu-cli login` yapar; `pack install vulu-resmi`; `launch --instance vulu-resmi --smoke` skinli açılır; yeni süreçte şifresiz `whoami`.
-- [ ] Notlar `docs/olcumler/f2.md`, son inceleme.
+- [ ] Notlar `docs/measurements/f2.md`, son inceleme.

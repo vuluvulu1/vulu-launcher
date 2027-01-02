@@ -3,7 +3,7 @@
 #   apps/vulu/ui/wordmark.slint      sol üstteki ve giriş kartındaki el yazısı "vulu" (sitedeki kısa logoyla aynı)
 # Kaynak: eski C# launcher'ın Shared/ScriptTitle.Letters.cs dosyası (Great Vibes harfleri, yol olarak).
 # Kullanım (repo kökünden):
-#   python3 tools/imza/uret.py ~/proje/vulu-launcher-legacy/Shared/ScriptTitle.Letters.cs
+#   python3 tools/signature/generate.py ~/proje/vulu-launcher-legacy/Shared/ScriptTitle.Letters.cs
 import re, sys
 
 src = open(sys.argv[1]).read()
@@ -11,7 +11,7 @@ src = open(sys.argv[1]).read()
 letters = re.findall(r'"(M[^"]+)"', src)[:4]
 VX, VY, VW, VH = -3, -650, 1320, 670
 
-rs = ['// Üretildi: tools/imza/uret.py (kaynak: eski launcher Shared/ScriptTitle.Letters.cs). Elle düzenlemeyin.',
+rs = ['// Üretildi: tools/signature/generate.py (kaynak: eski launcher Shared/ScriptTitle.Letters.cs). Elle düzenlemeyin.',
       '',
       f'/// Harfler, yazılış sırasıyla (viewBox: x {VX}, y {VY}, {VW} × {VH}).',
       'pub const LETTERS: &[&str] = &[']
@@ -21,7 +21,7 @@ open('apps/vulu/src/signature_paths.rs', 'w', encoding='utf-8', newline='\n').wr
 
 # Kısa logo: harfler tek yolda
 short = ' '.join(letters)
-open('apps/vulu/ui/wordmark.slint', 'w', encoding='utf-8', newline='\n').write(f'''// Üretildi: tools/imza/uret.py (Great Vibes harfleri, sitedeki logoyla aynı). Elle düzenlemeyin.
+open('apps/vulu/ui/wordmark.slint', 'w', encoding='utf-8', newline='\n').write(f'''// Üretildi: tools/signature/generate.py (Great Vibes harfleri, sitedeki logoyla aynı). Elle düzenlemeyin.
 /// El yazısı "vulu". Genişlik verilir, yükseklik orandan gelir; rengi tema verir.
 export component Wordmark inherits Rectangle {{
     in property <brush> ink;

@@ -40,7 +40,7 @@ kendi efektini getirir.
 - Slint 1.19 (winit arka ucu, varsayılan yazılım çizici; `gpu` özelliği isteğe bağlı femtovg). Rust 2024.
 - `winit 0.30.13` Slint üzerinden zaten derleniyor; `wgpu` ise yalnız `Cargo.lock`'ta (i-slint-core'un isteğe bağlı
   bağımlılığı), uygulamada derlenmiyor. Yeni bağımlılık olarak `wgpu 30` (kilitteki sürüm) eklenir. Arka uçlar kırpılır:
-  Windows yalnız DX12, Linux Vulkan + GL. Eklenen ikili boyutu ölçülüp `docs/olcumler/fx.md`'ye yazılır. winit türleri
+  Windows yalnız DX12, Linux Vulkan + GL. Eklenen ikili boyutu ölçülüp `docs/measurements/fx.md`'ye yazılır. winit türleri
   Slint'in `slint::winit_030` yeniden dışa aktarımından alınır ki iki ayrı winit derlenmesin.
 - Slint'in winit erişimi (`CustomApplicationHandler`, `WinitWindowAccessor`, `invoke_from_active_event_loop`) yalnız
   `unstable-winit-030` özelliğiyle açılır. Bu da kararsız bir API, ama `unstable-wgpu-30`'dan çok daha dar.
@@ -160,7 +160,7 @@ zaman çizelgesini bu eşlemeye ekler. Bugün yalnız bir tema var; eşleme şim
 
 ### 9. Ölçüm (birleştirmeden önce, bu Windows PC'de)
 
-`docs/olcumler/fx.md`'ye yazılır:
+`docs/measurements/fx.md`'ye yazılır:
 - Efekt sırasında kare süresi (ortalama, en kötü %5), 880×540 ve tam ekranlı pencerede.
 - Efekt sırasında işlemci kullanımı.
 - Bellek: boşta, efekt sırasında, efektten 30 sn sonra (cihaz bırakıldıktan sonra). Windows'ta sürücü dosyaları cihaz

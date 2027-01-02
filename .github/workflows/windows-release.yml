@@ -1,6 +1,6 @@
 # Windows exe'sini ve Linux ikilisini kaynaktan derler, exe'yi SignPath ile imzalatır. Hiçbir şey yayınlamaz: dosyalar bu
 # çalışmanın çıktısı olarak kalır, yayın tools/publish-release.sh --windows-exe --linux-bin ile yapılır.
-# Kurulum: docs/kod-imzalama.md
+# Kurulum: docs/code-signing.md
 name: Windows release build
 
 on:

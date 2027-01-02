@@ -69,5 +69,5 @@ ManualBody açılır.
 - [ ] Failing tests: state geçitleri (iş sürerken Kur/Değiştir None, oyun açıkken Değiştir None), sonuç sayfalaması,
   `po_covers_all_tr_strings`. → FAIL → uygula → `cargo test -p vulu` PASS.
 - [ ] Tam kontrol yeşil. Canlı (dev kökü, gerçek veri değil, oturum açık): bir modpack ara, ayrıntıyı aç; küçük bir modpack
-  kur (uzun sürerse iptal yolunu dene); vulu penceresine kırpılmış görüntüler `docs/olcumler/f5/curseforge-*.png`.
+  kur (uzun sürerse iptal yolunu dene); vulu penceresine kırpılmış görüntüler `docs/measurements/f5/curseforge-*.png`.
 - [ ] Commit `vulu: CurseForge arama, modpack kurma, zip içe aktarma, sürüm değiştirme`.

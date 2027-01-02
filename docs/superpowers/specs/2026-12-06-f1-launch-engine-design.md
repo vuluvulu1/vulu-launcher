@@ -1,6 +1,6 @@
 # F1 — Oyun başlatma motoru (tasarım), 2026-12-06
 
-Kaynak: Rust yeniden yazım raporu bölüm 3 (oyun başlatma) ve 6 (F1 satırı); F0 ölçümleri `docs/olcumler/f0.md`.
+Kaynak: Rust yeniden yazım raporu bölüm 3 (oyun başlatma) ve 6 (F1 satırı); F0 ölçümleri `docs/measurements/f0.md`.
 
 ## Amaç
 CmlLib.Core 4.0.6 + CmlLib.Core.Installer.Forge 2.0.0'ın yaptığını Rust'ta açıkça yazmak: sürüm bilgisi, kurallar, kütüphaneler,

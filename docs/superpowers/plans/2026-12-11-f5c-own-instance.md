@@ -7,7 +7,7 @@
 **Architecture:** Sürüm katalogları `crates/vulu-launch` (ya da `vulu-core/src/catalog.rs`); içerik mantığı `crates/vulu-core/src/content.rs`;
 CF içerik kurulumu `curseforge.rs`'e ek; controller yeni `Cmd`'ler; iki Slint katmanı (oluştur, içerik) + arama katmanının yeniden kullanımı.
 
-**Spec:** `docs/superpowers/specs/2026-12-11-f5c-kendi-instance-design.md`. Davranış kaynağı (salt okunur):
+**Spec:** `docs/superpowers/specs/2026-12-11-f5c-own-instance-design.md`. Davranış kaynağı (salt okunur):
 `~/proje/vulu-launcher-legacy/Core/Services/GameLauncher.cs` (MinecraftVersionsAsync, LoaderVersionsAsync, LegacyNeoForge),
 `Core/LauncherApp.Instances.cs`, `Core/Services/CurseForgeService.cs` (InstallAsync, InstallRecursiveAsync, CompatibleFilesAsync),
 `Core/LauncherApp.CurseForge.cs` (PlaceManualAsync), `Core/Services/InstanceStore.cs`.
@@ -70,6 +70,6 @@ Kurulum mevcut iş şeridiyle; bitince içerik listesi yenilenir; elle-indir var
 - [ ] Failing tests: state geçitleri (oyun açıkken ve iş sürerken değişiklik None; paket instance'ında düğme yok; kilitli öğede
   sil/kapat yok; silme iki adımlı), `po_covers_all_tr_strings`. → FAIL → uygula → `cargo test -p vulu` PASS.
 - [ ] Tam kontrol yeşil. Canlı (dev kökü, oturum açık): Fabric instance oluştur, küçük bir mod ara ve kur (bağımlılığıyla),
-  kapat-aç, sil; deneme instance'ını sonra sil. Görüntüler vulu penceresine kırpılmış `docs/olcumler/f5/icerik-*.png`
+  kapat-aç, sil; deneme instance'ını sonra sil. Görüntüler vulu penceresine kırpılmış `docs/measurements/f5/icerik-*.png`
   (tıklanamıyorsa testlerle doğrula ve söyle).
 - [ ] Commit `vulu: kendi instance oluşturma ve içerik ekranı`.

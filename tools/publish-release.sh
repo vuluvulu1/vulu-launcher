@@ -11,7 +11,7 @@
 #
 # --linux-only: Windows derlemesini ve .exe/besleme çıktısını atlar (yalnız yerel deneme; --publish ile kullanılamaz).
 # --windows-exe <dosya>: Windows derlemesi yerine GitHub Actions'ta derlenip SignPath ile imzalanmış exe kullanılır
-#            (docs/kod-imzalama.md). Dosya adı vulu-<sürüm>.exe olmalı ve Authenticode imzası taşımalı. Besleme özeti
+#            (docs/code-signing.md). Dosya adı vulu-<sürüm>.exe olmalı ve Authenticode imzası taşımalı. Besleme özeti
 #            imzalı dosyadan hesaplanır; imza sonradan eklenirse güncelleme özeti tutmaz.
 # --unsigned-exe: --windows-exe imzasız olabilir (SignPath kabul edilene kadar; besleme imzası yine zorunlu).
 # --linux-bin <dosya>: Linux derlemesi yerine GitHub Actions'ta derlenen ikili (vulu-<sürüm>-x86_64). Yayın Windows'tan

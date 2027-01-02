@@ -37,7 +37,7 @@ Bitti: prototip Linux ve Windows için derleniyor; başlangıç ölçümleri bir
    ve varsa bir Forge paketi için komut satırı yakalanır → F1 altın örnekleri. Yama commit edilmez, sonunda
    yalnız yamalanan dosya `git checkout -- <dosya>` ile geri alınır (repoda başka açık değişiklik yok, 75b0f59).
    Not: tek kopya kilidi yüzünden çalışan launcher kapatılmalı (kullanıcıdan istenecek).
-5. **Not**: ölçümler `docs/olcumler/f0.md` (repo) + paylaşılan notlar klasörüne kısa özet.
+5. **Not**: ölçümler `docs/measurements/f0.md` (repo) + paylaşılan notlar klasörüne kısa özet.
 
 ## Kapsam dışı
 Gerçek ağ/giriş/başlatma kodu (F1–F2), kurulum penceresi, imzalayıcının gerçek işi (`vulu-sign` yalnız iskelet;

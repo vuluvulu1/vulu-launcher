@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 
 [features]
-# F3 ölçümü (docs/olcumler/f3.md): yazılım çizici 720×440'ta ekran hızını tutuyor, bellekte ~4 kat hafif → varsayılan.
+# F3 ölçümü (docs/measurements/f3.md): yazılım çizici 720×440'ta ekran hızını tutuyor, bellekte ~4 kat hafif → varsayılan.
 default = []
 # isteğe bağlı femtovg (OpenGL)
 gpu = ["slint/renderer-femtovg"]
