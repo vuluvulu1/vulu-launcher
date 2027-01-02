@@ -213,6 +213,10 @@ pub fn build(v: &Version, libs: &[LibFile], ctx: &LaunchContext, env: &Env) -> c
 
     let mut args: Vec<String> = ctx.agent_jvm.clone();
     expand(&arguments.jvm, &env, &vars, &mut args);
+    // Forge 1.20.3-49.0.2 yerini söylemeden `libraries` klasörünü çalışma klasöründe arar; instance'ta o klasör yok
+    if main_class.starts_with("net.minecraftforge.bootstrap.") && !args.iter().any(|a| a.starts_with("-DlibraryDirectory=")) {
+        args.push(format!("-DlibraryDirectory={}", lib_dir.display()));
+    }
     // kullanıcı başka çöp toplayıcı seçtiyse G1 ile birlikte Java açılmaz
     let other = crate::jvm::other_collector(&ctx.user_jvm);
     args.extend(CMLLIB_DEFAULT_JVM.iter().filter(|a| !(other && a.contains("G1"))).map(|s| s.to_string()));
@@ -288,6 +292,17 @@ mod tests {
         assert!(!a.iter().any(|s| s.contains("${")), "{a:?}");
         assert!(!a.contains(&"--demo".to_string()));
         assert!(!a.iter().any(|s| s.starts_with("--quickPlay")));
+    }
+
+    #[test]
+    fn forge_bootstrap_is_told_where_the_libraries_are() {
+        let mut v = fixture("26.3.json");
+        let has = |v: &Version| build(v, &[], &ctx(), &linux()).unwrap().args.iter().filter(|a| a.starts_with("-DlibraryDirectory=")).count();
+        assert_eq!(has(&v), 0);
+        v.main_class = Some("net.minecraftforge.bootstrap.ForgeBootstrap".into());
+        assert_eq!(has(&v), 1);
+        v.arguments.as_mut().unwrap().jvm.push(crate::version::Argument::Plain("-DlibraryDirectory=${library_directory}".into()));
+        assert_eq!(has(&v), 1, "yazılıysa ikinci kez verilmez");
     }
 
     #[test]
