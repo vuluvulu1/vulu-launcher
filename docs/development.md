@@ -1,8 +1,8 @@
 # Development
 
-vulu Launcher is written in Rust with a [Slint](https://slint.dev) interface. The other files in this folder are in Turkish:
-release notes are in `releases/`, measurements in `measurements/`. Code signing notes are in [code-signing.md](code-signing.md);
-the SignPath application was rejected, so `vulu.exe` is released without an Authenticode signature.
+vulu Launcher is written in Rust with a [Slint](https://slint.dev) interface. Release notes are in
+`releases/` and older working notes in `measurements/` and `superpowers/`, all in Turkish. `vulu.exe` is released without an
+Authenticode signature, see [code-signing.md](code-signing.md).
 
 **Türkçe:** `crates/` altında launcher'ın parçaları, `apps/` altında launcher, komut satırı aracı ve vulu Admin var.
 `cargo run -p vulu` launcher'ı açar, `cargo test --workspace` testleri çalıştırır. Yayın için sürüm notu yazılır, dosyalar

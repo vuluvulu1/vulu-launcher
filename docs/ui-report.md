@@ -1,88 +1,57 @@
-# Arayüz raporu (26 Aralık 2026)
+# UI report
 
-Karşılaştırılanlar: eski launcher'ın **meşale** teması, Prism, Modrinth App, CurseForge App, GDLauncher ve genel kullanılabilirlik ilkeleri. Diğer launcher'lar denenmedi; bilgiler yazılı kaynaklardan. Kural: gerekmeyen hiçbir şey eklenmez.
+Notes from a comparison on 26 December 2026 of the launcher's interface with the Meşale theme of the older C# launcher, Prism,
+Modrinth App, CurseForge App and GDLauncher. The other launchers were not tried; that part is based on written sources. The
+rule is to add nothing that is not needed.
 
-## İyi olan, dokunulmayacak
+**Türkçe:** 26 Aralık 2026'da arayüzün eski launcher'ın Meşale temasıyla ve başka launcher'larla karşılaştırılmasının
+notları. Bulunan sorunlar 0.32.0'da düzeltildi. Kural: gerekmeyen hiçbir şey eklenmez.
 
-- Paketin dünyası tam ekran, tek büyük Oyna düğmesi. Meşalenin en güçlü yanı da buydu.
-- Paketler solda adlarıyla duruyor; meşaledeki küçük simge şeridinden daha okunur.
-- Reklam yok. Modrinth ve CurseForge uygulamalarında ücretsiz kullanımda var.
-- Sunucular, Topluluk ve Radyo tek tık uzakta, ama Oyna'nın önüne geçmiyor.
+## Keep as it is
 
-## Yanlış yaptıklarımız
+- The pack's artwork fills the window and there is one large Play button.
+- Packs are listed on the left with their names, which is easier to read than a strip of small icons.
+- There are no ads.
+- Servers, Community and Radio are one click away but do not compete with Play.
 
-| Sorun | Neden kötü | Durum |
-| --- | --- | --- |
-| İlk tıklama bazen boşa gidiyordu, ses barı hiç çalışmıyordu | Tıklamanın karşılığı görünmeyince insan bozuk sanıyor | Düzeldi |
-| Kurulumun aşaması ve yüzdesi görünmüyordu | 10 saniyeyi aşan işte yüzde ve iptal gerekir | Düzeldi |
-| Bir kurulum bütün içerik işlerini kilitliyordu | Beklemesi gerekmeyen iş bekletiliyordu | Düzeldi |
-| Çevrimdışıyken Sunucular "topluluk görünmez" diyordu | İleti yanlış yerden söz ediyor | Düzeldi |
-| Ayarlar tek düz listeydi; Discord açma/kapama, seçeneklerle aynı görünüyordu | Neyin seçenek, neyin anahtar olduğu anlaşılmıyor | Deneysel dalda |
-| Başlayan açılış durdurulamıyordu | Yanlış pakete basan beklemek zorunda | Deneysel dalda |
-| Boş sayfalar tek satır yazı (ör. "Bu sekmede içerik yok.") | Ne yapılacağını söylemiyor | Deneysel dalda |
-| Paket ayarlarında RAM seçimi resmin üstünde, "Ayarlardaki" yazısı belirsiz | Zor okunuyor, anlamı tahmin ediliyor | Deneysel dalda |
+## Problems fixed in 0.32.0
 
-## Meşalede olup bizde olmayan
+| Problem | Why it mattered |
+|---|---|
+| The first click was sometimes lost and the volume bar did not work | Without a visible response, people think the program is broken |
+| The stage and percentage of an installation were not shown | Work longer than 10 seconds needs a percentage and a cancel button |
+| One installation blocked all content work | Work that did not need to wait was held up |
+| When offline, Servers said the community was not visible | The message was about the wrong page |
+| Settings were one flat list | Options and on/off switches looked the same |
+| A launch could not be stopped | People who picked the wrong pack had to wait |
+| Empty pages had a single line of text | They did not say what to do next |
+| The memory setting was hard to read and its label was unclear | People had to guess what it meant |
 
-| Özellik | Öneri |
-| --- | --- |
-| Açılırken "12 sn / genelde 40 sn" | Deneysel dalda |
-| Oynama süresi (paket adının altında) | Deneysel dalda |
-| Paket güncellemesinde nelerin değiştiği | Deneysel dalda |
-| Paketleri sürükleyerek sıralama | Sonra; paket sayısı artarsa |
-| Sağ tık menüsü | Sonra; işlemler zaten Paket ayarları'nda |
-| Modrinth'ten kurma | Senin kararın; büyük iş |
-| Ctrl+K arama, bildirim merkezi, ekran görüntüsü akışı, profil ve banner, arayüz boyutu | Ekleme: bloat |
+## Features from the older launcher
 
-## İyi ve kötü arayüz: kullandığımız ölçüler
+| Feature | Status |
+|---|---|
+| Launch time compared with the usual time | Added in 0.32.0 |
+| Play time under the pack name | Added in 0.32.0 |
+| What changed in a pack update | Added in 0.32.0 |
+| Sorting packs by dragging | Added in 0.32.0 |
+| Right-click menu | Added in 0.33.0 |
+| Screenshots | Added in 0.33.0 as a home screen box |
+| Installing from Modrinth | Not planned |
+| Ctrl+K search, notification center, profile banners, interface size | Not planned, unnecessary |
 
-- Her tıklamaya hemen karşılık ver. 10 saniyeyi aşan işte yüzde ve iptal göster; yalnız "Yükleniyor…" yazma.
-- Hemen geçerli olan açık/kapalı ayar anahtar olur, Kaydet düğmesi olmaz. İlgili ayarlar başlık altında toplanır.
-- Yanlış basan kolayca vazgeçebilsin.
-- Ekranda tek ana düğme olsun. Aynı iş iki yerde durmasın.
+## Rules we follow
 
-## Sıradaki, önerdiğim sıra
+- Respond to every click at once. Show a percentage and a cancel button for work longer than 10 seconds, not only "Loading…".
+- A setting that applies immediately is a switch and has no Save button. Related settings share a heading.
+- A wrong click is easy to undo.
+- Each screen has one main button, and the same action is not in two places.
 
-Kalmadı.
-
-## Deneysel dal nasıl çalışır
-
-Dal: `deneysel-arayuz`. Her değişiklik tek kayıttır; `git revert <kayıt>` yalnız onu geri alır.
-
-- `11aba17` ayarlar ekranı
-- `80799a3` Durdur düğmesi
-- `d651ce1` açılış süresi
-- `c8c90cc` Oyna'nın altında çubuk, mod kurulumu sol altta
-- `d347f32` paket ayarlarının üstü ve boş sayfalar
-- `dcd1c15` güncellemede nelerin değiştiği
-- `67f5c5c` oynama süresi
-
-Dal: `deneysel-ozellikler`.
-
-- `0079756` dünyayı Dünyalar sekmesinden doğrudan açma
-- `293bb4a` paketi kopyalama
-- `7ccb5b3` yeni pakete oyun ayarlarını taşıma
-- `52f8a9e` launcher'dan arkadaş ekleme
-- `4a9b21c` Windows bildirimi (Ayarlar'dan kapatılır)
-
-Dal: `deneysel-paket-ayarlari` (önceki dalın üstünde; eski launcher'la karşılaştırmadan seçilenler).
-
-- `7ef96fc` pakete simge, arka plan ve logo
-- `b690fb7` paketin adını ve sürümlerini sonradan değiştirme
-- `4da8704` pakete özel Java, Java argümanları, pencere boyutu, tam ekran
-- `3e58a5e` bellek uyarısı
-- `e56bc18` çökme kartından modu kapatma
-- `2417030` içerikte arama, birden çok modu seçme
-- `184e34c` paketleri sürükleyerek sıralama
-- `4e75dea` oyun açılınca küçültme (Ayarlar'da, kapalı gelir)
-- `8376985` depolama: kaplanan yer ve temizlik
-- `615e861` sürükleme testi ve küçük yerleşim düzeltmeleri
-
-## Kaynaklar
+## Sources
 
 - [NN/g: Progress indicators](https://nngroup.com/articles/progress-indicators)
 - [NN/g: Ten usability heuristics](https://www.nngroup.com/articles/ten-usability-heuristics/)
 - [Microsoft: Guidelines for app settings](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings)
 - [Microsoft: Toggle switches](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/toggles)
-- [Minecraft launcher karşılaştırması (2024)](https://mick235711.github.io/2024/11/26/minecraft-launcher-comparison)
-- [Modrinth App ve Prism (2026)](https://space-node.net/blog/modrinth-app-vs-prism-launcher-2026): sunucu satan bir firmanın yazısı
+- [Minecraft launcher comparison (2024)](https://mick235711.github.io/2024/11/26/minecraft-launcher-comparison)
+- [Modrinth App and Prism (2026)](https://space-node.net/blog/modrinth-app-vs-prism-launcher-2026), written by a company that sells servers
