@@ -1,6 +1,6 @@
 # Privacy policy
 
-This policy covers vulu Launcher (Windows and Linux). Last updated: 2 January 2027. [Türkçe özet](#türkçe-özet)
+This policy covers vulu Launcher (Windows and Linux). Last updated: 2 January 2027.
 
 vulu Launcher contains no advertising, tracking or usage analytics. Error reports (version 0.34.0 and later) are sent only if
 you allow them. The launcher makes the connections below. As with any internet connection, the other side can see your IP
@@ -48,14 +48,14 @@ uninstalling.
 
 https://github.com/vuluvulu1/vulu-launcher/issues (public; do not post personal information).
 
-## Türkçe özet
-
-- Reklam, izleme ve kullanım istatistiği yok. Hata raporu (0.34.0 ve sonrası) yalnız izin verirsen gönderilir; adların, dosya
-  yolların, oturum anahtarların, e-posta ve IP adresleri önce silinir. Ayarlar → Launcher'dan kapatılır.
-- Şifren bilgisayara yazılmaz. vulu sunucusu giriş bilgilerini, çevrimiçi durumunu, açıksa ne oynadığını, paket aramalarını,
-  yüklediğin skini ve sohbet mesajlarını alır.
-- Direkt mesajlar uçtan uca şifrelidir. Sunucu kime ve ne zaman yazdığını görür, içeriğini göremez.
-- Oyun, mod yükleyici ve mod dosyaları kendi kaynaklarından iner; bu siteler IP adresini görebilir. Ely.by, radyo, Discord ve
-  mclo.gs bağlantıları yalnız o özellikler kullanılınca kurulur.
-- Paketler, dünyalar, ayarlar ve günlükler bilgisayarında kalır.
-- Soru ve silme isteği: [GitHub Issues](https://github.com/vuluvulu1/vulu-launcher/issues). Herkese açıktır, kişisel bilgi yazma.
+> **Türkçe:** Reklam, izleme ve kullanım istatistiği yok. Hata raporu (0.34.0 ve sonrası) yalnız izin verirsen gönderilir;
+> adların, dosya yolların, oturum anahtarların, e-posta ve IP adresleri önce silinir. Ayarlar → Launcher'dan kapatılır.
+>
+> Şifren bilgisayara yazılmaz. vulu sunucusu giriş bilgilerini, çevrimiçi durumunu, açıksa ne oynadığını, paket aramalarını,
+> yüklediğin skini ve sohbet mesajlarını alır. Direkt mesajlar uçtan uca şifrelidir: sunucu kime ve ne zaman yazdığını görür,
+> içeriğini göremez.
+>
+> Oyun, mod yükleyici ve mod dosyaları kendi kaynaklarından iner; bu siteler IP adresini görebilir. Ely.by, radyo, Discord ve
+> mclo.gs bağlantıları yalnız o özellikler kullanılınca kurulur. Paketler, dünyalar, ayarlar ve günlükler bilgisayarında kalır.
+>
+> Soru ve silme isteği: [GitHub Issues](https://github.com/vuluvulu1/vulu-launcher/issues). Herkese açıktır, kişisel bilgi yazma.

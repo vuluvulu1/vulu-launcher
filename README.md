@@ -50,10 +50,8 @@ Setup, project layout and release steps: [docs/gelistirme.md](docs/gelistirme.md
 Minecraft is a trademark of Mojang Studios. vulu Launcher is not an official Minecraft product and is not affiliated with
 Mojang or Microsoft.
 
-## Türkçe özet
-
-vulu Launcher, vulu topluluğunun Minecraft: Java Edition launcher'ıdır. Windows ve Linux'ta çalışır. Oynamak için vulu hesabı
-gerekir ve her hesabı bir adminin onaylaması gerekir. Üyeler [vuluvulu.com.tr/launcher](https://vuluvulu.com.tr/launcher)
-sayfasından giriş yapıp indirebilir; katılmak için [istek gönder](https://vuluvulu.com.tr/kayit).
-`vulu.exe` imzalı olmadığı için SmartScreen uyarabilir: *Ek bilgi → Yine de çalıştır*.
-Kaynak kodu AGPL-3.0 lisanslıdır; "vulu" adı ve VL logosu lisansa dahil değildir. Resmî bir Minecraft ürünü değildir.
+> **Türkçe:** vulu Launcher, vulu topluluğunun Minecraft: Java Edition launcher'ıdır; Windows ve Linux'ta çalışır. Oynamak
+> için vulu hesabı gerekir, her hesabı bir admin onaylar. Üyeler [siteden](https://vuluvulu.com.tr/launcher) giriş yapıp
+> indirebilir, katılmak için [istek gönderilir](https://vuluvulu.com.tr/kayit). `vulu.exe` imzalı olmadığı için SmartScreen
+> uyarabilir: *Ek bilgi → Yine de çalıştır*. Kaynak kodu AGPL-3.0 lisanslıdır; "vulu" adı ve VL logosu lisansa dahil değildir.
+> Resmî bir Minecraft ürünü değildir.

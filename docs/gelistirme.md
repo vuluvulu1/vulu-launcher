@@ -60,11 +60,7 @@ tools/local-test.sh         # serves it on http://127.0.0.1:5319
 VULU_UPDATE_FEED=http://127.0.0.1:5319/latest/vulu-linux.json sh tools/install.sh
 ```
 
-## Türkçe özet
-
-- **Klasörler:** `crates/` altında launcher'ın parçaları (ağ, oyun açma, hesap, paketler, radyo, güncelleme), `apps/`
-  altında launcher, komut satırı aracı ve vulu Admin var.
-- **Derleme:** `cargo run -p vulu` launcher'ı açar, `cargo test --workspace` testleri çalıştırır. Fedora'da gereken paketler
-  yukarıda.
-- **Yayın:** Sürüm notu yazılır, dosyalar GitHub Actions'ta derlenir, `tools/publish-release.sh --publish` ile yayınlanır.
-  `VULU_ALLOW_PUBLISH=1` verilmeden yayın yapılmaz.
+> **Türkçe:** `crates/` altında launcher'ın parçaları, `apps/` altında launcher, komut satırı aracı ve vulu Admin var.
+> `cargo run -p vulu` launcher'ı açar, `cargo test --workspace` testleri çalıştırır. Yayın için sürüm notu yazılır, dosyalar
+> GitHub Actions'ta derlenir ve `tools/publish-release.sh --publish` ile yayınlanır; `VULU_ALLOW_PUBLISH=1` verilmeden yayın
+> yapılmaz.
