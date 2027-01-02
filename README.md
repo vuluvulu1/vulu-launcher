@@ -32,7 +32,7 @@ cargo run -p vulu
 cargo test --workspace
 ```
 
-Setup, project layout and release steps: [docs/gelistirme.md](docs/gelistirme.md). The older C# version is in
+Setup, project layout and release steps: [docs/development.md](docs/development.md). The older C# version is in
 [vulu-launcher-legacy](https://github.com/vuluvulu1/vulu-launcher-legacy).
 
 ## Credits
