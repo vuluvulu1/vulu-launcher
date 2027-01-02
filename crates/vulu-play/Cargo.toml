@@ -17,6 +17,12 @@ regex.workspace = true
 serde_json.workspace = true
 bytes.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+junction = { version = "2.1", default-features = false }
+sha1.workspace = true
+hex.workspace = true
+windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
+
 [dev-dependencies]
 vulu-net = { workspace = true, features = ["test-server"] }
 tempfile.workspace = true

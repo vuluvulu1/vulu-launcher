@@ -1,6 +1,7 @@
 //! vulu-play — instance'ı açma akışı (CLI ve pencere ortak): elle indirme denetimi, skin oturumu, Java/yükleyici/dosya
 //! hazırlığı, komut satırı ve oyun süreci. Çıktı `Event` olarak bildirilir; bu crate ekrana bir şey yazmaz.
 
+mod ansi;
 pub mod logshare;
 mod prepare;
 mod run;
@@ -214,10 +215,17 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
         return Err(PlayError::PendingManual(meta.pending_manual.clone()));
     }
 
+    // Java'nın okuyamayacağı harfler varsa klasörlere düz harfli bağlar (klasör önce var olmalı)
+    let core = p.paths.core();
+    let _ = std::fs::create_dir_all(&core);
+    let _ = std::fs::create_dir_all(p.paths.authlib());
+    let authlib = ansi::safe(&p.paths.authlib(), &core);
+    let (dir, core) = (ansi::safe(&dir, &core), ansi::safe(&core, &core));
+
     // Skin oturumu dosya hazırlığıyla eşzamanlı; sunucu yavaşsa en fazla 6 sn beklenir (C# gibi)
     let skins = {
         let net = p.net.clone();
-        let dir = p.paths.authlib();
+        let dir = authlib;
         let user = p.account.to_string();
         let offline = p.offline;
         let ev = p.events.clone();
@@ -227,7 +235,7 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
     let loader = (meta.loader != "vanilla").then(|| format!("{}:{}", meta.loader, meta.loader_version.clone().unwrap_or_default()));
     let parts = vulu_launch::mmc::Parts::open(&dir, &meta.mc_version, meta.loader_version.as_deref()).map_err(|e| PlayError::Other(e.into()))?;
     let ready =
-        prepare(p.net, &p.paths.core(), &meta.mc_version, loader.as_deref(), java_override(settings), parts, p.existing, &p.events).await?;
+        prepare(p.net, &core, &meta.mc_version, loader.as_deref(), java_override(settings), parts, p.existing, &p.events).await?;
 
     (p.events)(Event::Stage(Stage::Skins));
     let outcome = match tokio::time::timeout(Duration::from_secs(6), skins).await {
@@ -247,7 +255,7 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
     (p.events)(Event::Log(note));
 
     ready.prepared.place_resources(&dir).map_err(|e| PlayError::Other(e.into()))?;
-    match vulu_launch::javafix::ensure(p.net, &p.paths.core(), &dir, &meta.mc_version, &ready.prepared.libs).await {
+    match vulu_launch::javafix::ensure(p.net, &core, &dir, &meta.mc_version, &ready.prepared.libs).await {
         Ok(true) => (p.events)(Event::Log("Bu Forge sürümü Java 8'de çökmesin diye LegacyJavaFixer eklendi.".into())),
         Ok(false) => {}
         // ağ yoksa oyun yine denenir
@@ -261,7 +269,7 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
     }
     agent_jvm.extend(ready.jvm_args);
     let ctx = LaunchContext {
-        core: p.paths.core(),
+        core,
         game_dir: dir,
         java: ready.java,
         max_ram_mb,
