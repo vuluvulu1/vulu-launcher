@@ -15,6 +15,7 @@ pub mod launch;
 pub mod library;
 pub mod loader;
 pub mod manifest;
+pub mod mmc;
 pub mod natives;
 pub mod rules;
 pub mod session;

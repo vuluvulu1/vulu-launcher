@@ -43,7 +43,7 @@ pub fn maven_path(name: &str) -> Option<String> {
     Some(format!("{}/{artifact}/{version}/{file}", group.replace('.', "/")))
 }
 
-fn key_of(name: &str) -> String {
+pub(crate) fn key_of(name: &str) -> String {
     let coords = name.split('@').next().unwrap_or(name);
     let p: Vec<&str> = coords.split(':').collect();
     match p.as_slice() {

@@ -166,7 +166,7 @@ async fn dev(o: &Opts, paths: &Paths, cmd: &str, version: &str) -> Result<()> {
     let net = vulu_net::Net::new()?;
     let existing = if o.verify { vulu_net::Existing::Hash } else { vulu_net::Existing::Size };
     let events = print_events();
-    let ready = vulu_play::prepare(&net, &paths.core(), version, o.loader.as_deref(), o.java.clone(), existing, &events).await?;
+    let ready = vulu_play::prepare(&net, &paths.core(), version, o.loader.as_deref(), o.java.clone(), None, existing, &events).await?;
     if cmd == "install" {
         return Ok(());
     }

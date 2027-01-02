@@ -6,6 +6,7 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use vulu_launch::Env;
 use vulu_launch::install::{self, Prepared};
+use vulu_launch::mmc;
 use vulu_net::{Existing, Net};
 
 use crate::{Event, Events, Stage};
@@ -13,6 +14,8 @@ use crate::{Event, Events, Stage};
 pub struct Ready {
     pub prepared: Prepared,
     pub java: PathBuf,
+    /// Paketin kendi parçalarının istediği JVM argümanları (Prism).
+    pub jvm_args: Vec<String>,
 }
 
 /// `loader`: `fabric:0.16.0`, `quilt` (en yeni kararlı)...
@@ -22,6 +25,7 @@ pub async fn prepare(
     mc: &str,
     loader: Option<&str>,
     java: Option<PathBuf>,
+    parts: Option<mmc::Parts>,
     existing: Existing,
     events: &Events,
 ) -> Result<Ready> {
@@ -31,8 +35,13 @@ pub async fn prepare(
     let progress = |done, total| events(Event::Progress { done, total });
     // Java önce: Forge/NeoForge kurucusu da onunla çalışır. Bileşen MC sürümünden gelir (yükleyiciler değiştirmez).
     events(Event::Stage(Stage::Java));
+    let custom_java = java.clone();
+    // yükleyiciyi paket kendi getiriyorsa kurulmaz
+    let loader = loader.filter(|_| !parts.as_ref().is_some_and(mmc::Parts::own_loader));
     let java = match java {
         Some(j) => j,
+        // oyun da paketin kendisininse Java'sını aşağıda o seçer
+        None if loader.is_none() && parts.as_ref().is_some_and(mmc::Parts::own_game) => PathBuf::new(),
         None => {
             let base = install::resolve_version(net, core, mc).await.with_context(|| format!("{mc} bulunamadı"))?;
             let component =
@@ -66,8 +75,32 @@ pub async fn prepare(
             id
         }
     };
+    let (version_id, java, jvm_args) = match parts {
+        None => (version_id, java, vec![]),
+        Some(parts) => {
+            let (base, own_loader) = if parts.own_game() {
+                let l = loader.map(|_| install::installed_json(core, &version_id)).transpose()?;
+                (None, l)
+            } else {
+                (Some(install::resolve_version(net, core, &version_id).await?), None)
+            };
+            let c = parts.compose(net, mc, base, own_loader).await.context("paketin Prism parçaları birleştirilemedi")?;
+            mmc::write(core, &c.version)?;
+            let java = match custom_java {
+                Some(j) => j,
+                None => {
+                    events(Event::Stage(Stage::Java));
+                    let component = c.version.java_version.as_ref().map_or(vulu_launch::java::LEGACY_COMPONENT, |j| &j.component);
+                    let j = vulu_launch::java::ensure(net, core, component, &env, existing, progress).await?;
+                    log(format!("paketin kendi parçaları kullanılıyor, java: {component} → {}", j.display()));
+                    j
+                }
+            };
+            (c.version.id, java, c.jvm_args)
+        }
+    };
     events(Event::Stage(Stage::Files));
     let prepared = install::ensure(net, core, &version_id, &env, existing, progress).await.with_context(|| format!("{version_id} kurulamadı"))?;
     log(format!("hazır: {} ({} ms)", prepared.version.id, started.elapsed().as_millis()));
-    Ok(Ready { prepared, java })
+    Ok(Ready { prepared, java, jvm_args })
 }

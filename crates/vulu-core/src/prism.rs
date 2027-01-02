@@ -91,6 +91,21 @@ impl Source {
         Some(out)
     }
 
+    /// `folder`'ın doğrudan içindeki dosyalar (`klasör/ad`).
+    fn list(&self, folder: &str) -> Result<Vec<String>> {
+        Ok(match self {
+            Source::Dir(d) => {
+                let p = d.join(folder);
+                let Ok(rd) = std::fs::read_dir(&p) else { return Ok(vec![]) };
+                rd.flatten().filter(|e| e.path().is_file()).filter_map(|e| Some(format!("{folder}/{}", e.file_name().to_str()?))).collect()
+            }
+            Source::Zip { files, .. } => {
+                let inside = |n: &str| n.strip_prefix(folder).and_then(|r| r.strip_prefix('/')).is_some_and(|r| !r.contains('/'));
+                files.iter().filter(|f| inside(&f.0)).map(|f| f.0.clone()).collect()
+            }
+        })
+    }
+
     fn has_dir(&self, rel: &str) -> bool {
         match self {
             Source::Dir(d) => d.join(rel).is_dir(),
@@ -301,8 +316,23 @@ fn read_components(json: &[u8], patched: &dyn Fn(&str) -> bool) -> Result<Versio
             ("org.lwjgl" | "org.lwjgl3" | "net.fabricmc.intermediary" | "org.quiltmc.hashed" | "net.minecraft.java" | "net.adoptium.java" | "com.azul.java", _) => true,
             _ => false,
         };
-        if !known || patched(&c.uid) {
+        // paketin kendi dosyasıyla gelen parçalar açılışta birleştirilir (vulu_launch::mmc)
+        if !known && !patched(&c.uid) {
             out.unsupported.push(c.cached_name.filter(|n| !n.trim().is_empty()).unwrap_or(c.uid));
+        }
+    }
+    Ok(out)
+}
+
+/// Paketin kendi parçalarından (`patches/*.json`) launcher'ın uygulayamadıkları: jar mod ve Java ajanı isteyenler.
+fn own_parts(src: &mut Source) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for f in src.list("patches")? {
+        let Some(v) = src.read(&f).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { continue };
+        let asks = |k: &str| v[k].as_array().is_some_and(|a| !a.is_empty());
+        if ["jarMods", "+jarMods", "+agents"].into_iter().any(asks) {
+            let uid = f.trim_start_matches("patches/").trim_end_matches(".json");
+            out.push(v["name"].as_str().filter(|n| !n.trim().is_empty()).unwrap_or(uid).to_string());
         }
     }
     Ok(out)
@@ -427,7 +457,9 @@ pub fn import(store: &InstanceStore, path: &Path, job: &Job<'_>) -> Result<Optio
                 Source::Dir(d) => d.join("patches").join(format!("{uid}.json")).is_file(),
                 Source::Zip { files, .. } => files.iter().any(|f| f.0 == format!("patches/{uid}.json")),
             };
-            read_components(&json, &patched)?
+            let mut v = read_components(&json, &patched)?;
+            v.unsupported.extend(own_parts(&mut src)?);
+            v
         }
     };
     check_versions(&versions.mc, &versions.loader, versions.loader_version.as_deref())?;
@@ -451,6 +483,9 @@ pub fn import(store: &InstanceStore, path: &Path, job: &Job<'_>) -> Result<Optio
         if let Some(game) = game {
             src.copy_game(game, format, &dir, job)?;
         }
+        if format == Format::Prism {
+            keep_parts(&mut src, &dir)?;
+        }
         (meta.ram_gb, meta.game) = game_settings(&cfg);
         meta.content = indexed_content(&dir);
         store.save(&meta)?;
@@ -461,6 +496,25 @@ pub fn import(store: &InstanceStore, path: &Path, job: &Job<'_>) -> Result<Optio
         return Err(e);
     }
     Ok(Some(Imported { meta, icon, unsupported: versions.unsupported }))
+}
+
+/// Instance'ta Prism parçalarının klasörü (`vulu_launch::mmc::DIR` ile aynı).
+const PARTS_DIR: &str = ".vulu-prism";
+
+/// Paket kendi oyun/yükleyici/kütüphane dosyalarını getiriyorsa onları saklar; açılışta kullanılırlar.
+fn keep_parts(src: &mut Source, dir: &Path) -> Result<()> {
+    let patches = src.list("patches")?;
+    if patches.is_empty() {
+        return Ok(());
+    }
+    for f in ["mmc-pack.json".to_string()].into_iter().chain(patches).chain(src.list("libraries")?) {
+        let (Some(to), Some(bytes)) = (resolve_inside(&dir.join(PARTS_DIR), &f), src.read(&f)) else { continue };
+        if let Some(p) = to.parent() {
+            std::fs::create_dir_all(p).map_err(|e| Error::io(p, e))?;
+        }
+        std::fs::write(&to, bytes).map_err(|e| Error::io(&to, e))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -559,9 +613,29 @@ mod tests {
     fn custom_parts_are_reported() {
         let json = br#"{"components":[{"uid":"net.minecraft","version":"1.7.10"},{"uid":"net.minecraftforge","version":"10.13.4.1614"},
             {"uid":"custom.jarmod.1","cachedName":"OptiFine (jar mod)"},{"uid":"kapali","disabled":true}]}"#;
-        let v = read_components(json, &|u| u == "net.minecraft").unwrap();
+        let v = read_components(json, &|_| false).unwrap();
         assert_eq!((v.mc.as_str(), v.loader.as_str(), v.loader_version.as_deref()), ("1.7.10", "forge", Some("10.13.4.1614")));
-        assert_eq!(v.unsupported, ["net.minecraft", "OptiFine (jar mod)"]);
+        assert_eq!(v.unsupported, ["OptiFine (jar mod)"]);
+        assert!(read_components(json, &|u| u == "custom.jarmod.1").unwrap().unsupported.is_empty(), "parçanın dosyası var");
+    }
+
+    #[test]
+    fn packs_own_parts_are_kept_for_launch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("p.zip");
+        zip(&p, &[
+            ("K/instance.cfg", b"name=x"),
+            ("K/mmc-pack.json", br#"{"components":[{"uid":"net.minecraft","version":"1.7.10"},{"uid":"ek"},{"uid":"jar"}]}"#),
+            ("K/patches/net.minecraft.json", b"{}"),
+            ("K/patches/ek.json", br#"{"name":"Ek"}"#),
+            ("K/patches/jar.json", br#"{"name":"Jar mod","jarMods":[{"name":"a:b:1"}]}"#),
+            ("K/libraries/k.jar", b"jar"),
+        ]);
+        let i = run(tmp.path(), &p).unwrap().unwrap();
+        assert_eq!(i.unsupported, ["Jar mod"]);
+        let d = tmp.path().join("instances").join(&i.meta.folder).join(PARTS_DIR);
+        assert_eq!(std::fs::read(d.join("libraries/k.jar")).unwrap(), b"jar");
+        assert!(d.join("mmc-pack.json").is_file() && d.join("patches/ek.json").is_file());
     }
 
     #[test]

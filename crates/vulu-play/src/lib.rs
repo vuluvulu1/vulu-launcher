@@ -225,7 +225,9 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
     };
 
     let loader = (meta.loader != "vanilla").then(|| format!("{}:{}", meta.loader, meta.loader_version.clone().unwrap_or_default()));
-    let ready = prepare(p.net, &p.paths.core(), &meta.mc_version, loader.as_deref(), java_override(settings), p.existing, &p.events).await?;
+    let parts = vulu_launch::mmc::Parts::open(&dir, &meta.mc_version, meta.loader_version.as_deref()).map_err(|e| PlayError::Other(e.into()))?;
+    let ready =
+        prepare(p.net, &p.paths.core(), &meta.mc_version, loader.as_deref(), java_override(settings), parts, p.existing, &p.events).await?;
 
     (p.events)(Event::Stage(Stage::Skins));
     let outcome = match tokio::time::timeout(Duration::from_secs(6), skins).await {
@@ -241,7 +243,7 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
         SkinOutcome::Offline => "Çevrimdışı: oyun varsayılan skinlerle açılıyor.".to_string(),
         SkinOutcome::Forbidden { .. } => String::new(),
     };
-    let (session, agent_jvm) = session_for(outcome, p.account)?;
+    let (session, mut agent_jvm) = session_for(outcome, p.account)?;
     (p.events)(Event::Log(note));
 
     ready.prepared.place_resources(&dir).map_err(|e| PlayError::Other(e.into()))?;
@@ -257,6 +259,7 @@ pub async fn launch(p: &Play<'_>, folder: &str) -> Result<Running, PlayError> {
     if !dropped.is_empty() {
         (p.events)(Event::Log(format!("Bu Java ile çalışmayan argümanlar verilmedi: {}", dropped.join(" "))));
     }
+    agent_jvm.extend(ready.jvm_args);
     let ctx = LaunchContext {
         core: p.paths.core(),
         game_dir: dir,

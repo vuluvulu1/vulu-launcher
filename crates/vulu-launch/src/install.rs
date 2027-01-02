@@ -91,6 +91,11 @@ pub async fn resolve_version(net: &Net, core: &Path, id: &str) -> Result<Version
     Ok(v)
 }
 
+/// Kurulu sürümün yalnız kendi JSON'u (ebeveyniyle birleştirilmeden).
+pub fn installed_json(core: &Path, id: &str) -> Result<Version> {
+    read_json(&core.join("versions").join(id).join(format!("{id}.json")))
+}
+
 /// Natives'in açılacağı klasör: `-Djava.library.path=` argümanının gösterdiği yer.
 pub fn natives_extract_dir(core: &Path, v: &Version) -> PathBuf {
     let base = crate::args::natives_dir(core, &v.id);
