@@ -246,6 +246,26 @@ fn number(s: &str) -> Result<u32> {
     s.parse().with_context(|| format!("sayı olmalı: {s}"))
 }
 
+/// `kind`: CurseForge sınıf numarası (4471 modpack, 6 mod, 12 kaynak paketi, 6552 shader).
+pub async fn cf_search(ctx: &Ctx, kind: &str, text: &str) -> Result<()> {
+    use vulu_core::curseforge::{self as cf, Sort};
+    ctx.require_login().await?;
+    if let Ok(id) = text.parse() {
+        for f in cf::files(&ctx.net, id).await? {
+            println!("{}  {}  {:?}{}", f.id, f.display_name, f.game_versions, if f.manual_only() { "  ELLE" } else { "" });
+        }
+        return Ok(());
+    }
+    let (mc, loader, query) = match text.split('|').collect::<Vec<_>>()[..] {
+        [q, mc, loader] => (Some(mc), Some(loader), q),
+        _ => (None, None, text),
+    };
+    for m in cf::search(&ctx.net, number(kind)?, query, mc, loader, Sort::from_name("popularity"), 0).await?.0 {
+        println!("{}  {}  {} indirme{}", m.id, m.name, m.download_count, if m.allow_mod_distribution == Some(false) { "  ELLE" } else { "" });
+    }
+    Ok(())
+}
+
 pub async fn cf_install(ctx: &Ctx, id: &str, file: Option<&str>) -> Result<()> {
     ctx.require_login().await?;
     let cancel = CancellationToken::new();

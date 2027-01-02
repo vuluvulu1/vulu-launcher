@@ -17,6 +17,7 @@ const USAGE: &str = "kullanım:
   vulu-cli pack publish <klasör> [--dry-run] [--note N] [--out ZIP] [--force]
                                       (admin) bağlı paketi günceller; --dry-run hiçbir şey yüklemez
   vulu-cli import <zip|instance.cfg>  Prism, MultiMC, Technic ya da CurseForge paketini içe aktarır
+  vulu-cli cf search <sınıf> <metin|proje>  projeler; numara verilirse o projenin dosyaları
   vulu-cli cf install <proje> [dosya] CurseForge modpack'i kurar
   vulu-cli cf add <klasör> <proje> [dosya]
                                       instance'a CurseForge içeriği ekler (bağımlılıklarıyla)
@@ -113,6 +114,7 @@ async fn main() -> Result<()> {
             commands::pack_publish(&Ctx::new(paths)?, opts).await
         }
         ["import", path] => commands::import(paths, std::path::Path::new(path)).await,
+        ["cf", "search", kind, text] => commands::cf_search(&Ctx::new(paths)?, kind, text).await,
         ["cf", "install", id] => commands::cf_install(&Ctx::new(paths)?, id, None).await,
         ["cf", "install", id, file] => commands::cf_install(&Ctx::new(paths)?, id, Some(file)).await,
         ["cf", "add", folder, id] => commands::cf_add(&Ctx::new(paths)?, folder, id, None).await,
