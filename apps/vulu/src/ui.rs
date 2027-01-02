@@ -1094,6 +1094,8 @@ mod tests {
         click(at, B::Left);
         click(at, B::Right);
         click(menu(18.0), B::Left);
+        // tıklanan yer yazı tipine göre kelimenin ortasına düşebilir
+        ui.window().dispatch_event(E::KeyPressed { text: slint::platform::Key::End.into() });
         write("lar\n");
         i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
         assert_eq!(*got.borrow(), ["aç 2", "grup 2 0 Sunucular"]);
