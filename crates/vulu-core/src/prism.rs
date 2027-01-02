@@ -495,7 +495,13 @@ pub fn import(store: &InstanceStore, path: &Path, job: &Job<'_>) -> Result<Optio
         let _ = store.discard(&meta.folder);
         return Err(e);
     }
-    Ok(Some(Imported { meta, icon, unsupported: versions.unsupported }))
+    let mut unsupported = versions.unsupported;
+    // packwiz gibi araçlar modları oyundan önce bu komutla indirir; güvenlik için çalıştırılmaz, paket modsuz kalabilir
+    let set = |k: &str| cfg.get(k).is_some_and(|v| !v.trim().is_empty());
+    if cfg.get("OverrideCommands").is_some_and(|v| v.eq_ignore_ascii_case("true")) && set("PreLaunchCommand") {
+        unsupported.push("PreLaunchCommand".into());
+    }
+    Ok(Some(Imported { meta, icon, unsupported }))
 }
 
 /// Instance'ta Prism parçalarının klasörü (`vulu_launch::mmc::DIR` ile aynı).
