@@ -10,6 +10,7 @@
 //! launcher kökü) zorunludur: gerçek instance'lar sahte paket kimliğiyle bağlanmasın; ayar dosyası da oraya yazılır.
 //! `VULU_ADMIN_MODRINTH` Modrinth kökünü değiştirir.
 
+mod errors;
 mod state;
 
 use std::cell::RefCell;
@@ -147,6 +148,8 @@ struct App {
     roles_dlg: Option<RolesState>,
     pending: Option<Pending>,
     busy: bool,
+    errors: Vec<errors::ErrorReport>,
+    error_sel: Option<usize>,
 }
 
 impl App {
@@ -227,6 +230,9 @@ fn render(ui: &AdminWindow) {
             ui.set_everyone(r.everyone);
         }
         ui.set_confirm_open(a.pending.is_some());
+        ui.set_errors(model(a.errors.iter().map(|e| ErrorRow { title: e.title().into(), sub: e.sub().into() }).collect()));
+        ui.set_error_selected(a.error_sel.map_or(-1, |i| i as i32));
+        ui.set_error_text(a.error_sel.and_then(|i| a.errors.get(i)).map(errors::ErrorReport::text).unwrap_or_default().into());
     });
 }
 
@@ -304,6 +310,45 @@ fn load(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWindow, status: O
                 (Some(w), _) => set_status(ui, &w, true),
                 (None, Some(s)) => set_status(ui, &s, false),
                 (None, None) => set_status(ui, "Hazır.", false),
+            }
+        },
+    );
+}
+
+/// Hata listesini açar ya da yeniler; `mark` verilirse önce o hata öteki sekmeye taşınır.
+fn load_errors(rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>, ui: &AdminWindow, done: bool, mark: Option<String>) {
+    if APP.with(|a| a.borrow().busy) {
+        return;
+    }
+    let c = ctx.clone();
+    ui.set_errors_open(true);
+    ui.set_errors_done(done);
+    ui.set_errors_msg("Yükleniyor…".into());
+    spawn(
+        rt,
+        ui,
+        async move {
+            c.ensure_admin().await?;
+            if let Some(id) = mark {
+                errors::set_done(&c.net, &id, !done).await.map_err(|e| e.to_string())?;
+            }
+            errors::list(&c.net, done).await.map_err(|e| Fail::from(e.to_string()))
+        },
+        |ui, r: Result<Vec<errors::ErrorReport>, Fail>| match r {
+            Ok(list) => {
+                ui.set_errors_msg(if list.is_empty() { "Hata yok.".into() } else { Default::default() });
+                APP.with(|a| {
+                    let mut a = a.borrow_mut();
+                    a.error_sel = (!list.is_empty()).then_some(0);
+                    a.errors = list;
+                });
+            }
+            Err(f) => {
+                ui.set_errors_msg(f.msg.clone().into());
+                if f.relogin {
+                    ui.set_errors_open(false);
+                }
+                fail(ui, f);
             }
         },
     );
@@ -799,6 +844,29 @@ fn wire(ui: &AdminWindow, rt: &tokio::runtime::Handle, ctx: &Arc<Ctx>) {
         });
     });
 
+    on!(on_open_errors, |ui, rt, ctx, done: bool| {
+        load_errors(&rt, &ctx, &ui, done, None);
+    });
+
+    on!(on_errors_close, |ui, rt, ctx| {
+        ui.set_errors_open(false);
+    });
+
+    on!(on_select_error, |ui, rt, ctx, i: i32| {
+        APP.with(|a| a.borrow_mut().error_sel = usize::try_from(i).ok());
+    });
+
+    on!(on_mark_error, |ui, rt, ctx| {
+        let id = APP.with(|a| {
+            let a = a.borrow();
+            a.error_sel.and_then(|i| a.errors.get(i)).map(|e| e.id.clone())
+        });
+        if let Some(id) = id {
+            let done = ui.get_errors_done();
+            load_errors(&rt, &ctx, &ui, done, Some(id));
+        }
+    });
+
     on!(on_confirm_no, |ui, rt, ctx| {
         APP.with(|a| a.borrow_mut().pending = None);
         set_status(&ui, "Vazgeçildi.", false);
@@ -919,6 +987,23 @@ mod tests {
         ui.invoke_open_roles();
         assert!(ui.get_everyone(), "roller penceresi paketin değerini göstermeli");
         ui.invoke_roles_close();
+    }
+
+    #[test]
+    fn errors_are_listed_and_selected() {
+        i_slint_backend_testing::init_no_event_loop();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let ui = AdminWindow::new().unwrap();
+        wire(&ui, rt.handle(), &ctx());
+        let e = |m: &str| errors::ErrorReport { message: m.into(), ..Default::default() };
+        APP.with(|a| a.borrow_mut().errors = vec![e("ilk"), e("ikinci")]);
+        ui.invoke_select_error(1);
+        assert_eq!((ui.get_errors().row_count(), ui.get_error_selected()), (2, 1));
+        assert!(ui.get_error_text().starts_with("ikinci"));
+        ui.invoke_open_errors(true);
+        assert!(ui.get_errors_open() && ui.get_errors_done() && ui.get_busy());
+        ui.invoke_errors_close();
+        assert!(!ui.get_errors_open());
     }
 
     #[test]

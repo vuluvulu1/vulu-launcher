@@ -6842,6 +6842,7 @@ name = "vulu-admin"
 version = "0.33.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "i-slint-backend-testing",
  "rfd",
  "serde",
