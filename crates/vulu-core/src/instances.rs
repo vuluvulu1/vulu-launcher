@@ -198,6 +198,9 @@ pub struct InstanceMeta {
     /// Mod güncellemeleri (proje başına son kayıt geri alınabilir).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub update_history: Vec<ModUpdateRecord>,
+    /// İçerik grupları: proje kimliği ya da (kayıtsızsa) dosya → grup adı.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub content_groups: std::collections::BTreeMap<String, String>,
     #[serde(flatten)]
     pub extra: Extra,
     /// Klasör adı; dosyaya yazılmaz.

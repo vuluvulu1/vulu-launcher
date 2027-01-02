@@ -22,6 +22,17 @@ pub struct RadioFavorite {
     pub bitrate: u32,
 }
 
+/// Sol sütundaki paket grubu; paketlerin sırası `UiState::order`dadır.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PackGroup {
+    pub name: String,
+    /// Klasörler.
+    pub packs: Vec<String>,
+    /// Paketleri gizli.
+    pub closed: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiState {
@@ -31,6 +42,8 @@ pub struct UiState {
     /// Paketlerin kullanıcının sürükleyerek verdiği sırası (klasörler).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub order: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<PackGroup>,
     /// Görülen son duyurunun kimliği.
     #[serde(default)]
     pub seen_announcement: Option<String>,

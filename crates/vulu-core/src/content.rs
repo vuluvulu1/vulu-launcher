@@ -67,6 +67,8 @@ pub struct ContentItem {
     pub size: u64,
     /// Bu projenin son güncellemesi geri alınabilir.
     pub can_rollback: bool,
+    /// Kullanıcının koyduğu grup.
+    pub group: Option<String>,
 }
 
 /// İki içerik yolu aynı dosyayı mı gösteriyor (Windows'ta büyük/küçük harf farksız).
@@ -158,6 +160,7 @@ pub fn list(store: &InstanceStore, folder: &str) -> Result<Vec<ContentItem>> {
                 icon_url: info.and_then(|c| c.icon_url.clone()),
                 size: md.len(),
                 can_rollback: info.is_some_and(|c| c.source.as_deref() == Some(CURSEFORGE) && meta.update_history.iter().any(|r| r.project_id == c.project_id)),
+                group: meta.content_groups.get(&key_of(&meta, &base)).cloned(),
                 file: base,
             });
         }
@@ -165,6 +168,26 @@ pub fn list(store: &InstanceStore, folder: &str) -> Result<Vec<ContentItem>> {
         out.extend(items);
     }
     Ok(out)
+}
+
+/// İçeriğin kalıcı adı: güncellemede dosya adı değişir, proje kimliği değişmez.
+fn key_of(meta: &InstanceMeta, base: &str) -> String {
+    let id = meta.content.iter().find(|c| same(&base_of(&c.file), base)).map(|c| c.project_id.clone());
+    id.filter(|p| !p.is_empty()).unwrap_or_else(|| base.to_string())
+}
+
+/// Dosyaları gruba alır; `None` gruptan çıkarır.
+pub fn set_group(store: &InstanceStore, folder: &str, kind: Kind, files: &[String], group: Option<&str>) -> Result<()> {
+    let mut meta = writable(store, folder)?;
+    let dir = store.path_of(folder);
+    for f in files {
+        let key = key_of(&meta, &checked_base(&dir, kind, f)?);
+        match group {
+            Some(g) => meta.content_groups.insert(key, g.to_string()),
+            None => meta.content_groups.remove(&key),
+        };
+    }
+    store.save(&meta)
 }
 
 fn item_of(store: &InstanceStore, folder: &str, base: &str) -> Result<ContentItem> {
@@ -243,6 +266,8 @@ pub fn remove(store: &InstanceStore, folder: &str, kind: Kind, file: &str, how: 
             crate::trash::remove(p, how)?;
         }
     }
+    let key = key_of(&meta, &base);
+    meta.content_groups.remove(&key);
     let removed: Vec<String> = meta.content.iter().filter(|c| own_record(c, &c.project_id) && same(&base_of(&c.file), &base)).map(|c| c.project_id.clone()).collect();
     meta.content.retain(|c| !same(&base_of(&c.file), &base));
     // Silinen modun geri alma kaydı ve yedeği de gider
@@ -1836,6 +1861,25 @@ mod tests {
         let meta = e.store.get(&m.folder).unwrap();
         assert_eq!((meta.content.len(), meta.content[0].version_id.as_str(), meta.update_history.len()), (1, "1", 0));
         assert!(rollback(&e.store, &m.folder, 10).is_err(), "geri alınacak kayıt kalmadı");
+    }
+
+    #[tokio::test]
+    async fn group_follows_the_mod_through_updates_and_goes_with_it() {
+        let srv = two_versions().serve().await;
+        let e = Env::new();
+        let m = e.inst("fabric");
+        e.put(&m.folder, "mods/mod-1.jar", b"v1");
+        e.put(&m.folder, "mods/elle.jar", b"x");
+        track(&e, &m.folder, "10", "1", "mods/mod-1.jar", false);
+        let group = |f: &str| list(&e.store, &m.folder).unwrap().into_iter().find(|i| i.file == f).unwrap().group;
+        set_group(&e.store, &m.folder, Kind::Mod, &["mods/mod-1.jar".into(), "mods/elle.jar".into()], Some("Hız")).unwrap();
+        upd(&e, &srv, &m.folder, 10, 2).await.unwrap();
+        assert_eq!((group("mods/mod-2.jar").as_deref(), group("mods/elle.jar").as_deref()), (Some("Hız"), Some("Hız")));
+        set_group(&e.store, &m.folder, Kind::Mod, &["mods/elle.jar".into()], None).unwrap();
+        assert!(group("mods/elle.jar").is_none());
+        remove(&e.store, &m.folder, Kind::Mod, "mods/mod-2.jar", crate::trash::Remove::Forever).unwrap();
+        assert!(e.store.get(&m.folder).unwrap().content_groups.is_empty());
+        assert!(set_group(&e.store, &m.folder, Kind::Mod, &["../x.jar".into()], Some("y")).is_err());
     }
 
     #[tokio::test]

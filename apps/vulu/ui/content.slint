@@ -17,6 +17,11 @@ export struct ContentRowView {
     picked: bool,
 }
 
+export struct ContentGroup {
+    name: string,
+    count: int,
+}
+
 /// İçerik katmanının görünümü (Rust `ui::render` doldurur).
 export struct ContentView {
     rows: [ContentRowView],
@@ -45,6 +50,9 @@ export struct ContentView {
     updates: int,
     off: int,
     only: int,
+    /// Gruplar: çipleri 3'ten başlar.
+    groups: [ContentGroup],
+    picked-grouped: bool,
 }
 
 /// Çoklu seçimde satır başındaki kutu (tıklamayı satır alır).
@@ -75,6 +83,10 @@ export component ContentBody inherits VerticalLayout {
     callback picked-enable(bool);
     callback picked-remove();
     callback only(int);
+    /// boş ad gruptan çıkarır
+    callback picked-group(string);
+    property <bool> grouping;
+    property <string> group-name;
     callback tab(int);
     callback toggle(int);
     callback remove(int);
@@ -103,7 +115,7 @@ export component ContentBody inherits VerticalLayout {
             width: 200px; height: 34px; finder: true; placeholder: @tr("Ara"); text <=> root.filter; edited(q) => { root.filter-edited(q); }
         }
         if !root.v.cf-open && !root.v.empty && root.v.editable && !root.v.picking: GhostButton {
-            text: @tr("Seç"); enabled: root.v.can-change; clicked => { root.pick-mode(true); }
+            text: @tr("Seç"); enabled: root.v.can-change; clicked => { root.grouping = false; root.pick-mode(true); }
         }
         if root.v.cf-open: GhostButton { icon: "left"; text: @tr("Listeye dön"); clicked => { root.cf-back(); } }
     }
@@ -114,11 +126,26 @@ export component ContentBody inherits VerticalLayout {
         GhostButton { text: root.v.all-picked ? @tr("Hiçbirini seçme") : @tr("Hepsini seç"); clicked => { root.pick-all(); } }
         GhostButton { text: @tr("mod" => "Kapat"); enabled: root.v.picked > 0 && root.v.can-change; clicked => { root.picked-enable(false); } }
         GhostButton { text: @tr("mod" => "Aç"); enabled: root.v.picked > 0 && root.v.can-change; clicked => { root.picked-enable(true); } }
+        GhostButton { text: @tr("Grupla"); enabled: root.v.picked > 0 && root.v.can-change; clicked => { root.group-name = ""; root.grouping = !root.grouping; } }
         GhostButton {
             text: root.v.confirm-picked ? @tr("Emin misin? Sil") : @tr("Sil"); tint: Theme.danger-soft;
             enabled: root.v.picked > 0 && root.v.can-change; clicked => { root.picked-remove(); }
         }
         GhostButton { text: @tr("Vazgeç"); clicked => { root.pick-mode(false); } }
+    }
+    // seçilenlerin grubu: yeni ad ya da var olanlardan biri
+    if !root.v.cf-open && root.v.picking && root.grouping: HorizontalLayout {
+        spacing: 6px; height: 36px;
+        Field { width: 170px; placeholder: @tr("Grubun adı"); text <=> root.group-name; accepted => { if (root.group-name != "") { root.picked-group(root.group-name); } } }
+        GhostButton { text: @tr("Gruba al"); enabled: root.group-name != "" && root.v.picked > 0; clicked => { root.picked-group(root.group-name); } }
+        if root.v.picked-grouped: GhostButton { text: @tr("Gruptan çıkar"); clicked => { root.picked-group(""); } }
+        Flickable {
+            horizontal-stretch: 1; content-width: gn.preferred-width;
+            gn := HorizontalLayout {
+                spacing: 6px; alignment: start;
+                for g in root.v.groups: Chip { y: 4px; text: g.name; clicked => { root.picked-group(g.name); } }
+            }
+        }
     }
     // eylemler ayrı satırda: sekmelerle aynı satıra sığmıyorlar
     if !root.v.cf-open && !root.v.picking && (root.v.editable || root.v.has-stable-updates): HorizontalLayout {
@@ -138,10 +165,14 @@ export component ContentBody inherits VerticalLayout {
     }
 
     // süzgeçler: yalnız süzülecek bir şey varken
-    if !root.v.cf-open && (root.v.updates > 0 || root.v.off > 0): HorizontalLayout {
-        spacing: 6px; height: 28px; alignment: start;
+    if !root.v.cf-open && (root.v.updates > 0 || root.v.off > 0 || root.v.groups.length > 0): Flickable {
+        height: 28px; content-width: chips.preferred-width;
+        chips := HorizontalLayout {
+        spacing: 6px; alignment: start;
         if root.v.updates > 0: Chip { text: @tr("Güncellemesi olan ({})", root.v.updates); on: root.v.only == 1; clicked => { root.only(1); } }
         if root.v.off > 0: Chip { text: @tr("Kapalı ({})", root.v.off); on: root.v.only == 2; clicked => { root.only(2); } }
+        for g[i] in root.v.groups: Chip { text: "\{g.name} (\{g.count})"; on: root.v.only == 3 + i; clicked => { root.only(3 + i); } }
+        }
     }
 
     if root.v.cf-open: CfBody {

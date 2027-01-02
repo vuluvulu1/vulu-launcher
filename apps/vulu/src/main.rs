@@ -12,6 +12,7 @@ mod discord;
 mod drops;
 mod chrome;
 mod fx;
+mod groups;
 mod logging;
 mod look;
 mod menu_art;
@@ -281,6 +282,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         let st = UiState::load(&paths.ui_state());
         let mut h = h.borrow_mut();
         h.saved = st.selected;
+        h.groups = st.groups;
         h.pending_action = Some(first_action.clone());
         if let Some(n) = takeover.clone() {
             h.notice = Some(n);
@@ -613,7 +615,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
     }
     // paketin sağ tık menüsü
     {
-        let (a, b) = (act.clone(), act.clone());
+        let (a, b, w) = (act.clone(), act.clone(), ui.as_weak());
         ui.on_pack_menu(move |i| {
             a(&|h| {
                 h.on_pack_menu(i.max(0) as usize);
@@ -630,7 +632,20 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
             }
             1 => b(&|h| h.menu_pack().map(Cmd::OpenFolder)),
             2 => b(&|h| h.on_menu_copy()),
-            _ => b(&|h| h.on_menu_delete()),
+            3 => b(&|h| h.on_menu_delete()),
+            4 => {
+                let name = w.upgrade().map(|ui| ui.get_group_name()).unwrap_or_default();
+                b(&|h| h.on_menu_new_group(&name));
+            }
+            5 => b(&|h| h.on_menu_group(None)),
+            _ => b(&|h| h.on_menu_group(usize::try_from(k - 10).ok())),
+        });
+        let a = act.clone();
+        ui.on_group_toggle(move |g| a(&|h| h.on_group_toggle(g.max(0) as usize)));
+        let (a, w) = (act.clone(), ui.as_weak());
+        ui.on_group_action(move |g, k| {
+            let (g, name) = (g.max(0) as usize, w.upgrade().map(|ui| ui.get_group_name()).unwrap_or_default());
+            a(&|h| if k == 0 { h.on_group_rename(g, &name) } else { h.on_group_remove(g) });
         });
     }
     // özel üst bar, büyütme, tam ekran, kenardan boyutlandırma ve son boyut (kapatma tepsi kuralından geçer)
@@ -935,10 +950,16 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         let b = a.clone();
         ui.on_content_only(move |i| {
             b(&|h| {
-                h.on_content_only(if i == 1 { state::Only::Updates } else { state::Only::Off });
+                h.on_content_only(match i {
+                    1 => state::Only::Updates,
+                    2 => state::Only::Off,
+                    _ => state::Only::Group((i - 3).max(0) as usize),
+                });
                 None
             })
         });
+        let b = act.clone();
+        ui.on_content_picked_group(move |name| b(&|h| h.on_content_picked_group(Some(name.as_str()).filter(|n| !n.is_empty()))));
         ui.on_content_picked_enable(move |on| a(&|h| h.on_content_picked_enable(on)));
     }
     {

@@ -197,6 +197,8 @@ pub struct ContentRow {
     pub can_rollback: bool,
     /// simge anahtarı (`art::icon`): adres ya da `jar:` yolu; yoksa boş
     pub icon: String,
+    /// Kullanıcının koyduğu grup (yoksa boş).
+    pub group: String,
 }
 
 /// İçerik için CurseForge aramasının anahtarı (eski cevaplar atılsın).
@@ -377,6 +379,8 @@ pub struct ContentState {
 pub enum Only {
     Updates,
     Off,
+    /// `content_groups` sırasıyla.
+    Group(usize),
 }
 
 /// Çoklu seçimde silme onayı beklerken `ContentState::confirm` (dosya adı olamaz).
@@ -927,6 +931,7 @@ pub const PACK_STEP: f32 = 54.0;
 pub struct PackLayout {
     /// `instances` sırasıyla; görünmeyen paketin yeri yok.
     pub rows: Vec<Option<f32>>,
+    pub heads: Vec<crate::groups::Head>,
     pub height: f32,
 }
 
@@ -942,6 +947,7 @@ pub struct Home {
     pub selected: usize,
     /// Paket aramasındaki metin.
     pub pack_filter: String,
+    pub groups: Vec<vulu_core::ui_state::PackGroup>,
     pub play: PlayButton,
     pub modal: Modal,
     pub console: Console,
@@ -1055,6 +1061,7 @@ impl Default for Home {
             instances: vec![],
             selected: 0,
             pack_filter: String::new(),
+            groups: Vec::new(),
             play: PlayButton::Play,
             modal: Modal::None,
             console: Console::default(),
@@ -1156,9 +1163,12 @@ impl Home {
         let mut l = PackLayout::default();
         let q = if self.pack_search() { fold(self.pack_filter.trim()) } else { String::new() };
         for v in &self.instances {
-            let seen = fold(&v.name).contains(&q);
+            let seen = fold(&v.name).contains(&q) && (!q.is_empty() || self.group_of(&v.folder).is_none());
             l.rows.push(seen.then_some(l.height));
             l.height += if seen { PACK_STEP } else { 0.0 };
+        }
+        if q.is_empty() {
+            l.heads = self.group_heads(&mut l.rows, &mut l.height);
         }
         l
     }
@@ -1184,16 +1194,7 @@ impl Home {
 
     /// Paket sürüklenip listenin `y` yüksekliğine bırakıldı; seçili paket aynı kalır.
     pub fn on_reorder(&mut self, from: usize, y: f32) -> Option<Cmd> {
-        let rows = self.pack_layout().rows;
-        let old = (*rows.get(from)?)?;
-        let half = PACK_STEP / 2.0;
-        let passed = |r: &Option<f32>| r.is_some_and(|r| if r > old { r <= y + half } else { r < old && r >= y - half });
-        let to = if y > old { rows.iter().rposition(passed) } else { rows.iter().position(passed) }?;
-        let keep = self.current().map(|c| c.folder.clone());
-        let moved = self.instances.remove(from);
-        self.instances.insert(to, moved);
-        self.selected = self.instances.iter().position(|v| Some(&v.folder) == keep.as_ref()).unwrap_or(0);
-        Some(Cmd::SaveOrder(self.instances.iter().map(|v| v.folder.clone()).collect()))
+        self.drop_pack(from, y)
     }
 
     /// Son başlatılan paketin adı (silindiyse boş).
@@ -2098,7 +2099,38 @@ impl Home {
         match o {
             Only::Updates => self.update_for(r).is_some(),
             Only::Off => !r.enabled,
+            Only::Group(g) => !r.group.is_empty() && self.content_groups().get(g).is_some_and(|n| *n == r.group),
         }
+    }
+
+    /// Açık sekmedeki grupların adları.
+    pub fn content_groups(&self) -> Vec<&str> {
+        let names: std::collections::BTreeSet<&str> = self.content.rows.iter().filter(|r| self.in_tab(r) && !r.group.is_empty()).map(|r| r.group.as_str()).collect();
+        names.into_iter().collect()
+    }
+
+    /// Seçilenlerde gruptan çıkarılacak var mı.
+    pub fn content_picked_grouped(&self) -> bool {
+        self.content.picked.as_ref().is_some_and(|p| self.content.rows.iter().any(|r| !r.group.is_empty() && p.contains(&r.file)))
+    }
+
+    /// Seçilenleri gruba alır; `None` gruptan çıkarır. Seçim biter.
+    pub fn on_content_picked_group(&mut self, name: Option<&str>) -> Option<Cmd> {
+        if !self.content_can_change() {
+            return None;
+        }
+        let group = match name {
+            Some(n) => Some(crate::groups::clean(n)?),
+            None => None,
+        };
+        let picked = self.content.picked.as_ref().filter(|p| !p.is_empty())?;
+        let files = self.content.rows.iter().filter(|r| self.in_tab(r) && !r.locked && picked.contains(&r.file)).map(|r| r.file.clone()).collect();
+        self.content.picked = None;
+        self.content.confirm = None;
+        self.content.msg = None;
+        // adların sırası değişebilir: açık grup süzgeci başkasını göstermesin
+        self.content.only = None;
+        Some(Cmd::SetContentGroup { folder: self.content.folder.clone(), kind: self.content_kind(), files, group })
     }
 
     /// Açık sekmede süzgece uyan dosya sayısı.
@@ -2526,6 +2558,7 @@ impl Home {
                 // seçili silindiyse komşusu
                 self.selected = found.unwrap_or_else(|| self.selected.min(list.len().saturating_sub(1)));
                 self.instances = list;
+                self.sort_by_group();
                 self.instances_loaded = true;
                 if self.modal == Modal::Manual && self.current().is_none_or(|c| c.pending_manual.is_empty()) {
                     self.modal = Modal::None;
@@ -2980,7 +3013,7 @@ mod tests {
     fn dragging_a_pack_keeps_the_selection() {
         let mut h = home(&["a", "b", "c"]);
         h.select(1);
-        assert_eq!(h.on_reorder(0, 999.0), Some(Cmd::SaveOrder(vec!["b".into(), "c".into(), "a".into()])));
+        assert_eq!(h.on_reorder(0, 999.0), Some(Cmd::SavePacks { order: vec!["b".into(), "c".into(), "a".into()], groups: vec![] }));
         assert_eq!(h.current().unwrap().folder, "b");
         h.on_reorder(0, 30.0);
         assert_eq!((h.selected, h.current().unwrap().folder.as_str()), (1, "b"));
@@ -3930,7 +3963,7 @@ mod tests {
     // --- F5c: kendi instance ve içerik ---
 
     fn content_row(kind: u8, file: &str, locked: bool) -> ContentRow {
-        ContentRow { kind, file: file.into(), title: file.into(), meta: String::new(), enabled: true, locked, project_id: 0, can_rollback: false, icon: String::new() }
+        ContentRow { kind, file: file.into(), title: file.into(), meta: String::new(), enabled: true, locked, project_id: 0, can_rollback: false, icon: String::new(), group: String::new() }
     }
 
     fn own_home() -> Home {
@@ -3951,6 +3984,29 @@ mod tests {
             folder: folder.into(),
             result: Ok(vec![content_row(0, "mods/a.jar", false), content_row(0, "mods/b.jar", true), content_row(1, "resourcepacks/r.zip", false)]),
         });
+    }
+
+    #[test]
+    fn picked_mods_go_into_a_group_that_filters_the_list() {
+        let mut h = own_home();
+        h.on_modal(Modal::Content);
+        loaded(&mut h, "own");
+        h.on_content_pick_mode(true);
+        assert!(h.on_content_picked_group(Some("Hız")).is_none(), "seçim yokken olmaz");
+        h.on_content_pick_all();
+        assert!(h.on_content_picked_group(Some("  ")).is_none() && h.content.picked.is_some());
+        let Some(Cmd::SetContentGroup { files, group, .. }) = h.on_content_picked_group(Some(" Hız ")) else { panic!() };
+        assert_eq!((files, group.as_deref()), (vec!["mods/a.jar".to_string()], Some("Hız")), "paketten gelen alınmaz");
+        h.content.rows[0].group = "Hız".into();
+        h.content.rows[2].group = "Başka sekme".into();
+        assert_eq!(h.content_groups(), ["Hız"]);
+        h.on_content_only(Only::Group(0));
+        assert_eq!(h.content_rows().len(), 1);
+        h.on_content_pick_mode(true);
+        assert!(!h.content_picked_grouped());
+        h.on_content_pick_all();
+        assert!(h.content_picked_grouped());
+        assert!(matches!(h.on_content_picked_group(None), Some(Cmd::SetContentGroup { group: None, .. })));
     }
 
     #[test]

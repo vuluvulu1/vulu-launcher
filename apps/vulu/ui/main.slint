@@ -3,13 +3,13 @@ import { Keyboard } from "widgets.slint";
 import { Icon } from "icons.slint";
 import { WindowControls, DialogBar } from "window_controls.slint";
 import { LoginCard } from "login.slint";
-import { HomeScreen, InstanceRow } from "home.slint";
+import { HomeScreen, InstanceRow, PackHead } from "home.slint";
 import { Modal } from "modal.slint";
 import { AddPackBody, PackRow } from "add_pack.slint";
 import { CfView, CfVerView, CfRow, CfFileRow, CfVersionsBody } from "curseforge.slint";
 import { PackPanel, ManualBody, UpdateBody, ManualRow, ChangeRow } from "instance.slint";
 import { CreateView } from "create_instance.slint";
-import { ContentBody, ContentView, ContentRowView } from "content.slint";
+import { ContentBody, ContentView, ContentRowView, ContentGroup } from "content.slint";
 import { BackupsBody, WorldRow, BackupRow } from "backups.slint";
 import { SettingsBody } from "settings.slint";
 import { PackSettingsBody, PackGameView } from "pack_settings.slint";
@@ -161,6 +161,7 @@ export component MainWindow inherits Window {
     callback content-picked-enable(bool);
     callback content-picked-remove();
     callback content-only(int);
+    callback content-picked-group(string);
     callback content-tab(int);
     callback content-toggle(int);
     callback content-remove(int);
@@ -368,6 +369,12 @@ export component MainWindow inherits Window {
     pure callback pack-at(length) -> int;
     in property <length> packs-h;
     in property <bool> pack-search;
+    in property <[PackHead]> pack-heads;
+    in property <[string]> pack-groups;
+    in property <int> menu-group: -1;
+    in-out property <string> group-name;
+    callback group-toggle(int);
+    callback group-action(int, int);
     in-out property <string> pack-filter;
     callback pack-filter-edited(string);
     callback pack-filter-done(bool);
@@ -488,6 +495,9 @@ export component MainWindow inherits Window {
         hint-pack(i) => { root.hint-pack(i); }
         reorder(a, b) => { root.reorder(a, b); }
         pack-at(y) => { return root.pack-at(y); } packs-h: root.packs-h;
+        pack-heads: root.pack-heads; pack-groups: root.pack-groups; menu-group: root.menu-group; group-name <=> root.group-name;
+        group-toggle(g) => { keys.focus(); root.group-toggle(g); }
+        group-action(g, k) => { root.group-action(g, k); }
         pack-search: root.pack-search; pack-filter <=> root.pack-filter;
         pack-filter-edited(q) => { root.pack-filter-edited(q); }
         pack-filter-done(ok) => { keys.focus(); root.pack-filter-done(ok); }
@@ -624,6 +634,7 @@ export component MainWindow inherits Window {
             picked-enable(on) => { root.content-picked-enable(on); }
             picked-remove => { root.content-picked-remove(); }
             only(i) => { root.content-only(i); }
+            picked-group(n) => { root.content-picked-group(n); }
             tab(i) => { root.content-tab(i); }
             toggle(i) => { root.content-toggle(i); }
             remove(i) => { root.content-remove(i); }

@@ -3,6 +3,16 @@ import { Theme } from "theme.slint";
 import { Scroll, Icon, IconButton, Hint, Link, Pill, PrimaryButton, SlimSlider, Caption, Heading, Dot, Bar, TabStop, Field, Keyboard } from "widgets.slint";
 import { HomeBoxes, BoxesView } from "boxes.slint";
 
+/// Sol sütundaki grup başlığı.
+export struct PackHead {
+    name: string,
+    count: int,
+    closed: bool,
+    y: length,
+    /// grup listesindeki yeri
+    group: int,
+}
+
 export struct InstanceRow {
     name: string,
     meta: string,
@@ -222,6 +232,14 @@ export component HomeScreen inherits Rectangle {
     /// listenin bu yüksekliğindeki paket; yoksa -1
     pure callback pack-at(length) -> int;
     in property <length> packs-h;
+    /// paket grupları: başlıklar, adlar ve menüsü açılan paketin grubu (-1 yok)
+    in property <[PackHead]> pack-heads;
+    in property <[string]> pack-groups;
+    in property <int> menu-group: -1;
+    in-out property <string> group-name;
+    callback group-toggle(int);
+    /// başlığın menüsü: 0 adını değiştir, 1 dağıt
+    callback group-action(int, int);
     /// paket araması: çok paket varken listenin üstünde
     in property <bool> pack-search;
     in-out property <string> pack-filter;
@@ -238,9 +256,13 @@ export component HomeScreen inherits Rectangle {
     // sağ tık menüsü: yeri, paketin adı ve silme onayı
     property <length> menu-x;
     property <length> menu-y;
-    property <length> menu-h: 168px;
+    property <length> menu-h: 200px;
     property <string> menu-name;
     property <bool> menu-confirm;
+    /// menüde grup seçiliyor
+    property <bool> menu-groups;
+    /// menüsü açılan grup başlığı; paket menüsünde -1
+    property <int> menu-head: -1;
     property <int> menu-act;
     property <bool> menu-busy: root.play-kind == 1 || root.play-kind == 2;
     callback open-modal(int);
@@ -385,11 +407,6 @@ export component HomeScreen inherits Rectangle {
                     TabStop { home: true; act => { root.open-modal(1); } }
                 }
             }
-            if packs.dragging: PackCard {
-                y: packs.ghost-y; width: packs.width;
-                item: root.instances[packs.from]; current: packs.from == root.selected;
-                background: Theme.card; drop-shadow-blur: 12px; drop-shadow-color: #00000080;
-            }
             property <int> over: drag.has-hover && !packs.dragging ? root.pack-at(drag.mouse-y) : -1;
             changed over => { rest.stop(); if (packs.over >= 0) { rest.start(); } }
             rest := Timer { interval: 120ms; running: false; triggered => { rest.stop(); root.hint-pack(packs.over); } }
@@ -411,6 +428,9 @@ export component HomeScreen inherits Rectangle {
                         if (e.kind == PointerEventKind.up && self.has-hover && self.hit >= 0) {
                             root.menu-name = root.instances[self.hit].name;
                             root.menu-confirm = false;
+                            root.menu-groups = false;
+                            root.menu-head = -1;
+                            root.group-name = "";
                             root.menu-x = packs.x + self.mouse-x;
                             root.menu-y = min(packs.y + packs.content-y + self.mouse-y, root.height - root.menu-h - 8px);
                             root.pack-menu(self.hit);
@@ -427,6 +447,40 @@ export component HomeScreen inherits Rectangle {
                 }
                 property <{ from: int, to: length, moved: bool }> done;
                 property <int> hit;
+            }
+            for g in root.pack-heads: Rectangle {
+                y: g.y + (packs.dragging ? packs.shift(g.y) : 0px); width: packs.width; height: 32px; border-radius: Theme.radius;
+                background: ht.has-hover && !packs.dragging ? #ffffff0f : transparent;
+                accessible-role: button; accessible-label: g.name; accessible-expandable: true; accessible-expanded: !g.closed;
+                accessible-action-default => { root.group-toggle(g.group); }
+                HorizontalLayout {
+                    padding-left: 10px; padding-right: 12px; spacing: 7px;
+                    Icon { name: g.closed ? "right" : "down"; tint: Theme.dim; size: 12px; y: (parent.height - self.height) / 2; }
+                    Text { text: g.name; color: ht.has-hover ? Theme.ink-bright : Theme.ink-soft; font-size: 12px; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0; }
+                    Text { text: g.count; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                }
+                ht := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.group-toggle(g.group); }
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right && self.has-hover) {
+                            root.menu-name = g.name;
+                            root.group-name = g.name;
+                            root.menu-head = g.group;
+                            root.menu-confirm = false;
+                            root.menu-groups = false;
+                            root.menu-x = packs.x + self.mouse-x;
+                            root.menu-y = min(packs.y + packs.content-y + g.y + self.mouse-y, root.height - root.menu-h - 8px);
+                            menu.show();
+                        }
+                    }
+                }
+                TabStop { home: true; act => { root.group-toggle(g.group); } }
+            }
+            if packs.dragging: PackCard {
+                y: packs.ghost-y; width: packs.width;
+                item: root.instances[packs.from]; current: packs.from == root.selected;
+                background: Theme.card; drop-shadow-blur: 12px; drop-shadow-color: #00000080;
             }
         }
         if root.install-h > 0: SideJob {
@@ -477,7 +531,7 @@ export component HomeScreen inherits Rectangle {
     // menü kapanınca satırın geri kalan kodu çalışmaz; eylem bu yüzden bir sonraki turda (tek atımlık)
     menu-timer := Timer {
         interval: 1ms; running: false;
-        triggered => { menu-timer.running = false; root.pack-menu-action(root.menu-act); }
+        triggered => { menu-timer.running = false; if (root.menu-head >= 0) { root.group-action(root.menu-head, root.menu-act - 6); } else { root.pack-menu-action(root.menu-act); } }
     }
     // ── paketin sağ tık menüsü ── (dışarı tıklayınca ya da Esc ile kapanır)
     menu := PopupWindow {
@@ -491,16 +545,45 @@ export component HomeScreen inherits Rectangle {
                     height: 30px;
                     text: "  " + root.menu-name; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide;
                 }
-                if !root.menu-confirm: VerticalLayout {
+                if !root.menu-confirm && !root.menu-groups && root.menu-head < 0: VerticalLayout {
                     MenuRow { icon: "play"; text: @tr("Oyna"); enabled: !root.menu-busy; clicked => { root.menu-act = 0; menu-timer.running = true; menu.close(); } }
                     MenuRow { icon: "folder"; text: @tr("Klasörü aç"); clicked => { root.menu-act = 1; menu-timer.running = true; menu.close(); } }
                     MenuRow { icon: "copy"; text: @tr("Paketi kopyala"); enabled: !root.menu-busy && !root.job-active; clicked => { root.menu-act = 2; menu-timer.running = true; menu.close(); } }
+                    MenuRow { icon: "boxes"; text: @tr("Gruba taşı"); clicked => { root.menu-groups = true; } }
                     MenuRow { icon: "trash"; text: @tr("Paketi sil"); tint: Theme.danger-soft; enabled: !root.menu-busy && !root.job-active; clicked => { root.menu-confirm = true; } }
+                }
+                // gruplar: var olanlardan biri ya da yeni ad
+                if root.menu-groups: VerticalLayout {
+                    Scroll {
+                        height: 92px; content-height: gl.preferred-height;
+                        gl := VerticalLayout {
+                            alignment: start;
+                            if root.menu-group >= 0: MenuRow { icon: "close"; text: @tr("Gruptan çıkar"); clicked => { root.menu-act = 5; menu-timer.running = true; menu.close(); } }
+                            for n[i] in root.pack-groups: MenuRow {
+                                icon: i == root.menu-group ? "check" : "boxes"; text: n; enabled: i != root.menu-group;
+                                clicked => { root.menu-act = 10 + i; menu-timer.running = true; menu.close(); }
+                            }
+                            if root.pack-groups.length == 0: Text {
+                                height: 84px; text: @tr("Henüz grup yok. Aşağıya bir ad yaz; paket o gruba girer."); color: Theme.muted; font-size: 12.5px;
+                                wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center;
+                            }
+                        }
+                    }
+                    Field { placeholder: @tr("Yeni grubun adı"); text <=> root.group-name; accepted => { root.menu-act = 4; menu-timer.running = true; menu.close(); } }
+                    MenuRow { icon: "plus"; text: @tr("Grup oluştur"); enabled: root.group-name != ""; clicked => { root.menu-act = 4; menu-timer.running = true; menu.close(); } }
+                }
+                if root.menu-head >= 0: VerticalLayout {
+                    alignment: start;
+                    Field { placeholder: @tr("Grubun adı"); text <=> root.group-name; accepted => { root.menu-act = 6; menu-timer.running = true; menu.close(); } }
+                    Rectangle { height: 6px; }
+                    MenuRow { icon: "check"; text: @tr("Adını değiştir"); enabled: root.group-name != "" && root.group-name != root.menu-name; clicked => { root.menu-act = 6; menu-timer.running = true; menu.close(); } }
+                    MenuRow { icon: "close"; text: @tr("Grubu dağıt"); clicked => { root.menu-act = 7; menu-timer.running = true; menu.close(); } }
+                    Text { height: 40px; text: @tr("Paketler listede kalır."); color: Theme.muted; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
                 }
                 // onay: Vazgeç, Sil'in yerinde durur; yanlışlıkla çift tıklama silmez
                 if root.menu-confirm: VerticalLayout {
                     Text {
-                        height: 64px; text: Platform.os == OperatingSystemType.windows ? @tr("Klasörüyle birlikte silinsin mi? Geri Dönüşüm Kutusu'na gider.") : @tr("Klasörüyle birlikte silinsin mi? Bu geri alınamaz."); color: Theme.ink; font-size: 12.5px;
+                        height: 96px; text: Platform.os == OperatingSystemType.windows ? @tr("Klasörüyle birlikte silinsin mi? Geri Dönüşüm Kutusu'na gider.") : @tr("Klasörüyle birlikte silinsin mi? Bu geri alınamaz."); color: Theme.ink; font-size: 12.5px;
                         wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center;
                     }
                     MenuRow { icon: "trash"; text: @tr("Evet, klasörüyle sil"); tint: Theme.danger-soft; clicked => { root.menu-act = 3; menu-timer.running = true; menu.close(); } }

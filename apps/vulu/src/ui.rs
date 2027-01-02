@@ -9,7 +9,7 @@ use vulu_play::Stage;
 use crate::messages::{Msg, t};
 use crate::state::{Home, Modal, PlayButton, Screen};
 use crate::state::CfFileRow as StFile;
-use crate::{BoxPlace, BoxesView, ModRow, PairRow, CareRow, ChangeRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentRowView, ContentView, CreateView, InfoRow, InstanceRow, MainWindow, ManualRow, PackGameView, PackRow, WorldRow};
+use crate::{BoxPlace, BoxesView, ModRow, PairRow, CareRow, ChangeRow, BackupRow, CfFileRow, CfRow, CfVerView, CfView, ContentGroup, ContentRowView, ContentView, CreateView, InfoRow, InstanceRow, MainWindow, PackHead, ManualRow, PackGameView, PackRow, WorldRow};
 use crate::state::CfState;
 use vulu_core::backups::Kind;
 
@@ -251,7 +251,13 @@ pub fn content_view(h: &Home) -> ContentView {
         has_stable_updates: c.updates.iter().any(|u| u.stable),
         updates: h.content_count(Only::Updates) as i32,
         off: h.content_count(Only::Off) as i32,
-        only: c.only.map_or(0, |o| if o == Only::Updates { 1 } else { 2 }),
+        only: c.only.map_or(0, |o| match o {
+            Only::Updates => 1,
+            Only::Off => 2,
+            Only::Group(g) => 3 + g as i32,
+        }),
+        groups: ModelRc::from(Rc::new(VecModel::from(h.content_groups().into_iter().enumerate().map(|(i, n)| ContentGroup { name: n.into(), count: h.content_count(Only::Group(i)) as i32 }).collect::<Vec<_>>()))),
+        picked_grouped: h.content_picked_grouped(),
         confirm_picked: h.content_confirm_picked(),
         picking: c.picked.is_some(),
         picked: c.picked.as_ref().map_or(0, |p| p.len() as i32),
@@ -484,6 +490,11 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_online(h.online);
     set_packs(ui, h.instances.iter().map(instance_row).collect(), &h.pack_layout());
     ui.set_pack_search(h.pack_search());
+    let heads = h.pack_layout().heads;
+    let heads: Vec<PackHead> = heads.iter().map(|x| PackHead { name: h.groups[x.group].name.clone().into(), count: x.count as i32, closed: h.groups[x.group].closed, y: x.y, group: x.group as i32 }).collect();
+    ui.set_pack_heads(ModelRc::from(Rc::new(VecModel::from(heads))));
+    ui.set_pack_groups(ModelRc::from(Rc::new(VecModel::from(h.groups.iter().map(|g| g.name.as_str().into()).collect::<Vec<slint::SharedString>>()))));
+    ui.set_menu_group(h.menu_pack().and_then(|f| h.group_of(&f)).map_or(-1, |g| g as i32));
     if ui.get_pack_filter() != h.pack_filter.as_str() {
         ui.set_pack_filter(h.pack_filter.as_str().into());
     }
@@ -1021,6 +1032,47 @@ mod tests {
     }
 
     #[test]
+    fn group_menu_takes_a_new_name_and_headers_toggle() {
+        use slint::platform::{PointerEventButton as B, WindowEvent as E};
+        let ui = window();
+        ui.set_screen(2);
+        ui.set_entered(true);
+        show_packs(&ui, &["a", "b"]);
+        let got = Rc::new(RefCell::new(Vec::<String>::new()));
+        let (g1, g2, g3, w) = (got.clone(), got.clone(), got.clone(), ui.as_weak());
+        ui.on_pack_menu_action(move |k| g1.borrow_mut().push(format!("{k} {}", w.unwrap().get_group_name())));
+        ui.on_group_toggle(move |g| g2.borrow_mut().push(format!("aç {g}")));
+        let w = ui.as_weak();
+        ui.on_group_action(move |g, k| g3.borrow_mut().push(format!("grup {g} {k} {}", w.unwrap().get_group_name())));
+        ui.window().dispatch_event(E::WindowActiveChanged(true));
+        let first = el(&ui, "a").absolute_position();
+        let at = slint::LogicalPosition::new(first.x + 40.0, first.y + 80.0);
+        let click = |position, button| {
+            ui.window().dispatch_event(E::PointerMoved { position });
+            ui.window().dispatch_event(E::PointerPressed { position, button });
+            ui.window().dispatch_event(E::PointerReleased { position, button });
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+        };
+        let menu = |y: f32| slint::LogicalPosition::new(at.x + 60.0, at.y + 35.0 + y);
+        let write = |t: &str| t.chars().for_each(|c| ui.window().dispatch_event(E::KeyPressed { text: c.into() }));
+        click(at, B::Right);
+        click(menu(32.0 * 3.0 + 16.0), B::Left); // Gruba taşı
+        click(menu(92.0 + 18.0), B::Left); // ad alanı
+        write("Ev");
+        click(menu(92.0 + 36.0 + 16.0), B::Left);
+        assert_eq!(*got.borrow(), ["4 Ev"]);
+        got.borrow_mut().clear();
+        let heads = vec![PackHead { name: "Sunucu".into(), count: 1, closed: false, y: 54.0, group: 2 }];
+        ui.set_pack_heads(slint::ModelRc::new(slint::VecModel::from(heads)));
+        click(at, B::Left);
+        click(at, B::Right);
+        click(menu(18.0), B::Left);
+        write("lar\n");
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+        assert_eq!(*got.borrow(), ["aç 2", "grup 2 0 Sunucular"]);
+    }
+
+    #[test]
     fn ctrl_f_searches_packs_and_escape_leaves_the_search() {
         use slint::platform::{Key, WindowEvent as E};
         let ui = window();
@@ -1074,12 +1126,12 @@ mod tests {
         got.borrow_mut().clear();
         // Sil'e çift tıklama silmez: ikinci tıklama Vazgeç'e gelir
         click(second, B::Right);
-        click(row(3.0), B::Left);
-        click(row(3.0), B::Left);
+        click(row(4.0), B::Left);
+        click(row(4.0), B::Left);
         assert_eq!(*got.borrow(), ["menu 1"]);
         click(second, B::Right);
+        click(row(4.0), B::Left);
         click(row(3.0), B::Left);
-        click(row(2.0), B::Left);
         assert_eq!(*got.borrow(), ["menu 1", "menu 1", "action 3"]);
         got.borrow_mut().clear();
         // Esc kapatır: ardından tıklama yine listeye gider

@@ -1058,3 +1058,36 @@ msgstr "Search packs"
 
 msgid "Eşleşen paket yok"
 msgstr "No matching packs"
+
+msgid "Gruba taşı"
+msgstr "Move to group"
+
+msgid "Gruptan çıkar"
+msgstr "Remove from group"
+
+msgid "Henüz grup yok. Aşağıya bir ad yaz; paket o gruba girer."
+msgstr "No groups yet. Type a name below and the pack goes into it."
+
+msgid "Yeni grubun adı"
+msgstr "New group name"
+
+msgid "Grup oluştur"
+msgstr "Create group"
+
+msgid "Grubun adı"
+msgstr "Group name"
+
+msgid "Adını değiştir"
+msgstr "Rename"
+
+msgid "Grubu dağıt"
+msgstr "Ungroup"
+
+msgid "Paketler listede kalır."
+msgstr "The packs stay in the list."
+
+msgid "Grupla"
+msgstr "Group"
+
+msgid "Gruba al"
+msgstr "Add to group"

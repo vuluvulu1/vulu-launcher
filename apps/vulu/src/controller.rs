@@ -64,7 +64,7 @@ pub enum Cmd {
     /// Kullanılmayan dosyaları sil.
     CleanStorage,
     /// Paketlerin yeni sırası (klasörler).
-    SaveOrder(Vec<String>),
+    SavePacks { order: Vec<String>, groups: Vec<vulu_core::ui_state::PackGroup> },
     /// Ana ekrandaki kutuların seçimi ve sırası.
     SaveBoxes(Vec<String>),
     /// Açık kutuların verisini oku.
@@ -132,6 +132,7 @@ pub enum Cmd {
     SetContentEnabled { folder: String, kind: ContentKind, file: String, on: bool },
     /// Çoklu seçimle aç/kapat.
     SetManyEnabled { folder: String, kind: ContentKind, files: Vec<String>, on: bool },
+    SetContentGroup { folder: String, kind: ContentKind, files: Vec<String>, group: Option<String> },
     /// Çökmenin suçlusu görünen modları kapat.
     TurnModsOff { folder: String, mods: Vec<content::Culprit> },
     RemoveContent { folder: String, kind: ContentKind, files: Vec<String> },
@@ -555,7 +556,7 @@ async fn dispatch(w: &Arc<Worker>, cmd: Cmd) {
     {
         let w = w.clone();
         // açık sohbet hemen bildirilir: ardından gelen yükleme okundu işaretini buna göre koyar
-        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SetPackGame { .. } | Cmd::SaveOrder(_) | Cmd::SaveBoxes(_) | Cmd::SaveRadioFavorites(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::CancelPlay | Cmd::DmFocus(_)) {
+        if matches!(cmd, Cmd::SaveSettings(_) | Cmd::SetPackGame { .. } | Cmd::SavePacks { .. } | Cmd::SaveBoxes(_) | Cmd::SaveRadioFavorites(_) | Cmd::SeenAnnouncement(_) | Cmd::Select(_) | Cmd::CancelJob | Cmd::CancelInstall | Cmd::CancelPlay | Cmd::DmFocus(_)) {
             w.handle(cmd).await;
         } else {
             tokio::spawn(async move { w.handle(cmd).await });
@@ -975,10 +976,10 @@ impl Worker {
                 self.measure_storage().await;
                 self.send(Update::StorageCleaned(r));
             }
-            Cmd::SaveOrder(order) => {
+            Cmd::SavePacks { order, groups } => {
                 let _f = self.files.lock().unwrap();
                 let mut st = self.ui_state();
-                st.order = order;
+                (st.order, st.groups) = (order, groups);
                 let _ = st.save(&self.paths.ui_state());
             }
             Cmd::SaveRadioFavorites(list) => {
@@ -1234,6 +1235,9 @@ impl Worker {
                 let each = move |s: &InstanceStore, f: &str| files.iter().map(|x| content::set_enabled(s, f, kind, x, on).map(|_| ())).fold(Ok(()), |a, r| a.and(r));
                 self.content_change(&folder, each).await;
                 self.warn_needed(folder, ids).await;
+            }
+            Cmd::SetContentGroup { folder, kind, files, group } => {
+                self.content_change(&folder, move |s, f| content::set_group(s, f, kind, &files, group.as_deref())).await;
             }
             Cmd::TurnModsOff { folder, mods } => {
                 let result = self.turn_mods_off(&folder, mods.clone()).await;
@@ -2643,6 +2647,7 @@ fn content_row(i: &content::ContentItem, base: &std::path::Path) -> ContentRow {
         locked: i.locked,
         project_id: i.project_id.as_deref().and_then(|p| p.parse().ok()).filter(|_| i.source.as_deref() == Some("curseforge")).unwrap_or(0),
         can_rollback: i.can_rollback,
+        group: i.group.clone().unwrap_or_default(),
         // adres varsa oradan; yoksa mod ya da kaynak paketi dosyasının içindeki simge (shader'da yok)
         icon: match &i.icon_url {
             Some(u) if u.starts_with("https://") => u.clone(),
