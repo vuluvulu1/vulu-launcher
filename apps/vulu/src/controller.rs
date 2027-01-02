@@ -475,8 +475,8 @@ struct Worker {
     applying: Mutex<bool>,
     /// Sürüm listelerinin adresleri (testlerde yerel sunucu).
     sources: Mutex<vulu_launch::catalog::Sources>,
-    /// Açık oyunlar, başlama sırasıyla: klasör ve bildirilecek "oynuyor" durumu (yoksa launcher'da). Sonuncusu görünür.
-    playing_now: Arc<Mutex<Vec<(String, PresenceBody)>>>,
+    /// Açık oyunlar, başlama sırasıyla: klasör, bildirilecek "oynuyor" durumu (yoksa launcher'da) ve açıldığı an. Sonuncusu görünür.
+    playing_now: Arc<Mutex<Vec<(String, PresenceBody, i64)>>>,
     /// Durum değişti: bildirim döngüsü beklemeden çalışır.
     presence_wake: tokio::sync::Notify,
     /// Direkt mesajlar (anahtar, yoklama).
@@ -2255,9 +2255,9 @@ impl Worker {
         use crate::discord::{DMsg, Playing, send};
         // iki oyundan biri kapanınca öteki görünmeye devam eder
         let mut open = self.playing_now.lock().unwrap();
-        open.retain(|(f, _)| f != folder);
-        open.extend(body.map(|b| (folder.to_string(), b)));
-        let (folder, body) = open.last().cloned().map_or((folder.to_string(), None), |(f, b)| (f, Some(b)));
+        open.retain(|(f, ..)| f != folder);
+        open.extend(body.map(|b| (folder.to_string(), b, crate::discord::now())));
+        let (folder, body, since) = open.last().cloned().map_or((folder.to_string(), None, 0), |(f, b, s)| (f, Some(b), s));
         let folder = folder.as_str();
         let shown = body.as_ref().map(|b| Playing {
             instance: b.instance.clone().unwrap_or_default(),
@@ -2265,6 +2265,7 @@ impl Worker {
             loader: b.loader.clone().unwrap_or_default(),
             on_server: b.server.is_some(),
             mods: crate::state::mod_count(&self.store().path_of(folder)),
+            since,
             image: None,
         });
         send(DMsg::Playing(shown.clone()));
@@ -2277,7 +2278,7 @@ impl Worker {
             // girişsiz istemci: kullanıcının oturumu bu denemeye karışmasın
             let Ok(net) = Net::new() else { return };
             let got = tokio::time::timeout(std::time::Duration::from_secs(10), net.get_bytes(&url)).await;
-            if matches!(got, Ok(Ok(b)) if !b.is_empty()) && now.lock().unwrap().last().map(|(_, b)| b) == body.as_ref() {
+            if matches!(got, Ok(Ok(b)) if !b.is_empty()) && now.lock().unwrap().last().map(|(_, b, _)| b) == body.as_ref() {
                 send(DMsg::Playing(Some(Playing { image: Some(url), ..shown })));
             }
         });
@@ -2297,7 +2298,7 @@ impl Worker {
         match Settings::load_or_default(&self.paths.settings()).presence_mode() {
             "hidden" => None,
             "online" => Some(PresenceBody { state: "online".into(), ..Default::default() }),
-            _ => Some(self.playing_now.lock().unwrap().last().map(|(_, b)| b.clone()).unwrap_or_else(|| PresenceBody { state: "launcher".into(), ..Default::default() })),
+            _ => Some(self.playing_now.lock().unwrap().last().map(|(_, b, _)| b.clone()).unwrap_or_else(|| PresenceBody { state: "launcher".into(), ..Default::default() })),
         }
     }
 
