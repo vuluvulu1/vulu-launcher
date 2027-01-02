@@ -19,6 +19,8 @@ export struct InstanceRow {
     /// "142 mod · 3 dünya · dün oynandı"
     facts: string,
     update: bool,
+    /// oyunu açık
+    open: bool,
     /// harf kutusu için (simge yoksa)
     initial: string,
     /// paket görselleri (Rust önbellekten yükler); simge yoksa `icon` pakete özel çizilen manzaradır
@@ -70,7 +72,7 @@ component PackCard inherits Rectangle {
         VerticalLayout {
             alignment: center; spacing: 2px;
             Text { text: root.item.name; color: root.current ? Theme.ink-bright : Theme.ink; font-size: 13px; font-weight: root.current ? 600 : 400; overflow: elide; }
-            Text { text: root.item.meta; color: root.current ? Theme.ink-soft : Theme.dim; font-size: 12px; overflow: elide; }
+            Text { text: root.item.open ? @tr("Oyunda") : root.item.meta; color: root.item.open ? Theme.ok : root.current ? Theme.ink-soft : Theme.dim; font-size: 12px; overflow: elide; }
         }
         if root.item.update: Dot { y: (parent.height - self.height) / 2; }
     }
@@ -264,7 +266,9 @@ export component HomeScreen inherits Rectangle {
     /// menüsü açılan grup başlığı; paket menüsünde -1
     property <int> menu-head: -1;
     property <int> menu-act;
-    property <bool> menu-busy: root.play-kind == 1 || root.play-kind == 2;
+    /// bir oyun hazırlanıyor ya da açık; menüdeki paket başlatılamaz
+    in property <bool> game-busy;
+    in property <bool> menu-locked;
     callback open-modal(int);
     in property <string> radio-now;
     in property <int> dm-unread;
@@ -546,11 +550,11 @@ export component HomeScreen inherits Rectangle {
                     text: "  " + root.menu-name; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide;
                 }
                 if !root.menu-confirm && !root.menu-groups && root.menu-head < 0: VerticalLayout {
-                    MenuRow { icon: "play"; text: @tr("Oyna"); enabled: !root.menu-busy; clicked => { root.menu-act = 0; menu-timer.running = true; menu.close(); } }
+                    MenuRow { icon: "play"; text: @tr("Oyna"); enabled: !root.menu-locked; clicked => { root.menu-act = 0; menu-timer.running = true; menu.close(); } }
                     MenuRow { icon: "folder"; text: @tr("Klasörü aç"); clicked => { root.menu-act = 1; menu-timer.running = true; menu.close(); } }
-                    MenuRow { icon: "copy"; text: @tr("Paketi kopyala"); enabled: !root.menu-busy && !root.job-active; clicked => { root.menu-act = 2; menu-timer.running = true; menu.close(); } }
+                    MenuRow { icon: "copy"; text: @tr("Paketi kopyala"); enabled: !root.game-busy && !root.job-active; clicked => { root.menu-act = 2; menu-timer.running = true; menu.close(); } }
                     MenuRow { icon: "boxes"; text: @tr("Gruba taşı"); clicked => { root.menu-groups = true; } }
-                    MenuRow { icon: "trash"; text: @tr("Paketi sil"); tint: Theme.danger-soft; enabled: !root.menu-busy && !root.job-active; clicked => { root.menu-confirm = true; } }
+                    MenuRow { icon: "trash"; text: @tr("Paketi sil"); tint: Theme.danger-soft; enabled: !root.game-busy && !root.job-active; clicked => { root.menu-confirm = true; } }
                 }
                 // gruplar: var olanlardan biri ya da yeni ad
                 if root.menu-groups: VerticalLayout {

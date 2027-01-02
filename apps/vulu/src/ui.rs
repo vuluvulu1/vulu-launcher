@@ -55,7 +55,7 @@ fn sync_boot(ui: &MainWindow, h: &Home) {
     thread_local! {
         static TICK: slint::Timer = slint::Timer::default();
     }
-    let boot = h.boot.as_ref().filter(|_| matches!(h.play, PlayButton::Busy { stage: Stage::Starting, .. }));
+    let boot = h.boot.as_ref().filter(|_| matches!(h.button(), PlayButton::Busy { stage: Stage::Starting, .. }));
     let Some(b) = boot else {
         TICK.with(|t| t.stop());
         return;
@@ -146,10 +146,11 @@ fn kind_text(k: Kind) -> &'static str {
     })
 }
 
+static TOTAL_RAM: std::sync::LazyLock<Option<u64>> = std::sync::LazyLock::new(vulu_core::memory::total);
+
 /// Oyuna bu kadar bellek ayırmak bilgisayara fazlaysa uyarı (0 GB: seçim yok).
 fn ram_warning(gb: u32) -> slint::SharedString {
-    static TOTAL: std::sync::LazyLock<Option<u64>> = std::sync::LazyLock::new(vulu_core::memory::total);
-    vulu_core::memory::too_much(gb, *TOTAL).map(|t_gb| t(Msg::RamTooMuch).replace("{}", &t_gb.to_string())).unwrap_or_default().into()
+    vulu_core::memory::too_much(gb, *TOTAL_RAM).map(|t_gb| t(Msg::RamTooMuch).replace("{}", &t_gb.to_string())).unwrap_or_default().into()
 }
 
 fn size_text(n: u32) -> slint::SharedString {
@@ -474,7 +475,7 @@ pub fn sync_backdrop(ui: &MainWindow, h: &Home) {
 
 /// Ekran kartı yalnız pencere görünürken ve oyun kapalıyken kullanılabilir.
 pub fn sync_fx(ui: &MainWindow, h: &Home) {
-    crate::fx::trigger::allow(ui.window().is_visible() && h.settings.pack_fx && h.play != PlayButton::InGame);
+    crate::fx::trigger::allow(ui.window().is_visible() && h.settings.pack_fx && !h.in_game());
 }
 
 /// Durumu pencereye yazar.
@@ -491,7 +492,8 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_login_error(h.login_error.clone().unwrap_or_default().into());
     ui.set_account(h.account.clone().unwrap_or_default().into());
     ui.set_online(h.online);
-    set_packs(ui, h.instances.iter().map(instance_row).collect(), &h.pack_layout());
+    let rows = h.instances.iter().map(|i| InstanceRow { open: h.pack_open(&i.folder) && h.in_game(), ..instance_row(i) }).collect();
+    set_packs(ui, rows, &h.pack_layout());
     ui.set_pack_search(h.pack_search());
     let heads = h.pack_layout().heads;
     let heads: Vec<PackHead> = heads.iter().map(|x| PackHead { name: h.groups[x.group].name.clone().into(), count: x.count as i32, closed: h.groups[x.group].closed, y: x.y, group: x.group as i32 }).collect();
@@ -714,9 +716,9 @@ pub fn render(ui: &MainWindow, h: &Home) {
     ui.set_account_busy(h.account_busy);
     MEMO.with(|m| {
         let (mut console, mut skin) = m.get();
-        if h.modal == Modal::Console && console != h.console.rev() {
-            console = h.console.rev();
-            ui.set_console_text(h.console.text().into());
+        if h.modal == Modal::Console && console != h.log().0.rev() {
+            console = h.log().0.rev();
+            ui.set_console_text(h.log().0.text().into());
         }
         if skin != h.profile_rev {
             skin = h.profile_rev;
@@ -730,11 +732,13 @@ pub fn render(ui: &MainWindow, h: &Home) {
         }
         m.set((console, skin));
     });
-    let (kind, mut text, status, progress) = play_view(&h.play);
-    if let Some(name) = h.in_game_elsewhere() {
-        text = format!("{text}: {name}");
+    let (kind, text, mut status, progress) = play_view(&h.button());
+    if kind == 0 {
+        status = h.second_game_note(*TOTAL_RAM);
     }
-    ui.set_console_pack(h.played_name().into());
+    ui.set_game_busy(h.game_active());
+    ui.set_menu_locked(h.menu_pack().is_some_and(|f| h.locked_for(&f)));
+    ui.set_console_pack(h.log().1.into());
     ui.set_play_kind(kind);
     ui.set_play_text(text.into());
     ui.set_play_status(status.into());

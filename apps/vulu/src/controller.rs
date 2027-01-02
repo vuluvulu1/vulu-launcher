@@ -475,8 +475,8 @@ struct Worker {
     applying: Mutex<bool>,
     /// Sürüm listelerinin adresleri (testlerde yerel sunucu).
     sources: Mutex<vulu_launch::catalog::Sources>,
-    /// Oyun açıkken bildirilecek "oynuyor" durumu (yoksa launcher'da).
-    playing_now: Arc<Mutex<Option<PresenceBody>>>,
+    /// Açık oyunlar, başlama sırasıyla: klasör ve bildirilecek "oynuyor" durumu (yoksa launcher'da). Sonuncusu görünür.
+    playing_now: Arc<Mutex<Vec<(String, PresenceBody)>>>,
     /// Durum değişti: bildirim döngüsü beklemeden çalışır.
     presence_wake: tokio::sync::Notify,
     /// Direkt mesajlar (anahtar, yoklama).
@@ -2253,6 +2253,12 @@ impl Worker {
 
     fn set_playing(&self, folder: &str, body: Option<PresenceBody>) {
         use crate::discord::{DMsg, Playing, send};
+        // iki oyundan biri kapanınca öteki görünmeye devam eder
+        let mut open = self.playing_now.lock().unwrap();
+        open.retain(|(f, _)| f != folder);
+        open.extend(body.map(|b| (folder.to_string(), b)));
+        let (folder, body) = open.last().cloned().map_or((folder.to_string(), None), |(f, b)| (f, Some(b)));
+        let folder = folder.as_str();
         let shown = body.as_ref().map(|b| Playing {
             instance: b.instance.clone().unwrap_or_default(),
             mc: b.mc_version.clone().unwrap_or_default(),
@@ -2262,7 +2268,7 @@ impl Worker {
             image: None,
         });
         send(DMsg::Playing(shown.clone()));
-        *self.playing_now.lock().unwrap() = body.clone();
+        drop(open);
         self.presence_wake.notify_one();
         // paketin resmi ayrıca gelir: adres girişsiz açılıyorsa Discord da görebilir
         let (Some(shown), Some(url)) = (shown, self.public_image(folder)) else { return };
@@ -2271,7 +2277,7 @@ impl Worker {
             // girişsiz istemci: kullanıcının oturumu bu denemeye karışmasın
             let Ok(net) = Net::new() else { return };
             let got = tokio::time::timeout(std::time::Duration::from_secs(10), net.get_bytes(&url)).await;
-            if matches!(got, Ok(Ok(b)) if !b.is_empty()) && *now.lock().unwrap() == body {
+            if matches!(got, Ok(Ok(b)) if !b.is_empty()) && now.lock().unwrap().last().map(|(_, b)| b) == body.as_ref() {
                 send(DMsg::Playing(Some(Playing { image: Some(url), ..shown })));
             }
         });
@@ -2291,7 +2297,7 @@ impl Worker {
         match Settings::load_or_default(&self.paths.settings()).presence_mode() {
             "hidden" => None,
             "online" => Some(PresenceBody { state: "online".into(), ..Default::default() }),
-            _ => Some(self.playing_now.lock().unwrap().clone().unwrap_or_else(|| PresenceBody { state: "launcher".into(), ..Default::default() })),
+            _ => Some(self.playing_now.lock().unwrap().last().map(|(_, b)| b.clone()).unwrap_or_else(|| PresenceBody { state: "launcher".into(), ..Default::default() })),
         }
     }
 
@@ -2422,13 +2428,13 @@ impl Worker {
             let mut playing = self.playing.lock().unwrap();
             if self.backup_busy.load(std::sync::atomic::Ordering::SeqCst) {
                 drop(playing);
-                self.send(Update::PlayFailed(t(Msg::BackupBusyPlay).into()));
+                self.send(Update::PlayFailed(folder, t(Msg::BackupBusyPlay).into()));
                 return;
             }
             // launcher yeniden açılmadan önce başlatılan oyun hâlâ açık: ikinci kopya aynı dünyayı bozar
             if self.game_open(&playing, &folder) {
                 drop(playing);
-                self.send(Update::PlayFailed(t(Msg::GameAlreadyOpen).into()));
+                self.send(Update::PlayFailed(folder, t(Msg::GameAlreadyOpen).into()));
                 return;
             }
             playing.push(folder.clone());
@@ -2452,7 +2458,7 @@ impl Worker {
             if matches!(e, Event::Stage(vulu_play::Stage::Starting)) {
                 sink(Update::Boot { folder: f.clone(), usual });
             }
-            sink(Update::Play(e));
+            sink(Update::Play(f.clone(), e));
         });
         // Paket dosyası diskten kaybolmuşsa (ör. antivirüs karantinası) oyun eksik modla açılmaz: eksikler önce iner.
         let missing = { let (store, f) = (self.store(), folder.clone());
@@ -2463,14 +2469,14 @@ impl Worker {
         if !missing.is_empty() {
             tracing::warn!("paket dosyaları eksik, onarılıyor: {}", missing.join(", "));
             if !*self.online.lock().unwrap() {
-                self.send(Update::PlayFailed(t(Msg::PackFilesMissingOffline).replace("{}", &missing.len().to_string())));
+                self.send(Update::PlayFailed(folder, t(Msg::PackFilesMissingOffline).replace("{}", &missing.len().to_string())));
                 return;
             }
         }
         let update = update || !missing.is_empty();
-        let stopped = || Update::Play(Event::Exited(vulu_play::ExitInfo { code: None, crashed: false }));
+        let stopped = || Update::Play(folder.clone(), Event::Exited(vulu_play::ExitInfo { code: None, crashed: false }));
         if update && let Err(msg) = self.update_pack(&folder, &events, cancel).await {
-            self.send(if cancel.is_cancelled() { stopped() } else { Update::PlayFailed(msg) });
+            self.send(if cancel.is_cancelled() { stopped() } else { Update::PlayFailed(folder, msg) });
             return;
         }
         if cancel.is_cancelled() {
@@ -2516,15 +2522,15 @@ impl Worker {
                 }
                 self.set_playing(&folder, None);
                 if let Err(e) = r {
-                    self.send(Update::PlayFailed(format!("{e:#}")));
+                    self.send(Update::PlayFailed(folder.clone(), format!("{e:#}")));
                 }
             }
             Err(PlayError::Other(e)) => {
                 tracing::error!("oyun açılamadı: {e:#}");
-                self.send(Update::PlayFailed(format!("{e:#}")));
+                self.send(Update::PlayFailed(folder.clone(), format!("{e:#}")));
             }
-            Err(PlayError::Ownership) => self.send(Update::PlayFailed(t(Msg::Ownership).into())),
-            Err(e) => self.send(Update::PlayFailed(e.to_string())),
+            Err(PlayError::Ownership) => self.send(Update::PlayFailed(folder.clone(), t(Msg::Ownership).into())),
+            Err(e) => self.send(Update::PlayFailed(folder.clone(), e.to_string())),
         }
         // paket yenilendi ya da oynandı: adının altındaki bilgiler (süre, son oynanma) tazelenir
         if update || played {
@@ -3164,9 +3170,9 @@ mod tests {
         std::fs::write(dir.path().join("backups"), b"engel").unwrap();
         w.play(folder.clone(), true, true, None).await;
         let ups = got.lock().unwrap();
-        assert!(!ups.iter().any(|u| matches!(u, Update::Play(Event::Log(l)) if l.contains("güncelleniyor"))), "güncelleme başlamamalı: {ups:?}");
+        assert!(!ups.iter().any(|u| matches!(u, Update::Play(_, Event::Log(l)) if l.contains("güncelleniyor"))), "güncelleme başlamamalı: {ups:?}");
         assert!(
-            ups.iter().any(|u| matches!(u, Update::PlayFailed(m) if m.starts_with("Dünyalar yedeklenemedi, paket güncellenmedi"))),
+            ups.iter().any(|u| matches!(u, Update::PlayFailed(_, m) if m.starts_with("Dünyalar yedeklenemedi, paket güncellenmedi"))),
             "{ups:?}"
         );
         assert_eq!(std::fs::read(inst.join("saves/Dunya/level.dat")).unwrap(), b"dunya");
@@ -3262,7 +3268,7 @@ mod tests {
         world_in(dir.path(), "inst", "Dunya");
         let cancel = w.begin_backup_job("inst").expect("iş başlar");
         w.clone().handle(Cmd::Play { folder: "inst".into(), update: false, join: None }).await;
-        assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::PlayFailed(m) if *m == t(Msg::BackupBusyPlay))), "{:?}", got.lock().unwrap());
+        assert!(got.lock().unwrap().iter().any(|u| matches!(u, Update::PlayFailed(_, m) if *m == t(Msg::BackupBusyPlay))), "{:?}", got.lock().unwrap());
         assert!(w.playing.lock().unwrap().is_empty(), "oyun işaretlenmemeli");
         // iş bitince tekrar yedek başlayabilir; oyun varken başlayamaz
         w.end_backup_job("inst", &cancel, Ok(String::new())).await;
@@ -3796,7 +3802,7 @@ mod tests {
         w.clone().handle(Cmd::Play { folder: m.folder.clone(), update: false, join: None }).await;
         let ups = updates(&got);
         assert!(ups.iter().any(|u| matches!(u, Update::MissingDeps { items, .. } if items == &[("yacl".to_string(), vec!["A".to_string()])])), "{ups:?}");
-        assert!(!ups.iter().any(|u| matches!(u, Update::PlayFailed(_))), "uyarı hata değil");
+        assert!(!ups.iter().any(|u| matches!(u, Update::PlayFailed(..))), "uyarı hata değil");
         assert!(w.playing.lock().unwrap().is_empty());
     }
 
@@ -3877,6 +3883,21 @@ mod tests {
         assert_eq!(bodies[1].1, r#"{"state":"playing","instance":"SMP","server":"oyun.vulu"}"#);
         assert_eq!(bodies[2].1, r#"{"state":"online"}"#);
         assert_eq!(bodies[3].0, "DELETE");
+    }
+
+    #[tokio::test]
+    async fn presence_returns_to_the_other_open_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, _) = worker(1, dir.path());
+        let body = |n: &str| Some(PresenceBody { state: "playing".into(), instance: Some(n.into()), ..Default::default() });
+        let shown = || w.presence_body().unwrap().instance;
+        w.set_playing("a", body("A"));
+        w.set_playing("b", body("B"));
+        assert_eq!(shown().as_deref(), Some("B"));
+        w.set_playing("b", None);
+        assert_eq!(shown().as_deref(), Some("A"));
+        w.set_playing("a", None);
+        assert_eq!(w.presence_body().unwrap().state, "launcher");
     }
 
     #[tokio::test]

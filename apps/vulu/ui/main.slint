@@ -62,6 +62,8 @@ export component MainWindow inherits Window {
     in property <bool> online: true;
     in property <bool> has-unseen;
     in property <int> play-kind;
+    in property <bool> game-busy;
+    in property <bool> menu-locked;
     in property <string> play-text: "OYNA";
     in property <string> play-status;
     /// konsoldaki çıktının paketi
@@ -482,7 +484,7 @@ export component MainWindow inherits Window {
         animate opacity { duration: Theme.slow; }
         instances: root.instances; selected <=> root.selected; account: root.account; online: root.online;
         update-kind: root.banner-kind; update-progress: root.banner-progress;
-        has-unseen: root.has-unseen; play-kind: root.play-kind; play-text: root.play-text; play-status: root.play-status;
+        has-unseen: root.has-unseen; game-busy: root.game-busy; menu-locked: root.menu-locked; play-kind: root.play-kind; play-text: root.play-text; play-status: root.play-status;
         play-progress: root.play-progress;
         install-active: root.install-active; install-title: root.install-title; install-text: root.install-text;
         install-pct: root.install-pct; install-error: root.install-error;
@@ -605,7 +607,7 @@ export component MainWindow inherits Window {
         tab: root.modal;
         item: root.instances.length > 0 ? root.instances[root.selected] : { name: "" };
         cf: root.inst-cf; ram: root.inst-ram; ram-warning: root.inst-ram-warning; default-ram: root.s-ram; update: root.inst-update;
-        busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
+        busy: root.game-busy || root.job-active;
         close => { root.close-modal(); }
         select-tab(m) => { if (root.modal != m) { root.open-modal(m); } }
         set-ram(gb) => { root.set-ram(gb); }
@@ -618,7 +620,7 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             setup: root.info-setup; contents: root.info-contents; path: root.info-path; copy-text: root.info-copy;
             open-folder => { root.open-folder(); }
-            busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
+            busy: root.game-busy || root.job-active;
             job-active: root.job-active; job-text: root.job-text; job-pct: root.job-pct; verify-msg: root.verify-msg; verify-ok: root.verify-ok;
             verify => { root.verify-instance(); }
             console => { root.open-modal(6); }
@@ -674,7 +676,7 @@ export component MainWindow inherits Window {
             own: root.inst-own; msg: root.pack-msg; msg-ok: root.pack-msg-ok;
             pick-look(k) => { root.pick-look(k); }
             clear-look(k) => { root.clear-look(k); }
-            busy: root.play-kind == 1 || root.play-kind == 2 || root.job-active;
+            busy: root.game-busy || root.job-active;
             game: root.pack-game;
             set-java(o) => { root.pack-java(o); }
             set-jvm(a) => { root.pack-jvm(a); }

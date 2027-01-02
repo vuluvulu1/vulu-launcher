@@ -6,6 +6,7 @@ mod backdrop;
 mod community;
 mod dms;
 mod radio;
+mod runs;
 mod scenery;
 mod controller;
 mod discord;
@@ -161,7 +162,7 @@ fn window_shown(ui: &MainWindow) {
 }
 
 /// Ayarlıysa oyun penceresi açılınca launcher küçülür, oyun kapanınca geri gelir.
-fn minimize_for_game(ui: &MainWindow, e: &vulu_play::Event) {
+fn minimize_for_game(ui: &MainWindow, folder: &str, e: &vulu_play::Event) {
     thread_local!(static MINIMIZED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     match e {
         vulu_play::Event::Started if HOME.with(|h| h.borrow().settings.minimize) => {
@@ -171,7 +172,8 @@ fn minimize_for_game(ui: &MainWindow, e: &vulu_play::Event) {
                 MINIMIZED.set(true);
             }
         }
-        vulu_play::Event::Exited(_) if MINIMIZED.take() => {
+        // başka oyun sürüyorsa launcher onun üstüne çıkmaz; son oyun kapanınca gelir
+        vulu_play::Event::Exited(_) if !HOME.with(|h| h.borrow().in_game_besides(folder)) && MINIMIZED.take() => {
             ui.window().set_minimized(false);
             window_shown(ui);
         }
@@ -318,7 +320,7 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
         let autoplay = autoplay.clone();
         let tx = tx_for_sink.clone();
         // oyun satırları yalnız konsol açıkken ekrana yansır (saniyede yüzlerce gelebilir)
-        let quiet = matches!(&u, Update::Play(vulu_play::Event::GameLine(_)));
+        let quiet = matches!(&u, Update::Play(_, vulu_play::Event::GameLine(_)));
         let _ = slint::invoke_from_event_loop(move || {
             if let Update::UpdateApplied { old, new } = &u {
                 RESTART.with(|r| *r.borrow_mut() = Some((old.clone(), new.clone())));
@@ -347,8 +349,8 @@ fn run_launcher(launch: Launch) -> anyhow::Result<()> {
                     r.set(Some(started.elapsed()));
                 }
             });
-            if let (Update::Play(e), Some(ui)) = (&u, w.upgrade()) {
-                minimize_for_game(&ui, e);
+            if let (Update::Play(folder, e), Some(ui)) = (&u, w.upgrade()) {
+                minimize_for_game(&ui, folder, e);
             }
             HOME.with(|h| {
                 let offered = matches!(&u, Update::UpdateAvailable { .. });

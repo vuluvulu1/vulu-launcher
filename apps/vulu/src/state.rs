@@ -816,8 +816,9 @@ pub enum Update {
     PacksFailed(String),
     /// Oyun süreci başlıyor; `usual`: bu instance'ın genelde kaç saniyede açıldığı.
     Boot { folder: String, usual: Option<u32> },
-    Play(Event),
-    PlayFailed(String),
+    /// Paket klasörü ve oyunun olayı.
+    Play(String, Event),
+    PlayFailed(String, String),
     /// Kurulu bir instance üzerindeki iş (içerik, yedek, doğrulama, sürüm değiştirme).
     Job(JobUpdate),
     /// Yeni paket kurulumu; başka instance'taki işlerle aynı anda yürür.
@@ -894,7 +895,7 @@ pub enum Update {
 #[derive(Debug, Clone, Default)]
 pub struct Console {
     lines: VecDeque<String>,
-    /// Her satırda artar (arayüz metni yalnız değişince yeniden kurar).
+    /// Her satırda değişir, iki çıktıda aynı olmaz (arayüz metni yalnız değişince yeniden kurar).
     rev: u64,
 }
 
@@ -905,8 +906,9 @@ impl Console {
         if self.lines.len() == CONSOLE_LINES {
             self.lines.pop_front();
         }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         self.lines.push_back(line);
-        self.rev += 1;
+        self.rev = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     pub fn rev(&self) -> u64 {
         self.rev
@@ -954,6 +956,10 @@ pub struct Home {
     pub modal: Modal,
     pub console: Console,
     pub console_open: bool,
+    /// Konsolda çıktısı gösterilen paket.
+    pub log_of: String,
+    /// Arkasından başka paket başlatılan oyunlar (`runs.rs`).
+    pub others: Vec<crate::runs::Run>,
     /// Oyunu en son başlatılan paket: açık oyun ve konsoldaki çıktı onundur.
     pub played: String,
     pub job: Option<Job>,
@@ -1068,6 +1074,8 @@ impl Default for Home {
             modal: Modal::None,
             console: Console::default(),
             console_open: false,
+            log_of: String::new(),
+            others: Vec::new(),
             played: String::new(),
             job: None,
             job_error: None,
@@ -1139,10 +1147,7 @@ impl Home {
 
     /// Menüdeki "Oyna": paketi seçer. Oyun başlayamıyorsa seçim de değişmez; başlatma `on_play` ile ayrıca istenir.
     pub fn on_menu_select(&mut self) -> Option<Cmd> {
-        if self.play_locked() {
-            return None;
-        }
-        let folder = self.menu_pack()?;
+        let folder = self.menu_pack().filter(|f| !self.locked_for(f))?;
         self.selected = self.instances.iter().position(|v| v.folder == folder)?;
         Some(Cmd::Select(folder))
     }
@@ -1199,23 +1204,8 @@ impl Home {
         self.drop_pack(from, y)
     }
 
-    /// Son başlatılan paketin adı (silindiyse boş).
-    pub fn played_name(&self) -> &str {
-        self.instances.iter().find(|v| v.folder == self.played).map_or("", |v| v.name.as_str())
-    }
-
-    /// Açık oyun şu an bakılan paketin değilse onun adı.
-    pub fn in_game_elsewhere(&self) -> Option<&str> {
-        let here = self.current().is_some_and(|c| c.folder == self.played);
-        (self.play == PlayButton::InGame && !here).then(|| self.played_name()).filter(|n| !n.is_empty())
-    }
-
-    pub(crate) fn game_active(&self) -> bool {
-        matches!(self.play, PlayButton::Busy { .. } | PlayButton::InGame)
-    }
-
     /// Bekleme durumundaki düğme (çevrimdışı izni dahil).
-    fn idle_button(&self) -> PlayButton {
+    pub(crate) fn idle_button(&self) -> PlayButton {
         if !self.online && !self.can_offline { PlayButton::OfflineBlocked } else { PlayButton::Play }
     }
 
@@ -1225,8 +1215,7 @@ impl Home {
             self.on_community_closed();
         }
         self.modal = Modal::None;
-        self.play = PlayButton::Busy { stage: Stage::Java, pct: None };
-        self.played = folder.clone();
+        self.to_front(&folder);
         Some(Cmd::Play { folder, update, join: self.join_to.take() })
     }
 
@@ -1236,16 +1225,16 @@ impl Home {
     }
 
     /// Dünya yedekleme/geri yükleme işi sürüyor: oyun başlayıp dünyaya yazmasın.
-    fn backup_job_active(&self) -> bool {
+    pub(crate) fn backup_job_active(&self) -> bool {
         self.job.as_ref().is_some_and(|j| j.backup)
     }
 
     /// CurseForge sürüm değiştirme ya da kopyalama sürüyor: oyun başlamaz, instance silinmez.
-    fn switch_job_active(&self) -> bool {
+    pub(crate) fn switch_job_active(&self) -> bool {
         self.job.as_ref().is_some_and(|j| j.pack.starts_with("cf-switch:") || j.pack == COPY)
     }
 
-    fn update_applying(&self) -> bool {
+    pub(crate) fn update_applying(&self) -> bool {
         self.update.as_ref().is_some_and(|u| u.applying)
     }
 
@@ -1305,9 +1294,9 @@ impl Home {
         self.play_flow()
     }
 
-    /// OYNA başlayamaz (ekran, oyun, güncelleme ya da iş).
+    /// Bakılan paket başlatılamaz.
     pub(crate) fn play_locked(&self) -> bool {
-        self.screen != Screen::Home || self.game_active() || self.update_applying() || self.backup_job_active() || self.switch_job_active()
+        self.locked_for(self.current().map_or("", |c| c.folder.as_str()))
     }
 
     /// OYNA akışı (çevrimdışı izni, elle indirme, güncelleme sorusu); `join_to` korunur.
@@ -1334,7 +1323,7 @@ impl Home {
 
     /// Güncelleme sorusunun cevabı: "Güncelle ve oyna" / "Şimdilik oyna".
     pub fn on_update_choice(&mut self, update: bool) -> Option<Cmd> {
-        if self.game_active() || self.update_applying() || self.backup_job_active() || self.switch_job_active() {
+        if self.play_locked() {
             return None;
         }
         self.start_play(update)
@@ -1575,7 +1564,7 @@ impl Home {
             crate::single::Action::Show => return None,
             crate::single::Action::Play(folder) => match self.instances.iter().position(|v| v.folder == folder) {
                 None => Err(t(Msg::ShortcutNoInstance).replace("{}", &folder)),
-                Some(_) if self.play_locked() => Err(t(Msg::JoinBusy).into()),
+                Some(_) if self.locked_for(&folder) => Err(t(Msg::JoinBusy).into()),
                 Some(i) => {
                     self.select(i);
                     self.join_to = None;
@@ -1627,7 +1616,8 @@ impl Home {
             self.log_share = LogShare::Failed(t(Msg::ShareOffline).into());
             return None;
         }
-        let folder = self.current()?.folder.clone();
+        let shown = Some(&self.log_of).filter(|f| self.instances.iter().any(|v| v.folder == **f)).cloned();
+        let folder = shown.or_else(|| self.current().map(|c| c.folder.clone()))?;
         self.log_share = LogShare::Busy;
         Some(Cmd::ShareLog(folder))
     }
@@ -1653,6 +1643,9 @@ impl Home {
         self.backup_confirm = None;
         self.pack_msg = None;
         self.on_edit_cancel();
+        if m == Modal::Console {
+            self.pick_log();
+        }
         if m == Modal::Console && self.log_share != LogShare::Busy {
             self.log_share = LogShare::Idle;
         }
@@ -1702,17 +1695,18 @@ impl Home {
     pub fn on_care_primary(&mut self) -> Option<Cmd> {
         match self.care.mode {
             CareMode::Crash => {
+                self.log_of = self.care.folder.clone();
                 self.console_open = true;
                 self.modal = Modal::Console;
                 None
             }
             CareMode::Missing => {
-                if self.game_active() || self.care.busy {
+                if self.pack_busy(&self.care.folder) || self.care.busy {
                     return None;
                 }
                 let folder = self.care.folder.clone();
                 self.modal = Modal::None;
-                self.play = PlayButton::Busy { stage: Stage::Java, pct: None };
+                self.to_front(&folder);
                 Some(Cmd::PlayAnyway { folder, join: self.care.join.clone() })
             }
         }
@@ -1720,7 +1714,7 @@ impl Home {
 
     /// Bakım katmanındaki "Kur" (satır `i`).
     pub fn on_care_install(&mut self, i: usize) -> Option<Cmd> {
-        if self.care.busy || self.game_active() {
+        if self.care.busy || self.pack_busy(&self.care.folder) {
             return None;
         }
         let ids = self.care.rows.get(i)?.install_ids.clone();
@@ -1744,7 +1738,7 @@ impl Home {
 
     /// Çökme kartındaki "Modu kapat" (satır `i`).
     pub fn on_care_mod_off(&mut self, i: usize) -> Option<Cmd> {
-        if self.care.busy || self.game_active() {
+        if self.care.busy || self.pack_busy(&self.care.folder) {
             return None;
         }
         let mods = self.care.rows.get(i)?.culprits.clone();
@@ -2567,7 +2561,7 @@ impl Home {
                 self.online = online;
                 self.can_offline = can_offline;
                 self.login_error = None;
-                if !self.game_active() {
+                if !matches!(self.play, PlayButton::Busy { .. } | PlayButton::InGame) {
                     self.play = self.idle_button();
                 }
             }
@@ -2582,7 +2576,7 @@ impl Home {
                 if self.modal == Modal::Manual && self.current().is_none_or(|c| c.pending_manual.is_empty()) {
                     self.modal = Modal::None;
                 }
-                if !self.game_active() {
+                if !matches!(self.play, PlayButton::Busy { .. } | PlayButton::InGame) {
                     self.play = self.idle_button();
                 }
             }
@@ -2833,8 +2827,12 @@ impl Home {
                     }
                 }
             }
-            Update::Play(e) => self.on_event(e),
-            Update::PlayFailed(msg) => self.play = PlayButton::Error(msg),
+            Update::Play(folder, e) => {
+                if !self.on_other_event(&folder, &e) {
+                    self.on_event(&folder, e);
+                }
+            }
+            Update::PlayFailed(folder, msg) => self.on_play_failed(&folder, msg),
             Update::Job(j) => self.apply_job(false, j),
             Update::Install(j) => self.apply_job(true, j),
         }
@@ -2885,7 +2883,7 @@ impl Home {
         }
     }
 
-    fn on_event(&mut self, e: Event) {
+    fn on_event(&mut self, folder: &str, e: Event) {
         match e {
             Event::Stage(stage) => self.play = PlayButton::Busy { stage, pct: None },
             Event::Progress { done, total } => {
@@ -2929,9 +2927,8 @@ impl Home {
             }
             Event::Exited(info) => {
                 self.play = self.idle_button();
-                if info.crashed && self.modal != Modal::Care {
-                    self.console_open = true;
-                    self.modal = Modal::Console;
+                if info.crashed {
+                    self.show_crash_log(folder);
                 }
             }
         }
@@ -3048,10 +3045,10 @@ mod tests {
         assert!(matches!(h.on_play(), Some(Cmd::Play { ref folder, update: false, join: None }) if folder == "a"));
         assert!(matches!(h.play, PlayButton::Busy { .. }));
         assert!(h.on_play().is_none(), "hazırlanırken ikinci Oyna");
-        h.apply(Update::Play(Event::Started));
+        h.apply(Update::Play(String::new(), Event::Started));
         assert_eq!(h.play, PlayButton::InGame);
         assert!(h.on_play().is_none(), "oyun açıkken ikinci Oyna");
-        h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));
+        h.apply(Update::Play(String::new(), Event::Exited(ExitInfo { code: Some(0), crashed: false })));
         assert_eq!(h.play, PlayButton::Play);
         assert!(!h.console_open);
     }
@@ -3060,12 +3057,13 @@ mod tests {
     fn open_game_is_named_while_looking_at_another_pack() {
         let mut h = home(&["a", "b"]);
         h.on_play();
-        h.apply(Update::Play(Event::Started));
+        h.apply(Update::Play(String::new(), Event::Started));
         assert_eq!(h.in_game_elsewhere(), None, "kendi paketinde yalnız Oyunda");
         h.select(1);
-        assert_eq!(h.in_game_elsewhere(), Some("a"));
-        h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));
-        assert_eq!((h.in_game_elsewhere(), h.played_name()), (None, "a"), "konsoldaki çıktı onun");
+        assert_eq!(h.in_game_elsewhere().as_deref(), Some("a"));
+        h.apply(Update::Play(String::new(), Event::Exited(ExitInfo { code: Some(0), crashed: false })));
+        h.on_modal(Modal::Console);
+        assert_eq!((h.in_game_elsewhere(), h.log().1), (None, "a"), "konsoldaki çıktı onun");
     }
 
     #[test]
@@ -3100,14 +3098,14 @@ mod tests {
         let mut h = home(&["a"]);
         h.on_play();
         assert!(matches!(h.on_cancel_play(), Some(Cmd::CancelPlay)), "hazırlanırken durdurulabilir");
-        h.apply(Update::Play(Event::Stage(Stage::Files)));
-        h.apply(Update::Play(Event::Progress { done: 42, total: 100 }));
+        h.apply(Update::Play(String::new(), Event::Stage(Stage::Files)));
+        h.apply(Update::Play(String::new(), Event::Progress { done: 42, total: 100 }));
         assert_eq!(h.play, PlayButton::Busy { stage: Stage::Files, pct: Some(42) });
-        h.apply(Update::Play(Event::Stage(Stage::Starting)));
+        h.apply(Update::Play(String::new(), Event::Stage(Stage::Starting)));
         assert_eq!(h.play, PlayButton::Busy { stage: Stage::Starting, pct: None });
         h.apply(Update::Boot { folder: "a".into(), usual: Some(40) });
         assert!(h.take_followup().is_none(), "pencere açılmadan kaydedilmez");
-        h.apply(Update::Play(Event::Started));
+        h.apply(Update::Play(String::new(), Event::Started));
         assert!(h.on_cancel_play().is_none(), "açık oyun buradan kapatılmaz");
         assert!(matches!(h.take_followup(), Some(Cmd::SaveBoot { ref folder, .. }) if folder == "a"));
         assert!(h.take_followup().is_none() && h.boot.is_none());
@@ -3217,7 +3215,7 @@ mod tests {
         assert!(h.on_play().is_none());
         assert_eq!(h.modal, Modal::UpdatePrompt);
         assert!(matches!(h.on_update_choice(true), Some(Cmd::Play { update: true, .. })));
-        h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));
+        h.apply(Update::Play(String::new(), Event::Exited(ExitInfo { code: Some(0), crashed: false })));
         h.on_play();
         assert!(matches!(h.on_update_choice(false), Some(Cmd::Play { update: false, .. })));
     }
@@ -3230,9 +3228,9 @@ mod tests {
         let culprit = vulu_core::content::Culprit { id: "x".into(), name: "X".into(), file: "mods/x.jar".into() };
         h.apply(Update::Instances(vec![inst("a"), inst("b")]));
         h.select(1); // oyuncu çöktükten sonra başka instance'a geçti
-        h.apply(Update::Play(Event::Crash(vulu_play::CrashReport { folder: "a".into(), report_name: None, findings: vec![finding], culprits: vec![culprit.clone()] })));
+        h.apply(Update::Play(String::new(), Event::Crash(vulu_play::CrashReport { folder: "a".into(), report_name: None, findings: vec![finding], culprits: vec![culprit.clone()] })));
         assert_eq!(h.care.folder, "a", "Kur çöken instance'a gider");
-        h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(1), crashed: true })));
+        h.apply(Update::Play(String::new(), Event::Exited(ExitInfo { code: Some(1), crashed: true })));
         assert_eq!(h.modal, Modal::Care);
         assert_eq!(h.on_care_mod_off(0), Some(Cmd::TurnModsOff { folder: "a".into(), mods: vec![culprit] }));
         assert!(h.on_care_mod_off(0).is_none(), "iki kez basılmaz");
@@ -3313,8 +3311,8 @@ mod tests {
     fn crash_exit_opens_console() {
         let mut h = home(&["a"]);
         h.on_play();
-        h.apply(Update::Play(Event::GameLine("Exception in thread main".into())));
-        h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(1), crashed: true })));
+        h.apply(Update::Play(String::new(), Event::GameLine("Exception in thread main".into())));
+        h.apply(Update::Play(String::new(), Event::Exited(ExitInfo { code: Some(1), crashed: true })));
         assert!(h.console_open);
         assert_eq!(h.modal, Modal::Console);
         assert_eq!(h.play, PlayButton::Play);
@@ -3324,7 +3322,7 @@ mod tests {
     fn play_failure_shows_error_then_allows_retry() {
         let mut h = home(&["a"]);
         h.on_play();
-        h.apply(Update::PlayFailed("Java indirilemedi".into()));
+        h.apply(Update::PlayFailed(String::new(), "Java indirilemedi".into()));
         assert_eq!(h.play, PlayButton::Error("Java indirilemedi".into()));
         assert!(h.on_play().is_some(), "hatadan sonra yeniden denenebilir");
     }
@@ -3532,11 +3530,11 @@ mod tests {
     fn update_does_not_pop_up_over_a_running_game() {
         let mut h = home(&["a"]);
         h.on_play();
-        h.apply(Update::Play(Event::Started));
+        h.apply(Update::Play(String::new(), Event::Started));
         offer(&mut h);
         h.take_followup();
         assert_eq!(h.modal, Modal::None);
-        h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));
+        h.apply(Update::Play(String::new(), Event::Exited(ExitInfo { code: Some(0), crashed: false })));
         h.take_followup();
         assert_eq!(h.modal, Modal::LauncherUpdate, "oyun kapanınca gösterilir");
     }
@@ -3561,12 +3559,12 @@ mod tests {
         let mut h = home(&["a"]);
         offer(&mut h);
         h.on_play();
-        h.apply(Update::Play(Event::Started));
+        h.apply(Update::Play(String::new(), Event::Started));
         assert!(h.on_apply_update().is_none(), "oyun açıkken güncelleme başlamaz");
         assert!(h.update.as_ref().unwrap().waiting, "oyun kapanınca güncelleneceği söylenmeli");
         assert_eq!(crate::ui::banner_view(&h).1, "Oyun kapanınca güncellenecek");
         assert!(h.take_deferred_update().is_none(), "oyun hâlâ açık");
-        h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));
+        h.apply(Update::Play(String::new(), Event::Exited(ExitInfo { code: Some(0), crashed: false })));
         assert!(matches!(h.take_deferred_update(), Some(Cmd::ApplyUpdate)), "oyun kapanınca kendiliğinden başlar");
         assert!(h.update.as_ref().unwrap().applying);
     }
@@ -3706,12 +3704,12 @@ mod tests {
         assert!(!h.backups_enabled(), "oyun hazırlanırken");
         assert!(h.on_backup("Dunya").is_none());
         assert!(h.on_restore(file).is_none() && h.on_restore(file).is_none());
-        h.apply(Update::Play(Event::Started));
+        h.apply(Update::Play(String::new(), Event::Started));
         assert!(!h.backups_enabled(), "oyundayken");
         assert!(h.on_backup("Dunya").is_none());
         assert!(h.on_restore(file).is_none() && h.on_restore(file).is_none());
         assert!(h.job.is_none());
-        h.apply(Update::Play(Event::Exited(ExitInfo { code: Some(0), crashed: false })));
+        h.apply(Update::Play(String::new(), Event::Exited(ExitInfo { code: Some(0), crashed: false })));
         assert!(h.backups_enabled());
         assert!(matches!(h.on_backup("Dunya"), Some(Cmd::BackupWorld { ref folder, ref world }) if folder == "a" && world == "Dunya"));
         assert!(h.job.as_ref().is_some_and(|j| j.backup));

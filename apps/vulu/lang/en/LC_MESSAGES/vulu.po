@@ -1100,3 +1100,6 @@ msgstr "Unlock updates"
 
 msgid "Bu sürümde kal"
 msgstr "Stay on this version"
+
+msgid "Oyunda"
+msgstr "In game"

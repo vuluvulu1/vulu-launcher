@@ -274,7 +274,7 @@ impl Home {
             None => self.instances.iter().position(|v| v.mc == mc).ok_or(Msg::JoinNoVersion),
         };
         let idx = found.map_err(|m| t(m).replace("{}", mc))?;
-        if self.play_locked() {
+        if self.locked_for(&self.instances[idx].folder) {
             return Err(t(Msg::JoinBusy).into());
         }
         let before = self.selected;
@@ -715,7 +715,7 @@ mod tests {
         assert!(h.on_join(0).is_none(), "güncelleme sorusu açılır");
         assert_eq!(h.modal, Modal::UpdatePrompt);
         assert!(matches!(h.on_update_choice(true), Some(Cmd::Play { join: Some(Join::Server(_)), update: true, .. })));
-        h.apply(Update::PlayFailed("x".into()));
+        h.apply(Update::PlayFailed(String::new(), "x".into()));
         h.modal = Modal::None;
         h.instances[1].update_available = false;
         assert!(matches!(h.on_play(), Some(Cmd::Play { join: None, .. })));
