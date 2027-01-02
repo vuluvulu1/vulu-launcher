@@ -57,6 +57,9 @@ pub fn fit(args: Vec<String>, major: Option<u32>, max_ram_mb: u32) -> (Vec<Strin
                 major.is_none_or(|m| m >= 9)
             } else if let Some(v) = a.strip_prefix("-Xms") {
                 megabytes(v).is_some_and(|m| m <= max_ram_mb.into())
+            } else if matches!(a.as_str(), "-d64" | "-d32" | "-Xincgc") {
+                // yeni Java'dan kaldırıldı, bulunca açılmaz; 8'de de işe yaramaz
+                false
             } else {
                 collector(&a).is_none() || Some(i) == last
             };
@@ -104,6 +107,7 @@ mod tests {
     fn only_what_java_accepts_is_left() {
         assert_eq!(fitted("-Xms8G -Dx=1", 8), ("-Dx=1".into(), "-Xms8G".into()));
         assert_eq!(fitted("-Xms2048M", 8).0, "-Xms2048M");
+        assert_eq!(fitted("-d64 -Xincgc -Dx=1", 17), ("-Dx=1".into(), "-d64 -Xincgc".into()));
         assert_eq!(fitted("java -Dx=1 foo", 17), ("-Dx=1".into(), "java foo".into()));
         assert_eq!(fitted("--add-opens a/b=ALL-UNNAMED -Dx=1", 8), ("-Dx=1".into(), "--add-opens a/b=ALL-UNNAMED".into()));
         assert_eq!(fitted("--add-opens a/b=ALL-UNNAMED", 17).1, "");
