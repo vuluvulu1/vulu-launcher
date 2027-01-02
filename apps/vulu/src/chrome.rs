@@ -35,6 +35,106 @@ struct Place {
 }
 
 const MIN: (f32, f32) = (880.0, 540.0);
+/// main.slint'teki `preferred-width/height`.
+const DEFAULT: (f32, f32) = (1040.0, 640.0);
+
+/// Bir ekranın görev çubuğu dışında kalan alanı (fiziksel piksel) ve ölçeği.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Area {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    scale: f32,
+}
+
+impl Area {
+    /// Bu boyuttaki (fiziksel) pencereyi ortalayan sol üst köşe; sığmıyorsa üst bar görünür kalır.
+    fn center(&self, (w, h): (i32, i32)) -> (i32, i32) {
+        (self.x + ((self.width - w) / 2).max(0), self.y + ((self.height - h) / 2).max(0))
+    }
+
+    /// Mantıksal boyutu ekrana sığdırır (en küçük boyutun altına inmeden).
+    fn fit(&self, (w, h): (f32, f32)) -> (f32, f32) {
+        (w.min(self.width as f32 / self.scale).max(MIN.0), h.min(self.height as f32 / self.scale).max(MIN.1))
+    }
+}
+
+/// Pencerenin açılacağı ekran: farenin bulunduğu.
+#[cfg(windows)]
+fn target_area() -> Option<Area> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut p = POINT { x: 0, y: 0 };
+    // SAFETY: geçerli yazılabilir POINT; başarısızsa (0, 0) kalır ve birincil ekran seçilir
+    let monitor = unsafe {
+        GetCursorPos(&mut p);
+        MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY)
+    };
+    area_of(monitor)
+}
+
+#[cfg(windows)]
+fn area_of(monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> Option<Area> {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let (mut dx, mut dy) = (96u32, 96u32);
+    // SAFETY: `cbSize` dolu, bütün işaretçiler yazılabilir; geçersiz tutamaçta işlevler hata döner
+    let info = unsafe {
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) == 0 {
+            return None;
+        }
+        if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) != 0 {
+            dx = 96;
+        }
+        info
+    };
+    let r = info.rcWork;
+    Some(Area { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, scale: dx as f32 / 96.0 })
+}
+
+/// Diğer sistemlerde yeri pencere yöneticisi seçer (Wayland'de uygulama seçemez).
+#[cfg(not(windows))]
+fn target_area() -> Option<Area> {
+    None
+}
+
+/// Pencere gösterilmeden önce: farenin bulunduğu ekranın ortasında açılsın. Yer verilmezse Windows her pencereyi
+/// bir öncekinin biraz sağ altına koyar.
+fn center_before_show(w: &slint::Window, (width, height): (f32, f32)) {
+    let Some(a) = target_area() else { return };
+    let px = |v: f32| (v * a.scale).round() as i32;
+    let (x, y) = a.center((px(width), px(height)));
+    w.set_position(slint::PhysicalPosition::new(x, y));
+}
+
+/// İlk çizimden hemen önce: ekranların ölçeği farklıysa sistem pencereyi taşırken boyutunu değiştirir; gerçek boyutuyla
+/// yeniden ortalanır.
+#[cfg(windows)]
+fn center_exactly(w: &slint::Window) {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+    w.with_winit_window(|ww| {
+        if ww.is_maximized() || ww.fullscreen().is_some() {
+            return;
+        }
+        let Ok(h) = ww.window_handle() else { return };
+        let RawWindowHandle::Win32(h) = h.as_raw() else { return };
+        // SAFETY: geçerli pencere tutamacı
+        let Some(a) = area_of(unsafe { MonitorFromWindow(h.hwnd.get() as _, MONITOR_DEFAULTTONEAREST) }) else { return };
+        let size = ww.outer_size();
+        let (x, y) = a.center((size.width as i32, size.height as i32));
+        if ww.outer_position().is_ok_and(|p| (p.x, p.y) != (x, y)) {
+            ww.set_outer_position(slint::winit_030::winit::dpi::PhysicalPosition::new(x, y));
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn center_exactly(_w: &slint::Window) {}
 
 /// Kayıtlı hali okur; yoksa, bozuksa ya da anlamsızsa yok sayılır.
 fn load(file: &Path) -> Option<Place> {
@@ -45,10 +145,13 @@ fn load(file: &Path) -> Option<Place> {
 
 /// Pencere gösterilmeden önce: son boyut, F11 ve üst bar bağları.
 pub fn setup(ui: &MainWindow, file: PathBuf) {
-    if let Some(p) = load(&file) {
-        ui.window().set_size(slint::LogicalSize::new(p.width, p.height));
-        ui.window().set_maximized(p.maximized);
-    }
+    let saved = load(&file);
+    let (width, height) = saved.map_or(DEFAULT, |p| (p.width, p.height));
+    // kayıtlı boyut bu ekrana sığmıyorsa (ekran ya da ölçek değişmiş) küçültülür
+    let (width, height) = target_area().map_or((width, height), |a| a.fit((width, height)));
+    ui.window().set_size(slint::LogicalSize::new(width, height));
+    center_before_show(ui.window(), (width, height));
+    ui.window().set_maximized(saved.is_some_and(|p| p.maximized));
     FILE.with(|f| *f.borrow_mut() = Some(file));
     let w = ui.as_weak();
     ui.on_win_drag(move || {
@@ -89,7 +192,11 @@ pub fn setup(ui: &MainWindow, file: PathBuf) {
     // F11, Ctrl+F ve katmanı kapatan Esc odak nerede olursa olsun çalışır; katman yokken Esc tam ekrandan çıkarır
     let ctrl = Cell::new(false);
     let w = ui.as_weak();
-    ui.window().on_winit_window_event(move |_, ev| {
+    let placed = Cell::new(false);
+    ui.window().on_winit_window_event(move |win, ev| {
+        if matches!(ev, WindowEvent::RedrawRequested) && !placed.replace(true) {
+            center_exactly(win);
+        }
         if let WindowEvent::ModifiersChanged(m) = ev {
             let m = m.state();
             ctrl.set(m.control_key() && !m.alt_key());
@@ -128,8 +235,8 @@ fn double_press() -> bool {
     double
 }
 
-/// Kurulum ve kaldırma pencereleri: launcher'daki üst barın bağları (boyut hatırlanmaz, tam ekran yok).
-pub fn setup_dialog<T>(ui: &T)
+/// Kurulum ve kaldırma pencereleri (`size`: tercih edilen boyutları): launcher'daki üst barın bağları (boyut hatırlanmaz, tam ekran yok).
+pub fn setup_dialog<T>(ui: &T, size: (f32, f32))
 where
     T: slint::ComponentHandle + 'static,
     for<'a> DialogBar<'a>: slint::Global<'a, T>,
@@ -137,6 +244,7 @@ where
     fn toggle(w: &slint::Window) {
         w.set_maximized(!w.is_maximized());
     }
+    center_before_show(ui.window(), size);
     let bar = ui.global::<DialogBar>();
     let w = ui.as_weak();
     bar.on_drag(move || {
@@ -169,7 +277,11 @@ where
     });
     let w = ui.as_weak();
     let rounded = Cell::new(false);
+    let placed = Cell::new(false);
     ui.window().on_winit_window_event(move |win, ev| {
+        if matches!(ev, WindowEvent::RedrawRequested) && !placed.replace(true) {
+            center_exactly(win);
+        }
         // sistem penceresi ancak olaylar gelmeye başlayınca hazırdır
         if !rounded.replace(true) {
             round_corners(win);
@@ -237,7 +349,7 @@ fn save(ui: &MainWindow) {
     let size = w.size().to_logical(w.scale_factor());
     let old = load(&file);
     let place = if w.is_maximized() {
-        let (width, height) = old.map_or((1040.0, 640.0), |p| (p.width, p.height));
+        let (width, height) = old.map_or(DEFAULT, |p| (p.width, p.height));
         Place { width, height, maximized: true }
     } else {
         Place { width: size.width, height: size.height, maximized: false }
@@ -279,6 +391,28 @@ pub fn round_corners(_w: &slint::Window) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_open_in_the_middle_of_any_screen() {
+        // 1080p, görev çubuğu altta
+        let main = Area { x: 0, y: 0, width: 1920, height: 1032, scale: 1.0 };
+        assert_eq!(main.center((1040, 640)), (440, 196));
+        // soldaki ikinci ekran, %150 ölçek, görev çubuğu üstte
+        let left = Area { x: -2560, y: 72, width: 2560, height: 1368, scale: 1.5 };
+        assert_eq!(left.center((1560, 960)), (-2060, 276));
+        // sığmayan pencerenin üst barı ekranda kalır
+        let tiny = Area { x: 100, y: 50, width: 800, height: 500, scale: 1.0 };
+        assert_eq!(tiny.center((880, 540)), (100, 50));
+    }
+
+    #[test]
+    fn saved_size_shrinks_to_the_screen() {
+        let small = Area { x: 0, y: 0, width: 1920, height: 1032, scale: 1.5 };
+        assert_eq!(small.fit((1040.0, 640.0)), (1040.0, 640.0));
+        assert_eq!(small.fit((1900.0, 1000.0)), (1280.0, 688.0));
+        let tiny = Area { scale: 2.5, ..small };
+        assert_eq!(tiny.fit((1040.0, 640.0)), MIN);
+    }
 
     #[test]
     fn broken_or_tiny_saved_size_is_ignored() {

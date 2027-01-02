@@ -121,7 +121,7 @@ pub fn run_quiet_install(exe: &Path) -> anyhow::Result<()> {
 pub fn run_setup(exe: &Path) -> anyhow::Result<()> {
     let ui = SetupWindow::new()?;
     use_window_language(crate::app_paths().as_ref());
-    crate::chrome::setup_dialog(&ui);
+    crate::chrome::setup_dialog(&ui, (720.0, 440.0));
     ui.set_version(vulu_core::VERSION.into());
     if let Some(d) = default_install_dir() {
         ui.set_path(d.to_string_lossy().as_ref().into());
@@ -244,7 +244,7 @@ pub fn run_uninstall(exe: &Path, paths: &Paths) -> anyhow::Result<()> {
     };
     let ui = UninstallWindow::new()?;
     use_window_language(Some(paths));
-    crate::chrome::setup_dialog(&ui);
+    crate::chrome::setup_dialog(&ui, (520.0, 320.0));
     // vulu açıksa tek kopya kilidi alınamaz; kilit kaldırma boyunca tutulur (arada yeni kopya açılamaz)
     let guard: Rc<RefCell<Option<single::Guard>>> = Rc::default();
     let check = {
