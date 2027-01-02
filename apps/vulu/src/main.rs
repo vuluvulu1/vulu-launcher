@@ -1446,7 +1446,7 @@ fn screen_ready(ui: &MainWindow) -> bool {
 
 /// Bu açılışta oynayacak sahne; sonraki açılışta başkası gelsin diye yazılır.
 fn next_opening(st: &mut UiState, file: &std::path::Path) -> opening::Kind {
-    let dice = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::from(d.subsec_nanos()) / 1000);
+    let dice = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0);
     // Geliştirme: VULU_DEV_OPENING=0|1|2 → istenen sahne
     let forced = std::env::var("VULU_DEV_OPENING").ok().filter(|_| cfg!(debug_assertions)).and_then(|v| v.parse::<u8>().ok());
     let kind = match forced {

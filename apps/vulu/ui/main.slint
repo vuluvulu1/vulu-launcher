@@ -830,6 +830,14 @@ export component MainWindow inherits Window {
         TouchArea { }
     }
 
+    // ilk kurulumun sorusu açılışın altında: açılış bitince görünür
+    if root.ask-theme: ThemeAsk {
+        hint => { root.hint-theme(); }
+        plain: root.ask-plain; quantum: root.ask-quantum;
+        drag => { root.win-drag(); }
+        choose(q) => { root.set-quantum(q); }
+    }
+
     if root.opening && !Theme.quantum: PaperOpening {
         ground: root.opening-ground; frame: root.opening-frame; shown: root.opening-shown;
         word: root.opening-word; fly: root.opening-fly;
@@ -838,13 +846,6 @@ export component MainWindow inherits Window {
     }
     if root.opening && Theme.quantum: LightLine {
         visible: !root.opening-hidden; leaving: root.opening-leaving;
-    }
-
-    if root.ask-theme: ThemeAsk {
-        hint => { root.hint-theme(); }
-        plain: root.ask-plain; quantum: root.ask-quantum;
-        drag => { root.win-drag(); }
-        choose(q) => { root.set-quantum(q); }
     }
 
     // kenarlardan boyutlandırma (büyütülmüşken ve tam ekranda kapalı)
