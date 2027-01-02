@@ -34,7 +34,7 @@ cargo run -p vulu
 cargo test --workspace
 ```
 
-Setup, project layout and release steps: [docs/gelistirme.md](docs/gelistirme.md) (in Turkish). The older C# version is in
+Setup, project layout and release steps: [docs/gelistirme.md](docs/gelistirme.md). The older C# version is in
 [vulu-launcher-legacy](https://github.com/vuluvulu1/vulu-launcher-legacy).
 
 ## Credits
@@ -42,8 +42,7 @@ Setup, project layout and release steps: [docs/gelistirme.md](docs/gelistirme.md
 - [Slint](https://slint.dev): UI toolkit, used under its GPL-3.0 option.
 - [authlib-injector](https://github.com/yushijinhun/authlib-injector) (AGPL-3.0): makes vulu accounts and skins work in
   the game. It is not bundled; the launcher downloads it from its official source when needed.
-- [CurseForge](https://www.curseforge.com/minecraft) and [Modrinth](https://modrinth.com): sources of modpack content,
-  which belongs to its respective authors.
+- [CurseForge](https://www.curseforge.com/minecraft): source of mods and modpacks, which belong to their authors.
 
 ## License
 
@@ -52,3 +51,10 @@ Setup, project layout and release steps: [docs/gelistirme.md](docs/gelistirme.md
 
 Minecraft is a trademark of Mojang Studios. vulu Launcher is not an official Minecraft product and is not affiliated with
 Mojang or Microsoft.
+
+## Türkçe özet
+
+vulu Launcher, vulu topluluğunun Minecraft: Java Edition launcher'ıdır. Windows ve Linux'ta çalışır. Oynamak için vulu hesabı
+gerekir ve her hesabı bir adminin onaylaması gerekir. [vuluvulu.com.tr/launcher](https://vuluvulu.com.tr/launcher)
+sayfasından giriş yapıp indirebilirsin. `vulu.exe` imzalı olmadığı için SmartScreen uyarabilir: *Ek bilgi → Yine de çalıştır*.
+Kaynak kodu AGPL-3.0 lisanslıdır; "vulu" adı ve VL logosu lisansa dahil değildir. Resmî bir Minecraft ürünü değildir.
