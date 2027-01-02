@@ -1,6 +1,6 @@
 //! Java başlatıcısı ve JVM yolları Windows'un eski kod sayfasıyla açar: kullanıcı adı ya da paket klasörü o sayfada olmayan
 //! harfler taşıyorsa ("Иван", "日本") oyun hiç açılmaz. Kısa (8.3) ad yetmez, JVM onu uzun hâline geri çevirir. Böyle
-//! klasörler için `%ProgramData%\vulu\baglar` altında düz harfli bir bağ (junction) açılır ve Java'ya o verilir.
+//! klasörler ve sınıf yolunu bozan işaretler (`;` ayırır, `!` jar adresini keser) için `%ProgramData%\vulu\baglar` altında düz harfli bir bağ (junction) açılır ve Java'ya o verilir.
 
 use std::path::{Path, PathBuf};
 
@@ -12,11 +12,11 @@ pub fn safe(path: &Path, _core: &Path) -> PathBuf {
 
 #[cfg(windows)]
 pub fn safe(path: &Path, core: &Path) -> PathBuf {
-    if fits(path.as_os_str()) {
+    if plain(path) {
         return path.to_path_buf();
     }
     let base = std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join("vulu").join("baglar"));
-    base.filter(|b| fits(b.as_os_str())).and_then(|b| link(path, &b, core).ok()).unwrap_or_else(|| path.to_path_buf())
+    base.filter(|b| plain(b)).and_then(|b| link(path, &b, core).ok()).unwrap_or_else(|| path.to_path_buf())
 }
 
 /// `base` altında `path`'i gösteren bağ; varsa ve doğru yeri gösteriyorsa yeniden kullanılır.
@@ -45,6 +45,11 @@ fn link(path: &Path, base: &Path, core: &Path) -> std::io::Result<PathBuf> {
     let _ = std::fs::remove_dir(&at);
     junction::create(path, &at)?;
     Ok(at)
+}
+
+#[cfg(windows)]
+fn plain(path: &Path) -> bool {
+    !path.as_os_str().as_encoded_bytes().iter().any(|b| b"!;#%".contains(b)) && fits(path.as_os_str())
 }
 
 /// Metnin bütün harfleri etkin kod sayfasında var mı.
@@ -77,10 +82,10 @@ mod tests {
         // hiçbir ANSI kod sayfasında birlikte bulunmayan harfler
         let p = d.path().join("Иван 日本 ğ");
         std::fs::create_dir(&p).unwrap();
-        assert!(!fits(p.as_os_str()));
+        assert!(!plain(&p) && !plain(Path::new("C:/Ali!/a")) && !plain(Path::new("C:/a;b")) && plain(Path::new("C:/Ali Can/a")));
         let base = d.path().join("b");
         let l = link(&p, &base, d.path()).unwrap();
-        assert!(fits(l.as_os_str()));
+        assert!(plain(&l));
         std::fs::write(l.join("a"), "x").unwrap();
         assert!(p.join("a").exists(), "aynı klasör");
         assert_eq!(link(&p, &base, d.path()).unwrap(), l, "bağ yeniden kullanılır");
